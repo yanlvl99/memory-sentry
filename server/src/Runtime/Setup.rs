@@ -3,13 +3,13 @@
 //! plus Spicetify integration. They reuse the shared runtime state and persistence helpers that
 //! remain in the parent module (visible to descendants through `use super::*;`).
 
+use super::*;
 use memory_sentry_windows as windows;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
-use super::*;
 
 fn load_app_token(index_path: &Path) -> Option<String> {
     let source = fs::read_to_string(index_path).ok()?;
@@ -53,34 +53,193 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-fn find_spicetify() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("PATH") {
-        for folder in std::env::split_paths(&path) {
-            let candidate = folder.join("spicetify.exe");
-            if candidate.is_file() {
-                return Some(candidate);
+/// Expands `%NAME%` references in a registry value using the process
+/// environment (e.g. `%USERPROFILE%` in a user PATH entry).
+fn expand_env_vars(value: &str) -> String {
+    let mut expanded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                expanded.push_str(&rest[..start]);
+                if let Some(replacement) = std::env::var_os(name) {
+                    expanded.push_str(&replacement.to_string_lossy());
+                }
+                rest = &after[end + 1..];
             }
-            let candidate = folder.join("spicetify");
-            if candidate.is_file() {
-                return Some(candidate);
+            _ => break,
+        }
+    }
+    expanded.push_str(rest);
+    expanded
+}
+
+/// Reads the `Path` value of a registry key with `reg query`, returning its
+/// folders in order. The MSI `ConfigureApp` action runs under the Windows
+/// Installer service, whose environment was built before the user installed
+/// Spicetify, so the PATH the installer process sees can be stale — the
+/// registry holds the current one. Missing keys or unreadable values yield
+/// an empty list.
+fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
+    let output = Command::new("reg")
+        .args(["query", &format!("{hive}\\{key}"), "/v", "Path"])
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut folders = Vec::new();
+    for line in text.lines() {
+        // `reg query` prints e.g. `    Path    REG_EXPAND_SZ    C:\...\bin;...`
+        let Some(pos) = line.find("REG_") else {
+            continue;
+        };
+        let value = line[pos..]
+            .splitn(2, char::is_whitespace)
+            .nth(1)
+            .unwrap_or("")
+            .trim();
+        if value.is_empty() {
+            continue;
+        }
+        folders.extend(std::env::split_paths(&expand_env_vars(value)));
+    }
+    folders
+}
+
+fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<PathBuf> {
+    checked.push(candidate.clone());
+    candidate.is_file().then_some(candidate)
+}
+
+/// Locates `spicetify.exe`, returning the path found and every location that
+/// was checked (used in the error message so `setup.log` shows where the
+/// installer looked instead of only repeating that it was not found).
+fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
+    let mut checked = Vec::new();
+
+    // PATH from the process environment first, then from the registry — a
+    // process started before Spicetify was installed keeps a stale copy.
+    let mut folders: Vec<PathBuf> = std::env::var("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    for folder in registry_path_folders("HKCU", "Environment") {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    for folder in registry_path_folders(
+        "HKLM",
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+    ) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    for folder in folders {
+        for name in ["spicetify.exe", "spicetify"] {
+            if let Some(found) = check_candidate(folder.join(name), &mut checked) {
+                return (Some(found), checked);
             }
         }
     }
-    for key in ["LOCALAPPDATA", "APPDATA"] {
-        if let Some(root) = std::env::var_os(key) {
-            let candidate = PathBuf::from(root).join("spicetify").join("spicetify.exe");
-            if candidate.is_file() {
-                return Some(candidate);
+
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let root = PathBuf::from(local);
+        if let Some(found) =
+            check_candidate(root.join("spicetify").join("spicetify.exe"), &mut checked)
+        {
+            return (Some(found), checked);
+        }
+        // WinGet exposes portable packages through a Links shim.
+        if let Some(found) = check_candidate(
+            root.join("Microsoft")
+                .join("WinGet")
+                .join("Links")
+                .join("spicetify.exe"),
+            &mut checked,
+        ) {
+            return (Some(found), checked);
+        }
+        // WinGet portable packages extract under
+        // `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per
+        // version, so sweep the folders with that prefix.
+        let packages = root.join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = fs::read_dir(&packages) {
+            for entry in entries.flatten() {
+                if !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("Spicetify.Spicetify_")
+                {
+                    continue;
+                }
+                let dir = entry.path();
+                if let Some(found) = check_candidate(dir.join("spicetify.exe"), &mut checked) {
+                    return (Some(found), checked);
+                }
+                // Some portable zips extract one folder deep.
+                if let Ok(nested) = fs::read_dir(&dir) {
+                    for sub in nested.flatten() {
+                        let sub = sub.path();
+                        if sub.is_dir() {
+                            if let Some(found) =
+                                check_candidate(sub.join("spicetify.exe"), &mut checked)
+                            {
+                                return (Some(found), checked);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    None
+
+    if let Some(roaming) = std::env::var_os("APPDATA") {
+        if let Some(found) = check_candidate(
+            PathBuf::from(roaming)
+                .join("spicetify")
+                .join("spicetify.exe"),
+            &mut checked,
+        ) {
+            return (Some(found), checked);
+        }
+    }
+
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let home = PathBuf::from(home);
+        for relative in [
+            ".spicetify/spicetify.exe",
+            "spicetify-cli/spicetify.exe",
+            "scoop/apps/spicetify/current/spicetify.exe",
+            "scoop/shims/spicetify.exe",
+        ] {
+            if let Some(found) = check_candidate(home.join(relative), &mut checked) {
+                return (Some(found), checked);
+            }
+        }
+    }
+
+    (None, checked)
 }
 
 fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
-    let cli = find_spicetify().ok_or(
-        "Spicetify CLI was not found. Install Spicetify for the same Windows user that runs Spotify, then rerun Memory Sentry Setup."
-    )?;
+    let (cli, checked) = find_spicetify();
+    let cli = cli.ok_or_else(|| {
+        let locations = checked
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!(
+            "Spicetify CLI was not found. Checked: {locations}. Install Spicetify for the same Windows user that runs Spotify, then rerun Memory Sentry Setup."
+        )
+    })?;
     let current = Command::new(&cli)
         .args(["config", "custom_apps"])
         .output()
@@ -342,7 +501,7 @@ fn unregister_startup() -> Result<(), String> {
 }
 
 fn unregister_spicetify() -> Result<(), String> {
-    let Some(cli) = find_spicetify() else {
+    let (Some(cli), _) = find_spicetify() else {
         return Ok(());
     };
     let removal = format!("{APP_NAME}-");
