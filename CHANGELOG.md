@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.11 — Spicetify detection fix
+
+- Setup: the installer now finds Spicetify installed via Winget (under `WinGet\Packages\Spicetify.Spicetify_*`), Scoop and the legacy `.spicetify` folder, and reads the user's PATH from the registry so a stale installer process no longer misses it; when Spicetify is still not found, the error (and `setup.log`) lists every location checked (issue #116).
+
 ## 1.0.0-rc.10 — Release version bump
 
 - CI: the nightly release template now carries a short body that tells the reader what the channel is, how to install and revert, and where to report bugs - matching the current `nightly-2026-11-07.1` release (PR #111).
