@@ -6,6 +6,8 @@
 //! Role classification comes from the MemLeash application profile the server builds; this crate
 //! only decides what limit each classified role gets.
 
+pub mod episode;
+
 /// Hard technical floor for an automatic ceiling. This is a safety bound, not a policy floor: the
 /// per-identity learned safe floor normally sits above it, and the page-fault thrash guard is what
 /// actually protects a starved process. Below a few megabytes a Chromium process only produces

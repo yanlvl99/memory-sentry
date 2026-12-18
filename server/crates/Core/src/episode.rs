@@ -1,0 +1,1370 @@
+//! Pure episode policy: one action per background episode, no learning.
+//!
+//! The caller feeds observations (window state, memory pressure, classified
+//! processes, current time) and executes the returned actions. This module
+//! does no I/O and owns no clock, so every invariant is unit-testable.
+//!
+//! Design: after the background delay, each process is trimmed once and, when
+//! pressure calls for it, capped at its role floor. Pressure only ever
+//! tightens the cap inside an episode (a cap-only escalation, never a second
+//! trim); returning to the foreground, an unknown window state, or disabling
+//! the product releases everything. A process with an active audio session is
+//! never trimmed or capped, and is released if audio starts mid-episode. A
+//! manual per-role limit is an explicit user pin and the one exception to
+//! the visible-background trim-only rule: it caps even while the window is
+//! visible, at any pressure, but still never touches active audio.
+//!
+//! Execution failures do not come back here: the policy advances its
+//! bookkeeping when it emits an action and never re-emits it, so retrying a
+//! failed trim, cap, or release — and keeping the recovery records that make
+//! that possible — is the caller's job.
+//!
+//! Role floors are provisional starting points for pilot calibration, not
+//! measured values. The audio floor follows the field observation that
+//! roughly 36 MB keeps playback intact and only slows track preload.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{MemoryPressure, ProcessRole, MIN_CAP_MB};
+
+/// Provisional background delay before the episode action, to be calibrated.
+pub const PROVISIONAL_BACKGROUND_DELAY_MS: u64 = 2_000;
+
+/// Window state as observed by the caller. `VisibleBackground` is the
+/// unfocused-but-visible window; minimized and tray are their own states.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowState {
+    Foreground,
+    VisibleBackground,
+    Minimized,
+    Tray,
+    Unknown,
+}
+
+/// Which background states start an episode. At least one must be selected;
+/// there is no aggressiveness mode or slider on top of this. The triggers are
+/// not interchangeable: unfocus means the window is still visible, so the
+/// automatic action there is trim-only, while minimize and tray mean the
+/// window is hidden and the role-floor cap applies. Fields are private so
+/// the at-least-one invariant cannot be broken after construction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Triggers {
+    on_minimize: bool,
+    on_unfocus: bool,
+    on_tray: bool,
+}
+
+impl Triggers {
+    /// `None` when nothing is selected: an episode policy with no trigger is
+    /// invalid configuration, and the caller decides the fallback.
+    pub fn new(on_minimize: bool, on_unfocus: bool, on_tray: bool) -> Option<Self> {
+        (on_minimize || on_unfocus || on_tray).then_some(Self {
+            on_minimize,
+            on_unfocus,
+            on_tray,
+        })
+    }
+
+    /// Minimized window: hidden, so trim plus the role-floor cap.
+    pub fn on_minimize(self) -> bool {
+        self.on_minimize
+    }
+
+    /// Visible but unfocused window: automatic action is trim-only.
+    pub fn on_unfocus(self) -> bool {
+        self.on_unfocus
+    }
+
+    /// Hidden in the tray: trim plus the role-floor cap.
+    pub fn on_tray(self) -> bool {
+        self.on_tray
+    }
+
+    fn includes(self, state: WindowState) -> bool {
+        match state {
+            WindowState::VisibleBackground => self.on_unfocus,
+            WindowState::Minimized => self.on_minimize,
+            WindowState::Tray => self.on_tray,
+            WindowState::Foreground | WindowState::Unknown => false,
+        }
+    }
+}
+
+impl Default for Triggers {
+    fn default() -> Self {
+        Self {
+            on_minimize: true,
+            on_unfocus: true,
+            on_tray: true,
+        }
+    }
+}
+
+/// User configuration. Manual limits are per role, never per process: roles
+/// are stable across restarts, process identities are not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Config {
+    pub enabled: bool,
+    pub triggers: Triggers,
+    pub background_delay_ms: u64,
+    manual_caps_mb: [Option<u32>; 7],
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            triggers: Triggers::default(),
+            background_delay_ms: PROVISIONAL_BACKGROUND_DELAY_MS,
+            manual_caps_mb: [None; 7],
+        }
+    }
+}
+
+impl Config {
+    /// Sets or clears the manual limit for a role. Values below the technical
+    /// floor are raised to it, so a manual limit can never be degenerate. A
+    /// manual limit wins over the automatic floor at any pressure and is the
+    /// exception to the visible-background trim-only rule.
+    pub fn with_manual_cap(mut self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
+        self.manual_caps_mb[role_index(role)] = cap_mb.map(|cap| cap.max(MIN_CAP_MB));
+        self
+    }
+
+    pub fn manual_cap_mb(&self, role: ProcessRole) -> Option<u32> {
+        self.manual_caps_mb[role_index(role)]
+    }
+}
+
+fn role_index(role: ProcessRole) -> usize {
+    match role {
+        ProcessRole::Main => 0,
+        ProcessRole::Gpu => 1,
+        ProcessRole::Renderer => 2,
+        ProcessRole::Utility => 3,
+        ProcessRole::Crashpad => 4,
+        ProcessRole::Helper => 5,
+        ProcessRole::Audio => 6,
+    }
+}
+
+/// Provisional automatic floor per role under normal pressure.
+pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
+    match role {
+        ProcessRole::Main | ProcessRole::Renderer => 16,
+        ProcessRole::Gpu => 12,
+        ProcessRole::Utility | ProcessRole::Helper => 8,
+        ProcessRole::Crashpad => 4,
+        ProcessRole::Audio => 36,
+    }
+}
+
+/// Provisional minimum floor per role when memory is scarce. Housekeeping
+/// roles drop furthest; audio keeps enough for playback preload.
+pub fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
+    match role {
+        ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
+        ProcessRole::Utility | ProcessRole::Helper | ProcessRole::Crashpad => 4,
+        ProcessRole::Audio => 25,
+    }
+}
+
+/// How tight automatic caps are in this episode. Only ever moves toward
+/// `Minimum` while the episode lasts, so pressure flapping cannot cycle caps.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum CapLevel {
+    None,
+    Floor,
+    Minimum,
+}
+
+fn cap_level(pressure: MemoryPressure) -> CapLevel {
+    match pressure {
+        // Plenty of memory: trim once, no hard cap to refault against.
+        MemoryPressure::High => CapLevel::None,
+        MemoryPressure::Normal => CapLevel::Floor,
+        MemoryPressure::Low => CapLevel::Minimum,
+    }
+}
+
+fn automatic_cap_mb(role: ProcessRole, level: CapLevel) -> Option<u32> {
+    match level {
+        CapLevel::None => None,
+        CapLevel::Floor => Some(provisional_floor_mb(role)),
+        CapLevel::Minimum => Some(provisional_minimum_floor_mb(role)),
+    }
+}
+
+/// One classified process in an observation. `id` identifies the process
+/// instance for episode bookkeeping only; configuration never keys on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Process {
+    pub id: u64,
+    pub role: ProcessRole,
+    pub audio_active: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Observation<'a> {
+    pub now_ms: u64,
+    pub window: WindowState,
+    pub pressure: MemoryPressure,
+    pub processes: &'a [Process],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Trim {
+        id: u64,
+    },
+    TrimAndCap {
+        id: u64,
+        cap_mb: u32,
+    },
+    /// Cap without trimming: pressure escalation or a state change after the
+    /// episode's single trim already happened.
+    Cap {
+        id: u64,
+        cap_mb: u32,
+    },
+    Release {
+        id: u64,
+    },
+    ReleaseAll,
+}
+
+#[derive(Default)]
+struct Episode {
+    pending_since_ms: Option<u64>,
+    level: Option<CapLevel>,
+    trimmed: BTreeSet<u64>,
+    /// Cap currently applied per process, so a desired-cap change (pressure
+    /// escalation, manual limit edited mid-episode) reconciles exactly.
+    capped: BTreeMap<u64, u32>,
+}
+
+pub struct Policy {
+    config: Config,
+    episode: Episode,
+}
+
+impl Policy {
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            episode: Episode::default(),
+        }
+    }
+
+    /// Server startup always releases: a cap left by a previous run must not
+    /// survive a restart.
+    pub fn startup_action() -> Action {
+        Action::ReleaseAll
+    }
+
+    /// Replaces the configuration without disturbing a running episode: the
+    /// pending delay, the single trim, and applied caps all carry over. The
+    /// new configuration reconciles on the next observation — disabling, or
+    /// deselecting the trigger for the current window state, releases
+    /// everything then; a manual limit added, changed, or cleared moves
+    /// already-capped processes to the newly desired cap (or releases them
+    /// when none applies anymore), never with a second trim and never
+    /// leaving the old value behind. A changed delay applies to the pending
+    /// episode's original start time.
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
+    }
+
+    pub fn observe(&mut self, observation: Observation<'_>) -> Vec<Action> {
+        let triggered = self.config.enabled && self.config.triggers.includes(observation.window);
+        if !triggered {
+            // Foreground, unknown, unselected state, or disabled: release
+            // whatever this episode capped and forget the episode.
+            let had_caps = !self.episode.capped.is_empty();
+            self.episode = Episode::default();
+            return if had_caps {
+                vec![Action::ReleaseAll]
+            } else {
+                Vec::new()
+            };
+        }
+
+        let since = *self
+            .episode
+            .pending_since_ms
+            .get_or_insert(observation.now_ms);
+        if observation.now_ms.saturating_sub(since) < self.config.background_delay_ms {
+            return Vec::new();
+        }
+
+        // Tighten-only pressure level for the whole episode.
+        let level = self
+            .episode
+            .level
+            .map_or(cap_level(observation.pressure), |current| {
+                current.max(cap_level(observation.pressure))
+            });
+        self.episode.level = Some(level);
+
+        // Forget processes that left the tree; their recovery records are
+        // the caller's concern, and a recycled id is a different instance.
+        let present: BTreeSet<u64> = observation.processes.iter().map(|p| p.id).collect();
+        self.episode.trimmed.retain(|id| present.contains(id));
+        self.episode.capped.retain(|id, _| present.contains(id));
+
+        let visible = observation.window == WindowState::VisibleBackground;
+        let mut actions = Vec::new();
+        // Under scarcity, housekeeping roles are capped first.
+        let mut processes: Vec<&Process> = observation.processes.iter().collect();
+        if level == CapLevel::Minimum {
+            processes.sort_by_key(|p| housekeeping_order(p.role));
+        }
+
+        for process in processes {
+            if process.audio_active {
+                // Active audio is untouchable; if it started after a cap,
+                // that cap comes off now.
+                if self.episode.capped.remove(&process.id).is_some() {
+                    actions.push(Action::Release { id: process.id });
+                }
+                continue;
+            }
+
+            let manual = self.config.manual_cap_mb(process.role);
+            // Visible in the background: trim only, unless the user pinned
+            // this role manually.
+            let desired_cap = match manual {
+                Some(cap) => Some(cap),
+                None if visible => None,
+                None => automatic_cap_mb(process.role, level),
+            };
+
+            if !self.episode.trimmed.contains(&process.id) {
+                self.episode.trimmed.insert(process.id);
+                match desired_cap {
+                    Some(cap_mb) => {
+                        self.episode.capped.insert(process.id, cap_mb);
+                        actions.push(Action::TrimAndCap {
+                            id: process.id,
+                            cap_mb,
+                        });
+                    }
+                    None => actions.push(Action::Trim { id: process.id }),
+                }
+            } else if let Some(&applied_mb) = self.episode.capped.get(&process.id) {
+                match desired_cap {
+                    // Became visible, or the manual limit was cleared where
+                    // no automatic cap applies: the cap comes off, trim stands.
+                    None => {
+                        self.episode.capped.remove(&process.id);
+                        actions.push(Action::Release { id: process.id });
+                    }
+                    // Desired cap moved — pressure escalation, or a manual
+                    // limit edited mid-episode: reconcile to the new value,
+                    // never trim again, never leave the old value behind.
+                    // Automatic pressure alone can only tighten this, since
+                    // the episode level never loosens.
+                    Some(cap_mb) if cap_mb != applied_mb => {
+                        self.episode.capped.insert(process.id, cap_mb);
+                        actions.push(Action::Cap {
+                            id: process.id,
+                            cap_mb,
+                        });
+                    }
+                    Some(_) => {}
+                }
+            } else if let Some(cap_mb) = desired_cap {
+                // Trimmed earlier without a cap (plenty of memory, or
+                // visible); now a cap applies. Cap only, no second trim.
+                self.episode.capped.insert(process.id, cap_mb);
+                actions.push(Action::Cap {
+                    id: process.id,
+                    cap_mb,
+                });
+            }
+        }
+        actions
+    }
+}
+
+fn housekeeping_order(role: ProcessRole) -> u8 {
+    match role {
+        ProcessRole::Crashpad => 0,
+        ProcessRole::Helper => 1,
+        ProcessRole::Utility => 2,
+        ProcessRole::Gpu => 3,
+        ProcessRole::Renderer => 4,
+        ProcessRole::Main => 5,
+        ProcessRole::Audio => 6,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROLES: [ProcessRole; 7] = [
+        ProcessRole::Main,
+        ProcessRole::Gpu,
+        ProcessRole::Renderer,
+        ProcessRole::Utility,
+        ProcessRole::Crashpad,
+        ProcessRole::Helper,
+        ProcessRole::Audio,
+    ];
+
+    fn process(id: u64, role: ProcessRole) -> Process {
+        Process {
+            id,
+            role,
+            audio_active: false,
+        }
+    }
+
+    fn observe(
+        policy: &mut Policy,
+        now_ms: u64,
+        window: WindowState,
+        pressure: MemoryPressure,
+        processes: &[Process],
+    ) -> Vec<Action> {
+        policy.observe(Observation {
+            now_ms,
+            window,
+            pressure,
+            processes,
+        })
+    }
+
+    /// Policy already past the delay in a minimized episode.
+    fn acted(
+        config: Config,
+        pressure: MemoryPressure,
+        processes: &[Process],
+    ) -> (Policy, Vec<Action>) {
+        let mut policy = Policy::new(config);
+        assert!(observe(&mut policy, 0, WindowState::Minimized, pressure, processes).is_empty());
+        let actions = observe(
+            &mut policy,
+            PROVISIONAL_BACKGROUND_DELAY_MS,
+            WindowState::Minimized,
+            pressure,
+            processes,
+        );
+        (policy, actions)
+    }
+
+    #[test]
+    fn startup_releases() {
+        assert_eq!(Policy::startup_action(), Action::ReleaseAll);
+    }
+
+    #[test]
+    fn no_trigger_selected_is_invalid() {
+        assert_eq!(Triggers::new(false, false, false), None);
+        assert!(Triggers::new(true, false, false).is_some());
+        assert!(Triggers::new(false, true, false).is_some());
+        assert!(Triggers::new(false, false, true).is_some());
+    }
+
+    #[test]
+    fn delay_gates_the_episode_action() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(Config::default());
+        assert!(observe(
+            &mut policy,
+            1_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert!(observe(
+            &mut policy,
+            2_999,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert_eq!(
+            observe(
+                &mut policy,
+                3_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn returning_before_the_delay_cancels_the_episode() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(Config::default());
+        observe(
+            &mut policy,
+            0,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        assert!(observe(
+            &mut policy,
+            500,
+            WindowState::Foreground,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        // A later episode starts its own delay from scratch.
+        assert!(observe(
+            &mut policy,
+            10_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert!(observe(
+            &mut policy,
+            11_999,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn one_trim_per_episode_and_no_repeated_actions() {
+        let processes = [
+            process(1, ProcessRole::Renderer),
+            process(2, ProcessRole::Gpu),
+        ];
+        let (mut policy, first) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(first.len(), 2);
+        for now in [3_000, 10_000, 60_000] {
+            assert!(observe(
+                &mut policy,
+                now,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            )
+            .is_empty());
+        }
+    }
+
+    #[test]
+    fn pressure_modulates_the_floor_monotonically() {
+        for role in ROLES {
+            let processes = [process(1, role)];
+            let (_, high) = acted(Config::default(), MemoryPressure::High, &processes);
+            assert_eq!(high, vec![Action::Trim { id: 1 }], "{role:?} high");
+            let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
+            assert_eq!(
+                normal,
+                vec![Action::TrimAndCap {
+                    id: 1,
+                    cap_mb: provisional_floor_mb(role)
+                }],
+                "{role:?} normal"
+            );
+            let (_, low) = acted(Config::default(), MemoryPressure::Low, &processes);
+            assert_eq!(
+                low,
+                vec![Action::TrimAndCap {
+                    id: 1,
+                    cap_mb: provisional_minimum_floor_mb(role)
+                }],
+                "{role:?} low"
+            );
+            assert!(provisional_minimum_floor_mb(role) <= provisional_floor_mb(role));
+        }
+    }
+
+    #[test]
+    fn pressure_worsening_escalates_the_cap_without_retrimming() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, first) = acted(Config::default(), MemoryPressure::High, &processes);
+        assert_eq!(first, vec![Action::Trim { id: 1 }]);
+        // Plenty -> normal: cap appears, no second trim.
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 16 }]
+        );
+        // Normal -> scarce: cap tightens to the minimum floor.
+        assert_eq!(
+            observe(
+                &mut policy,
+                6_000,
+                WindowState::Minimized,
+                MemoryPressure::Low,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 8 }]
+        );
+        // Pressure recovering does not loosen or cycle inside the episode.
+        assert!(observe(
+            &mut policy,
+            7_000,
+            WindowState::Minimized,
+            MemoryPressure::High,
+            &processes
+        )
+        .is_empty());
+        assert!(observe(
+            &mut policy,
+            8_000,
+            WindowState::Minimized,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn scarce_pressure_caps_housekeeping_first() {
+        let processes = [
+            process(1, ProcessRole::Main),
+            process(2, ProcessRole::Renderer),
+            process(3, ProcessRole::Crashpad),
+            process(4, ProcessRole::Utility),
+        ];
+        let (_, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
+        let ids: Vec<u64> = actions
+            .iter()
+            .map(|action| match action {
+                Action::TrimAndCap { id, .. } => *id,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, vec![3, 4, 2, 1]);
+    }
+
+    #[test]
+    fn visible_background_trims_only() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(Config::default());
+        observe(
+            &mut policy,
+            0,
+            WindowState::VisibleBackground,
+            MemoryPressure::Low,
+            &processes,
+        );
+        assert_eq!(
+            observe(
+                &mut policy,
+                2_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::Low,
+                &processes
+            ),
+            vec![Action::Trim { id: 1 }]
+        );
+        // Minimizing later in the same episode adds the cap, no second trim.
+        assert_eq!(
+            observe(
+                &mut policy,
+                3_000,
+                WindowState::Minimized,
+                MemoryPressure::Low,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 8 }]
+        );
+        // Back to visible: the automatic cap comes off.
+        assert_eq!(
+            observe(
+                &mut policy,
+                4_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::Low,
+                &processes
+            ),
+            vec![Action::Release { id: 1 }]
+        );
+    }
+
+    #[test]
+    fn active_audio_is_never_touched() {
+        let mut audio = process(1, ProcessRole::Audio);
+        audio.audio_active = true;
+        let processes = [audio, process(2, ProcessRole::Renderer)];
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
+        assert_eq!(actions, vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]);
+        // Still nothing while it keeps playing, in any pressure.
+        assert!(observe(
+            &mut policy,
+            5_000,
+            WindowState::Minimized,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn audio_starting_mid_episode_releases_its_cap() {
+        let mut root = process(1, ProcessRole::Main);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
+        root.role = ProcessRole::Audio;
+        root.audio_active = true;
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &[root]
+            ),
+            vec![Action::Release { id: 1 }]
+        );
+        // And it stays untouched while playing.
+        assert!(observe(
+            &mut policy,
+            6_000,
+            WindowState::Minimized,
+            MemoryPressure::Low,
+            &[root]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn foreground_unknown_and_disabled_release_everything() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        for window in [WindowState::Foreground, WindowState::Unknown] {
+            let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+            assert_eq!(
+                observe(
+                    &mut policy,
+                    5_000,
+                    window,
+                    MemoryPressure::Normal,
+                    &processes
+                ),
+                vec![Action::ReleaseAll],
+                "{window:?}"
+            );
+            // No residual cap: repeating the state releases nothing more.
+            assert!(observe(
+                &mut policy,
+                6_000,
+                window,
+                MemoryPressure::Normal,
+                &processes
+            )
+            .is_empty());
+        }
+
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        policy.set_config(Config {
+            enabled: false,
+            ..Config::default()
+        });
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::ReleaseAll]
+        );
+        // Disabled stays quiet, and re-enabling starts a fresh episode.
+        assert!(observe(
+            &mut policy,
+            6_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        policy.set_config(Config::default());
+        assert!(observe(
+            &mut policy,
+            10_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert_eq!(
+            observe(
+                &mut policy,
+                12_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn set_config_preserves_the_episode_and_reconciles() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        // Pending delay is not restarted by a configuration change.
+        let mut policy = Policy::new(Config::default());
+        observe(
+            &mut policy,
+            0,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        policy.set_config(Config::default());
+        assert_eq!(
+            observe(
+                &mut policy,
+                2_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+        // Same configuration again: no repeated trim, no cap churn.
+        policy.set_config(Config::default());
+        assert!(observe(
+            &mut policy,
+            3_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        // Manual limit added mid-episode moves the applied cap, no re-trim.
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        assert_eq!(
+            observe(
+                &mut policy,
+                4_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 48 }]
+        );
+        // Changed manual value reconciles the same way.
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(24)));
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 24 }]
+        );
+        // Cleared manual limit falls back to the automatic floor, leaving
+        // no residual manual value behind.
+        policy.set_config(Config::default());
+        assert_eq!(
+            observe(
+                &mut policy,
+                6_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 16 }]
+        );
+        // Deselecting the trigger for the current state releases everything.
+        policy.set_config(Config {
+            triggers: Triggers::new(false, true, true).unwrap(),
+            ..Config::default()
+        });
+        assert_eq!(
+            observe(
+                &mut policy,
+                7_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::ReleaseAll]
+        );
+    }
+
+    #[test]
+    fn clearing_a_manual_limit_while_visible_releases_the_cap() {
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(config);
+        observe(
+            &mut policy,
+            0,
+            WindowState::VisibleBackground,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        assert_eq!(
+            observe(
+                &mut policy,
+                2_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 48 }]
+        );
+        policy.set_config(Config::default());
+        assert_eq!(
+            observe(
+                &mut policy,
+                3_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::Release { id: 1 }]
+        );
+    }
+
+    #[test]
+    fn unselected_trigger_never_acts_and_releases() {
+        let config = Config {
+            triggers: Triggers::new(true, false, false).unwrap(),
+            ..Config::default()
+        };
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(config);
+        observe(
+            &mut policy,
+            0,
+            WindowState::VisibleBackground,
+            MemoryPressure::Low,
+            &processes,
+        );
+        assert!(observe(
+            &mut policy,
+            10_000,
+            WindowState::VisibleBackground,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+        observe(
+            &mut policy,
+            20_000,
+            WindowState::Tray,
+            MemoryPressure::Low,
+            &processes,
+        );
+        assert!(observe(
+            &mut policy,
+            30_000,
+            WindowState::Tray,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+
+        let (mut policy, _) = acted(config, MemoryPressure::Normal, &processes);
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::ReleaseAll]
+        );
+    }
+
+    #[test]
+    fn manual_role_limit_wins_over_automatic() {
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let processes = [process(1, ProcessRole::Renderer)];
+        // Plenty of memory and scarce alike: the manual value, not the floor.
+        for pressure in [
+            MemoryPressure::High,
+            MemoryPressure::Normal,
+            MemoryPressure::Low,
+        ] {
+            let (_, actions) = acted(config, pressure, &processes);
+            assert_eq!(
+                actions,
+                vec![Action::TrimAndCap { id: 1, cap_mb: 48 }],
+                "{pressure:?}"
+            );
+        }
+        // Manual also wins over the visible-background trim-only rule.
+        let mut policy = Policy::new(config);
+        observe(
+            &mut policy,
+            0,
+            WindowState::VisibleBackground,
+            MemoryPressure::High,
+            &processes,
+        );
+        assert_eq!(
+            observe(
+                &mut policy,
+                2_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::High,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 48 }]
+        );
+        // Escalation never tightens a manual cap.
+        let (mut policy, _) = acted(config, MemoryPressure::Normal, &processes);
+        assert!(observe(
+            &mut policy,
+            5_000,
+            WindowState::Minimized,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn manual_limit_is_per_role_and_clamped() {
+        let config = Config::default()
+            .with_manual_cap(ProcessRole::Renderer, Some(1))
+            .with_manual_cap(ProcessRole::Gpu, Some(30));
+        assert_eq!(
+            config.manual_cap_mb(ProcessRole::Renderer),
+            Some(MIN_CAP_MB)
+        );
+        assert_eq!(config.manual_cap_mb(ProcessRole::Gpu), Some(30));
+        assert_eq!(config.manual_cap_mb(ProcessRole::Main), None);
+        let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
+        assert_eq!(cleared.manual_cap_mb(ProcessRole::Gpu), None);
+    }
+
+    #[test]
+    fn manual_limit_still_never_touches_active_audio() {
+        let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(36));
+        let mut audio = process(1, ProcessRole::Audio);
+        audio.audio_active = true;
+        let (_, actions) = acted(config, MemoryPressure::Low, &[audio]);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn new_process_mid_episode_gets_its_one_action() {
+        let first = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &first);
+        let both = [
+            process(1, ProcessRole::Renderer),
+            process(2, ProcessRole::Utility),
+        ];
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &both
+            ),
+            vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]
+        );
+        assert!(observe(
+            &mut policy,
+            6_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &both
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn escalation_from_an_automatic_cap_is_cap_only() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, first) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(first, vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]);
+        // Normal -> scarce over an existing automatic cap: tighten to the
+        // minimum floor with Cap alone, never a second trim.
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Low,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 8 }]
+        );
+        assert!(observe(
+            &mut policy,
+            6_000,
+            WindowState::Minimized,
+            MemoryPressure::Low,
+            &processes
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn tray_episode_with_asymmetric_triggers() {
+        // Only tray selected: minimize and unfocus never act, tray does.
+        let config = Config {
+            triggers: Triggers::new(false, false, true).unwrap(),
+            ..Config::default()
+        };
+        assert!(!config.triggers.on_minimize());
+        assert!(!config.triggers.on_unfocus());
+        assert!(config.triggers.on_tray());
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(config);
+        for window in [WindowState::Minimized, WindowState::VisibleBackground] {
+            observe(&mut policy, 0, window, MemoryPressure::Low, &processes);
+            assert!(
+                observe(&mut policy, 10_000, window, MemoryPressure::Low, &processes).is_empty(),
+                "{window:?}"
+            );
+        }
+        observe(
+            &mut policy,
+            20_000,
+            WindowState::Tray,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        assert!(observe(
+            &mut policy,
+            21_999,
+            WindowState::Tray,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert_eq!(
+            observe(
+                &mut policy,
+                22_000,
+                WindowState::Tray,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+        // Leaving the tray for an unselected state releases the cap.
+        assert_eq!(
+            observe(
+                &mut policy,
+                23_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::ReleaseAll]
+        );
+    }
+
+    #[test]
+    fn audio_stopping_lets_the_episode_act() {
+        // Form one: active from the start, never touched; when it stops,
+        // the process gets its one episode action at the audio floor.
+        let mut audio = process(1, ProcessRole::Audio);
+        audio.audio_active = true;
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &[audio]);
+        assert!(actions.is_empty());
+        audio.audio_active = false;
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &[audio]
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 36 }]
+        );
+
+        // Form two: capped, released when audio started, and when audio
+        // stops the cap returns without a second trim.
+        let mut root = process(1, ProcessRole::Main);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
+        root.role = ProcessRole::Audio;
+        root.audio_active = true;
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &[root]
+            ),
+            vec![Action::Release { id: 1 }]
+        );
+        root.role = ProcessRole::Main;
+        root.audio_active = false;
+        assert_eq!(
+            observe(
+                &mut policy,
+                6_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &[root]
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn active_audio_in_a_non_audio_role_is_untouched() {
+        // The session flag decides, not the role label: a renderer holding
+        // the active session is as untouchable as the Audio role, even with
+        // a manual limit on its role.
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let mut renderer = process(1, ProcessRole::Renderer);
+        renderer.audio_active = true;
+        let processes = [renderer, process(2, ProcessRole::Utility)];
+        let (mut policy, actions) = acted(config, MemoryPressure::Low, &processes);
+        assert_eq!(actions, vec![Action::TrimAndCap { id: 2, cap_mb: 4 }]);
+        renderer.audio_active = false;
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Low,
+                &[renderer, process(2, ProcessRole::Utility)]
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 48 }]
+        );
+    }
+
+    #[test]
+    fn leaving_and_returning_to_the_tree_acts_again() {
+        let both = [
+            process(1, ProcessRole::Renderer),
+            process(2, ProcessRole::Utility),
+        ];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &both);
+        // Process 2 leaves: no action for it, its recovery record is the
+        // caller's concern.
+        assert!(observe(
+            &mut policy,
+            5_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &both[..1]
+        )
+        .is_empty());
+        // The same id returning is treated as a new instance and gets its
+        // one action; the one that stayed is not re-trimmed.
+        assert_eq!(
+            observe(
+                &mut policy,
+                6_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &both
+            ),
+            vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]
+        );
+    }
+
+    #[test]
+    fn custom_delay_including_zero() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        // Zero delay acts on the first triggered observation.
+        let mut policy = Policy::new(Config {
+            background_delay_ms: 0,
+            ..Config::default()
+        });
+        assert_eq!(
+            observe(
+                &mut policy,
+                1_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+        // A longer custom delay gates from the first triggered observation.
+        let mut policy = Policy::new(Config {
+            background_delay_ms: 5_000,
+            ..Config::default()
+        });
+        observe(
+            &mut policy,
+            1_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        assert!(observe(
+            &mut policy,
+            5_999,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes
+        )
+        .is_empty());
+        assert_eq!(
+            observe(
+                &mut policy,
+                6_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn audio_floors_are_the_field_observation_literals() {
+        // Pinned literals, not the functions under test: roughly 36 MB keeps
+        // playback intact, 25 MB is the scarce-pressure minimum.
+        assert_eq!(provisional_floor_mb(ProcessRole::Audio), 36);
+        assert_eq!(provisional_minimum_floor_mb(ProcessRole::Audio), 25);
+        let processes = [process(1, ProcessRole::Audio)];
+        let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(normal, vec![Action::TrimAndCap { id: 1, cap_mb: 36 }]);
+        let (_, low) = acted(Config::default(), MemoryPressure::Low, &processes);
+        assert_eq!(low, vec![Action::TrimAndCap { id: 1, cap_mb: 25 }]);
+    }
+
+    #[test]
+    fn a_new_episode_acts_again() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        observe(
+            &mut policy,
+            5_000,
+            WindowState::Foreground,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        observe(
+            &mut policy,
+            10_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &processes,
+        );
+        assert_eq!(
+            observe(
+                &mut policy,
+                12_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+}
