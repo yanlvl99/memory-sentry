@@ -63,7 +63,7 @@ Keep each document to its own purpose; do not duplicate the adaptive algorithm a
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
-- `docs/SERVER-MIGRATION.md` — Node-to-Rust migration history and legacy recovery compatibility.
+- `docs/SERVER.md` — the server: responsibilities, MemLeash boundary, safety model, installer, status.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.
 - `CHANGELOG.md` — user-facing change history (Keep a Changelog; preserve past entries).
 
