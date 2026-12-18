@@ -22,17 +22,16 @@ Two parts, never conflated:
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent adaptive policy and unit tests. No
     Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI (process snapshot, window state, arch
-    check, single-instance lock). `#![cfg(windows)]`. Working-set caps/trims, foreground and
-    audio-session detection, and system memory readings come from the MemLeash library, pinned by
-    commit in `server/Cargo.toml`; releasing a cap returns the process to the Windows default
-    soft limits.
-  - `crates/Spotify`: the `AppProfile` implementor holding all Spotify-specific knowledge (executable
-    name, Chromium command-line role classification, sub-labels). The generic engine reaches the
-    managed app only through the `AppProfile` trait, so supporting another app means adding one crate.
+  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (process snapshot
+    with PEB command lines, memory counters, window-state classification, arch check,
+    single-instance lock). `#![cfg(windows)]`. Working-set caps/trims/pins, window enumeration,
+    foreground and audio-session detection, role classification and system memory readings come
+    from the MemLeash library, pinned by commit in `server/Cargo.toml`; releasing a cap returns
+    the process to the Windows default soft limits.
   - `src/`: the `memory-sentry-server` binary. `Runtime.rs` (facade) plus in-crate modules
     `Runtime/{Setup,Store,Api,Monitor}.rs`, and `main.rs` (CLI entry: configure, monitor, launch,
-    swap, uninstall).
+    swap, uninstall). The Spotify profile (executable name, Chromium role tokens, sub-labels) is
+    built in `Monitor.rs` with MemLeash's profile builder.
 
 The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships the server
 (`MemorySentry.exe`) and the Custom App. `scripts/build-package.ps1` builds it.
