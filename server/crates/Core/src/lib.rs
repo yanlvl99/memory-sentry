@@ -972,7 +972,102 @@ mod tests {
         assert!(!ProcessRole::is_known_label(""));
     }
 
+    #[test]
+    fn fixed_limit_sequence_trims_before_pinning() {
+        // The order is the point: emptying after pinning would ignore the
+        // hard floor, so the recorded call order must be trim, then pin,
+        // with no fallback when the pin holds.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let outcome = apply_fixed_limit_sequence(
+            true,
+            || {
+                calls.borrow_mut().push("trim");
+                Ok::<(), &str>(())
+            },
+            || {
+                calls.borrow_mut().push("pin");
+                Ok::<(), &str>(())
+            },
+            || {
+                calls.borrow_mut().push("fallback");
+                Ok::<(), &str>(())
+            },
+        )
+        .expect("sequence succeeds");
+        assert_eq!(*calls.borrow(), ["trim", "pin"]);
+        assert_eq!(outcome.trim, FixedLimitTrim::Trimmed);
+        assert!(outcome.pinned);
+        assert_eq!(outcome.pin_error, None);
+    }
 
+    #[test]
+    fn fixed_limit_sequence_without_trim_only_pins() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let outcome = apply_fixed_limit_sequence(
+            false,
+            || {
+                calls.borrow_mut().push("trim");
+                Ok::<(), &str>(())
+            },
+            || {
+                calls.borrow_mut().push("pin");
+                Ok::<(), &str>(())
+            },
+            || {
+                calls.borrow_mut().push("fallback");
+                Ok::<(), &str>(())
+            },
+        )
+        .expect("sequence succeeds");
+        assert_eq!(*calls.borrow(), ["pin"]);
+        assert_eq!(outcome.trim, FixedLimitTrim::NotRequested);
+        assert!(outcome.pinned);
+    }
 
+    #[test]
+    fn fixed_limit_sequence_falls_back_to_ceiling_when_pinning_is_refused() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let outcome = apply_fixed_limit_sequence(
+            true,
+            || {
+                calls.borrow_mut().push("trim");
+                Ok::<(), &str>(())
+            },
+            || {
+                calls.borrow_mut().push("pin");
+                Err("hard floor reservation refused")
+            },
+            || {
+                calls.borrow_mut().push("fallback");
+                Ok::<(), &str>(())
+            },
+        )
+        .expect("fallback keeps the process limited");
+        assert_eq!(*calls.borrow(), ["trim", "pin", "fallback"]);
+        assert!(!outcome.pinned);
+        assert_eq!(outcome.pin_error, Some("hard floor reservation refused"));
+    }
 
+    #[test]
+    fn fixed_limit_sequence_surfaces_fallback_failure_and_tolerates_trim_failure() {
+        // A failed trim does not stop the pin; a failed fallback is the error.
+        let outcome = apply_fixed_limit_sequence(
+            true,
+            || Err::<(), &str>("trim failed"),
+            || Ok::<(), &str>(()),
+            || Ok::<(), &str>(()),
+        )
+        .expect("trim failure is best-effort");
+        assert_eq!(outcome.trim, FixedLimitTrim::TrimFailed);
+        assert!(outcome.pinned);
+
+        let error = apply_fixed_limit_sequence(
+            false,
+            || Ok::<(), &str>(()),
+            || Err("pin refused"),
+            || Err("fallback failed"),
+        )
+        .expect_err("fallback failure surfaces");
+        assert_eq!(error, "fallback failed");
+    }
 }

@@ -1669,5 +1669,19 @@ pub fn launch_monitor() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::trim_before_fixed_limit;
 
+    #[test]
+    fn fixed_limit_trims_first_only_when_the_limit_is_not_the_trim() {
+        // trim_to_cap on: the pinned limit itself bounds the working set, no
+        // explicit empty first.
+        assert!(!trim_before_fixed_limit(true, Some(200.0), 38));
+        // trim_to_cap off and above the limit: empty first, then pin.
+        assert!(trim_before_fixed_limit(false, Some(200.0), 38));
+        // At or below the limit there is nothing to release.
+        assert!(!trim_before_fixed_limit(false, Some(38.0), 38));
+        assert!(!trim_before_fixed_limit(false, Some(20.0), 38));
+        // Unknown working set never triggers a blind trim.
+        assert!(!trim_before_fixed_limit(false, None, 38));
+    }
 }
