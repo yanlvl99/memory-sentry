@@ -14,4 +14,4 @@ path = "src/lib.rs"
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
-memleash = { git = "https://github.com/yanlvl99/memleash", rev = "9f7051fe58e58be1e40b90b27386da23bc8a9ce8" }
+memleash = { git = "https://github.com/yanlvl99/memleash", rev = "e912c553653dfe3a10725de280842e0e27b8e133" }

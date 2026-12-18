@@ -69,15 +69,13 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             .or_else(|| profile.map(|p| p.current_cap_mb));
         let default_cap = role.manual_default_cap_mb();
         let adaptive_status = profile.map(|p| p.last_reason.as_str()).unwrap_or("baseline");
-        // Parse the command line once per process per poll: the sub-label feeds both the reported
-        // field and the identity key, so identity is rebuilt from the sub-label we already have rather
-        // than re-parsing it, and the manual-cap lookup is keyed on that identity directly.
-        let (identity, sub_label) = identity_and_sub_label(&p.cmd, *role);
-        let manual_cap = manual_cap_for_identity(&state.settings, &identity, *role);
+        let identity = &p.identity;
+        let sub_label = &p.sub_label;
+        let manual_cap = manual_cap_for_identity(&state.settings, identity, *role);
         // Learned cross-session usage profile for this identity (local-only telemetry): the EWMA
         // score and the App-Standby-style bucket it falls in, so the dashboard can show "Perfil
         // aprendido". Null until this identity has been sampled long enough to persist a score.
-        let learned = state.settings.usage_scores.get(&identity).copied();
+        let learned = state.settings.usage_scores.get(identity).copied();
         let bucket = learned.map(|score| memory_sentry_core::usage_bucket(score as f64).label());
         // Demand and floor behind the current target: the percentile the policy aims at and the
         // effective floor (absolute, state or learned) it may not cross. Surfaced in the debug table so
@@ -93,7 +91,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"privateMB\":{},\"cpuPercent\":{},\"pageFaultCount\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"included\":true,\"limitMB\":{},\"manualCapMB\":{},\"defaultLimitMB\":{},\"adaptiveStatus\":{},\"usageScore\":{},\"usageBucket\":{},\"demandP95MB\":{},\"minimumCapMB\":{}}}",
             p.pid, json_quote(&p.creation.to_string()), json_quote(role.label()),
             json_optional_string(sub_label.as_deref()),
-            json_quote(&identity),
+            json_quote(identity),
             json_optional_number(p.working_set_mb),
             json_optional_number(p.private_working_set_mb),
             json_optional_number(p.private_mb),
@@ -408,7 +406,7 @@ pub(crate) fn live_target_for_identity(
     }
     descendants(state)
         .into_iter()
-        .find(|(process, role)| process_identity(&process.cmd, *role) == identity)
+        .find(|(process, _role)| process.identity == identity)
 }
 
 fn manual_cap_identity(state: &AppState, body: &str, action: &str) -> Result<String, String> {

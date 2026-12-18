@@ -22,12 +22,12 @@ Two parts, never conflated:
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent adaptive policy and unit tests. No
     Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (process snapshot
-    with PEB command lines, memory counters, window-state classification, arch check,
-    single-instance lock). `#![cfg(windows)]`. Working-set caps/trims/pins, window enumeration,
-    foreground and audio-session detection, role classification and system memory readings come
-    from the MemLeash library, pinned by commit in `server/Cargo.toml`; releasing a cap returns
-    the process to the Windows default soft limits.
+  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (window-state
+    classification, the installer's process enumeration, arch check, single-instance lock).
+    `#![cfg(windows)]`. Process discovery and classification, command lines, memory counters,
+    working-set caps/trims/pins, window enumeration, foreground and audio-session detection and
+    system memory readings come from the MemLeash library, pinned by commit in
+    `server/Cargo.toml`; releasing a cap returns the process to the Windows default soft limits.
   - `src/`: the `memory-sentry-server` binary. `Runtime.rs` (facade) plus in-crate modules
     `Runtime/{Setup,Store,Api,Monitor}.rs`, and `main.rs` (CLI entry: configure, monitor, launch,
     swap, uninstall). The Spotify profile (executable name, Chromium role tokens, sub-labels) is
@@ -63,7 +63,7 @@ Keep each document to its own purpose; do not duplicate the adaptive algorithm a
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
-- `docs/SERVER-MIGRATION.md` — Node-to-Rust migration history and legacy recovery compatibility.
+- `docs/SERVER.md` — the server: responsibilities, MemLeash boundary, safety model, installer, status.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.
 - `CHANGELOG.md` — user-facing change history (Keep a Changelog; preserve past entries).
 

@@ -5,7 +5,7 @@ use memory_sentry_windows as windows;
 use memory_sentry_core::{
     MemoryPressure, ProcessRole, DemandHistogram, MAX_CAP_MB, MIN_CAP_MB, pressure_level,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -89,13 +89,13 @@ pub(crate) struct Settings {
     auto_role_caps: BTreeMap<String, u32>,
     // Cross-session local usage telemetry: a per-identity busy-fraction score (0..=100) kept as an
     // EWMA so a rarely-used identity is already treated as Rare in the first minutes after launch,
-    // before this session has its own samples. Keyed by process_identity (role + sub-label), NEVER a
+    // before this session has its own samples. Keyed by identity (role + sub-label), NEVER a
     // PID. Local-only, never uploaded (see PRIVACY.md).
     usage_scores: BTreeMap<String, u32>,
     // Learned safe edge per identity: the lowest automatic ceiling that did not make the process
     // thrash. A thrash-relief increase records the new ceiling here, and the engine never descends
     // below it again, which is what prevents an 8 -> 16 -> 8 oscillation once the per-role floors are
-    // gone. Keyed by process_identity, NEVER a PID. Local-only.
+    // gone. Keyed by identity, NEVER a PID. Local-only.
     safe_floors: BTreeMap<String, u32>,
 }
 
@@ -240,8 +240,6 @@ pub(crate) struct AppState {
     target_retry_at_ms: BTreeMap<(u32, u64), u64>,
     page_fault_baselines: BTreeMap<(u32, u64), (u64, u64)>,
     cpu_baselines: BTreeMap<(u32, u64), (u64, u64)>,
-    audio_pids: BTreeSet<u32>,
-    audio_pids_error: String,
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,
@@ -334,6 +332,7 @@ fn default_settings() -> Settings {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
 
     use super::*;
@@ -342,21 +341,38 @@ mod tests {
         Settings { token: "a".repeat(64), ..default_settings() }
     }
 
+    fn scanned(pid: u32, cmd: Option<&str>) -> memleash::ScannedProcess {
+        let class = spotify_profile().classify(cmd.unwrap_or(""), false, false);
+        memleash::ScannedProcess {
+            info: memleash::ProcessInfo {
+                id: memleash::ProcessId { pid, creation_time: 100 },
+                parent_pid: 1,
+                exe_name: "Spotify.exe".to_string(),
+            },
+            command_line: cmd.map(str::to_string),
+            role: class.role.to_string(),
+            sub_label: class.sub_label.clone(),
+            identity: class.identity.clone(),
+            config: *class.config,
+            metrics: None,
+            is_foreground: false,
+            is_audio: false,
+        }
+    }
+
     fn process_row(pid: u32, cmd: &str) -> windows::ProcessRow {
-        windows::ProcessRow {
-            pid,
-            ppid: 1,
-            cmd: cmd.to_string(),
-            creation: 100,
-            cpu_time_ms: 0.0,
-            cpu_percent: None,
-            working_set_mb: None,
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: None,
-            page_faults_delta: None,
-            page_faults_per_sec: None,
-            error_code: 0,
+        row_from_scanned(scanned(pid, Some(cmd)))
+    }
+
+    fn app_snapshot(processes: Vec<memleash::ScannedProcess>, skipped: usize) -> memleash::AppSnapshot {
+        memleash::AppSnapshot {
+            exe_name: "Spotify.exe".to_string(),
+            window_state: memleash::WindowState::Hidden,
+            window: None,
+            active_audio_pids: Default::default(),
+            audio_available: true,
+            processes,
+            skipped_processes: skipped,
         }
     }
 
@@ -378,26 +394,73 @@ mod tests {
 
     #[test]
     fn renderer_and_utility_sub_labels_disambiguate_same_role_processes() {
-        let renderer_a = "spotify.exe --type=renderer --renderer-client-id=7";
-        let renderer_b = "spotify.exe --type=renderer --renderer-client-id=3";
-        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Renderer).1.as_deref(), Some("#7"));
-        assert_eq!(identity_and_sub_label(renderer_b, ProcessRole::Renderer).1.as_deref(), Some("#3"));
-        let utility = "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService";
-        assert_eq!(identity_and_sub_label(utility, ProcessRole::Utility).1.as_deref(), Some("network"));
-        assert_eq!(identity_and_sub_label("spotify.exe --type=renderer --extension-process", ProcessRole::Renderer).1.as_deref(), Some("ext"));
-        assert_eq!(identity_and_sub_label("spotify.exe --type=renderer", ProcessRole::Renderer).1, None);
-        assert_eq!(identity_and_sub_label("spotify.exe", ProcessRole::Main).1, None);
-        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Renderer).0, "Renderer:#7");
-        assert_eq!(identity_and_sub_label(utility, ProcessRole::Utility).0, "Utility:network");
-        assert_eq!(identity_and_sub_label("spotify.exe", ProcessRole::Main).0, "Main");
+        let renderer_a = process_row(1, "spotify.exe --type=renderer --renderer-client-id=7");
+        let renderer_b = process_row(2, "spotify.exe --type=renderer --renderer-client-id=3");
+        assert_eq!(renderer_a.sub_label.as_deref(), Some("#7"));
+        assert_eq!(renderer_b.sub_label.as_deref(), Some("#3"));
+        let utility = process_row(3, "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService");
+        assert_eq!(utility.sub_label.as_deref(), Some("network"));
+        let ext = process_row(4, "spotify.exe --type=renderer --extension-process");
+        assert_eq!(ext.sub_label.as_deref(), Some("ext"));
+        assert_eq!(ext.identity, "Renderer:ext");
+        assert_eq!(process_row(5, "spotify.exe --type=renderer").sub_label, None);
+        assert_eq!(renderer_a.identity, "Renderer:#7");
+        assert_eq!(utility.identity, "Utility:network");
         // A role from the audio session carries no token sub-label.
-        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Audio), ("Audio".to_string(), None));
+        let mut audio = scanned(6, Some("spotify.exe --type=renderer --renderer-client-id=7"));
+        audio.role = "Audio".to_string();
+        audio.identity = "Audio".to_string();
+        audio.sub_label = None;
+        let audio = row_from_scanned(audio);
+        assert_eq!((audio.identity.as_str(), audio.sub_label.as_deref()), ("Audio", None));
+        // Missing metrics derive the row error code; the command line defaults empty.
+        let unreadable = row_from_scanned(scanned(7, None));
+        assert_eq!(unreadable.error_code, -1);
+        assert!(unreadable.cmd.is_empty());
+        // Present metrics land on the row field by field.
+        let mut measured = scanned(8, Some("spotify.exe --type=renderer"));
+        measured.metrics = Some(memleash::ProcessMetrics {
+            working_set_mb: 120.5,
+            private_working_set_mb: Some(80.25),
+            private_mb: Some(200.75),
+            page_fault_count: 4242,
+            cpu_time_ms: 9000.0,
+        });
+        let measured = row_from_scanned(measured);
+        assert_eq!(measured.working_set_mb, Some(120.5));
+        assert_eq!(measured.private_working_set_mb, Some(80.25));
+        assert_eq!(measured.private_mb, Some(200.75));
+        assert_eq!(measured.cpu_time_ms, 9000.0);
+        assert_eq!(measured.page_fault_count, Some(4242));
+        assert_eq!(measured.error_code, 0);
+    }
+
+    #[test]
+    fn scan_guard_rejects_partial_and_broad_discovery_failures() {
+        // Complete discovery, including Spotify simply not running, is accepted.
+        assert!(adapt_scan(app_snapshot(vec![], 0)).is_ok());
+        assert!(adapt_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0)).is_ok());
+        // Any skipped process is partial discovery, even with readable siblings.
+        assert!(adapt_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 1)).is_err());
+        assert!(adapt_scan(app_snapshot(vec![], 2)).is_err());
+        // Every command line unreadable collapses identities to bare roles.
+        assert!(adapt_scan(app_snapshot(vec![scanned(1, None), scanned(2, None)], 0)).is_err());
+        // Audio sessions unreadable: the audio process would lose its protection.
+        let mut no_audio = app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0);
+        no_audio.audio_available = false;
+        assert!(adapt_scan(no_audio).is_err());
+        // One unreadable command line among readable ones stays a degraded row.
+        assert!(adapt_scan(app_snapshot(
+            vec![scanned(1, Some("spotify.exe")), scanned(2, None)],
+            0
+        ))
+        .is_ok());
     }
 
     #[test]
     fn roles_follow_the_chromium_command_line_tokens() {
         let role = |cmd: &str, pid: u32, root: Option<u32>, audio: &BTreeSet<u32>| {
-            process_role(&process_row(pid, cmd), root, audio)
+            role_from_label(spotify_profile().classify(cmd, Some(pid) == root, audio.contains(&pid)).role)
         };
         let none = BTreeSet::new();
         assert_eq!(role("spotify.exe", 1, Some(1), &none), ProcessRole::Main);
@@ -425,9 +488,9 @@ mod tests {
 
     #[test]
     fn caps_are_keyed_by_identity_with_role_default_fallback() {
-        assert_eq!(process_identity("spotify.exe --type=renderer --renderer-client-id=7", ProcessRole::Renderer), "Renderer:#7");
-        assert_eq!(process_identity("spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService", ProcessRole::Utility), "Utility:network");
-        assert_eq!(process_identity("spotify.exe", ProcessRole::Main), "Main");
+        assert_eq!(process_row(1, "spotify.exe --type=renderer --renderer-client-id=7").identity, "Renderer:#7");
+        assert_eq!(process_row(2, "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService").identity, "Utility:network");
+        assert_eq!(process_row(3, "spotify.exe --type=utility").identity, "Utility");
         let row = process_row;
         let mut settings = test_settings();
         settings.auto_optimize = false;
@@ -438,8 +501,8 @@ mod tests {
         // The individually-pinned renderer keeps its own cap; a sibling falls back to the role default.
         let pinned = row(11, "spotify.exe --type=renderer --renderer-client-id=7");
         let sibling = row(12, "spotify.exe --type=renderer --renderer-client-id=3");
-        assert_eq!(manual_cap_for_identity(&settings, &process_identity(&pinned.cmd, ProcessRole::Renderer), ProcessRole::Renderer), Some(80));
-        assert_eq!(manual_cap_for_identity(&settings, &process_identity(&sibling.cmd, ProcessRole::Renderer), ProcessRole::Renderer), Some(40));
+        assert_eq!(manual_cap_for_identity(&settings, &pinned.identity, ProcessRole::Renderer), Some(80));
+        assert_eq!(manual_cap_for_identity(&settings, &sibling.identity, ProcessRole::Renderer), Some(40));
     }
 
     #[test]
@@ -449,8 +512,8 @@ mod tests {
         settings.custom_mode = true;
         settings.manual_role_caps = BTreeMap::from([("Renderer".to_string(), 40), ("Renderer:#7".to_string(), 90)]);
         // Only the exact identity is a pin; a bare-role default must not pin every sibling.
-        assert_eq!(identity_pin_cap(&settings, &row("spotify.exe --type=renderer --renderer-client-id=7"), ProcessRole::Renderer), Some(90));
-        assert_eq!(identity_pin_cap(&settings, &row("spotify.exe --type=renderer --renderer-client-id=3"), ProcessRole::Renderer), None);
+        assert_eq!(identity_pin_cap(&settings, &row("spotify.exe --type=renderer --renderer-client-id=7")), Some(90));
+        assert_eq!(identity_pin_cap(&settings, &row("spotify.exe --type=renderer --renderer-client-id=3")), None);
     }
 
     #[test]
@@ -620,12 +683,12 @@ mod tests {
         let restarted_process = process_row(99, "spotify.exe --type=renderer");
 
         assert_eq!(
-            manual_cap_for_identity(&settings, &process_identity(&restarted_process.cmd, ProcessRole::Renderer), ProcessRole::Renderer),
+            manual_cap_for_identity(&settings, &restarted_process.identity, ProcessRole::Renderer),
             Some(52)
         );
         settings.manual_role_caps.clear();
         assert_eq!(
-            manual_cap_for_identity(&settings, &process_identity(&restarted_process.cmd, ProcessRole::Renderer), ProcessRole::Renderer),
+            manual_cap_for_identity(&settings, &restarted_process.identity, ProcessRole::Renderer),
             None
         );
     }

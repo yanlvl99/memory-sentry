@@ -19,4 +19,4 @@ The `--version` and `--self-test` commands do not change process memory. The lau
 
 Uninstall attempts recovery before removing the Custom App. If restoration cannot be confirmed, it preserves recovery data and stops removal.
 
-See [Server migration and release gate](../docs/SERVER-MIGRATION.md) and the [Release checklist](../docs/RELEASE_CHECKLIST.md).
+See [The server](../docs/SERVER.md) and the [Release checklist](../docs/RELEASE_CHECKLIST.md).
