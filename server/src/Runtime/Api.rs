@@ -72,8 +72,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         // Parse the command line once per process per poll: the sub-label feeds both the reported
         // field and the identity key, so identity is rebuilt from the sub-label we already have rather
         // than re-parsing it, and the manual-cap lookup is keyed on that identity directly.
-        let sub_label = process_sub_label(&p.cmd, *role);
-        let identity = identity_from_parts(*role, sub_label.as_deref());
+        let (identity, sub_label) = identity_and_sub_label(&p.cmd, *role);
         let manual_cap = manual_cap_for_identity(&state.settings, &identity, *role);
         // Learned cross-session usage profile for this identity (local-only telemetry): the EWMA
         // score and the App-Standby-style bucket it falls in, so the dashboard can show "Perfil
@@ -92,7 +91,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let _ = write!(
             targets_buf,
             "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"privateMB\":{},\"cpuPercent\":{},\"pageFaultCount\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"included\":true,\"limitMB\":{},\"manualCapMB\":{},\"defaultLimitMB\":{},\"adaptiveStatus\":{},\"usageScore\":{},\"usageBucket\":{},\"demandP95MB\":{},\"minimumCapMB\":{}}}",
-            p.pid, json_quote(&p.creation.to_string()), json_quote(role_name(*role)),
+            p.pid, json_quote(&p.creation.to_string()), json_quote(role.label()),
             json_optional_string(sub_label.as_deref()),
             json_quote(&identity),
             json_optional_number(p.working_set_mb),
@@ -163,7 +162,13 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         None
     };
-    let (sys_total_mb, sys_avail_mb, mem_load) = windows::system_memory();
+    let system = memleash::system_memory().unwrap_or(memleash::SystemMemory {
+        total_mb: 0,
+        available_mb: 0,
+        load_percent: 0,
+    });
+    let (sys_total_mb, sys_avail_mb, mem_load) =
+        (system.total_mb, system.available_mb, system.load_percent);
     // Report the same pressure the adaptive engine acts on (read once per pass in update_caps),
     // not a separate ratio computed here, so the dashboard and the engine never disagree.
     let pressure_str = state.current_pressure.map(|p| match p {
@@ -398,10 +403,7 @@ pub(crate) fn live_target_for_identity(
     state: &AppState,
     identity: &str,
 ) -> Option<(windows::ProcessRow, ProcessRole)> {
-    if !state.snapshot_ok
-        || state.snapshot_at_ms == 0
-        || now_ms().saturating_sub(state.snapshot_at_ms) > SNAPSHOT_STALE_MS
-    {
+    if !snapshot_fresh(state, now_ms()) {
         return None;
     }
     descendants(state)
@@ -409,13 +411,30 @@ pub(crate) fn live_target_for_identity(
         .find(|(process, role)| process_identity(&process.cmd, *role) == identity)
 }
 
-pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
+fn manual_cap_identity(state: &AppState, body: &str, action: &str) -> Result<String, String> {
     if !state.settings.enabled {
-        return Err("Enable Memory Sentry before setting a manual process limit.".to_string());
+        return Err(format!(
+            "Enable Memory Sentry before {action} a manual process limit."
+        ));
     }
-    let identity = parse_json_string(body, "identity")
+    parse_json_string(body, "identity")
         .filter(|value| !value.is_empty())
-        .ok_or("A valid process identity is required.")?;
+        .ok_or_else(|| "A valid process identity is required.".to_string())
+}
+
+fn restore_map_entry(map: &mut BTreeMap<String, u32>, key: String, previous: Option<u32>) {
+    match previous {
+        Some(previous) => {
+            map.insert(key, previous);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
+pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
+    let identity = manual_cap_identity(state, body, "setting")?;
     let cap_mb = parse_json_number(body, "capMB")
         .and_then(|value| u32::try_from(value).ok())
         .ok_or("A whole-number limit is required.")?;
@@ -427,11 +446,7 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
     // Persist the pin by IDENTITY first: it is the source of truth and survives process restarts.
     let previous = state.settings.manual_role_caps.insert(identity.clone(), cap_mb);
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        if let Some(previous) = previous {
-            state.settings.manual_role_caps.insert(identity, previous);
-        } else {
-            state.settings.manual_role_caps.remove(&identity);
-        }
+        restore_map_entry(&mut state.settings.manual_role_caps, identity, previous);
         return Err(error);
     }
     // Save the pin only. A limit is applied exclusively while Spotify is backgrounded: the monitor
@@ -442,20 +457,17 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    if !state.settings.enabled {
-        return Err("Enable Memory Sentry before clearing a manual process limit.".to_string());
-    }
-    let identity = parse_json_string(body, "identity")
-        .filter(|value| !value.is_empty())
-        .ok_or("A valid process identity is required.")?;
+    let identity = manual_cap_identity(state, body, "clearing")?;
     let previous_identity_cap = state.settings.manual_role_caps.remove(&identity);
     if previous_identity_cap.is_none() {
         return Ok(());
     }
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        if let Some(previous) = previous_identity_cap {
-            state.settings.manual_role_caps.insert(identity, previous);
-        }
+        restore_map_entry(
+            &mut state.settings.manual_role_caps,
+            identity,
+            previous_identity_cap,
+        );
         return Err(error);
     }
     // Hand the live process back to the adaptive engine now (best-effort); the loop reconciles too.
@@ -531,7 +543,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
             // written on this error path, so active_caps must match the on-disk settings.
             state.active_caps = previous_caps;
             let _ = persist_or_log(state);
-            return Err("The setting was not changed because some original process limits could not be restored.".to_string());
+            return Err("The setting was not changed because some caps could not be released.".to_string());
         }
         if failed > 0 {
             log_event(
@@ -785,26 +797,48 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
-pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
+/// One loopback request to a running server instance, shared by the launcher health check and
+/// the setup shutdown request. Returns the raw response; callers judge the status line.
+pub(crate) fn loopback_request(
+    port: u16,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<String, String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|e| format!("Could not connect to the local API on port {port}: {e}"))?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(700)))
-        .ok();
-    stream
-        .set_write_timeout(Some(Duration::from_millis(700)))
-        .ok();
+    stream.set_read_timeout(Some(timeout)).ok();
+    stream.set_write_timeout(Some(timeout)).ok();
+    let body = body.unwrap_or("");
+    let content = if body.is_empty() {
+        String::new()
+    } else {
+        format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len())
+    };
     let request = format!(
-        "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://xpui.app.spotify.com\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://xpui.app.spotify.com\r\nAuthorization: Bearer {token}\r\n{content}Connection: close\r\n\r\n{body}"
     );
     stream
         .write_all(request.as_bytes())
-        .map_err(|e| format!("Could not send local API health check: {e}"))?;
+        .map_err(|e| format!("Could not send the local API request: {e}"))?;
     let mut response = String::new();
     stream
         .read_to_string(&mut response)
-        .map_err(|e| format!("Could not read local API health check: {e}"))?;
+        .map_err(|e| format!("Could not read the local API response: {e}"))?;
+    Ok(response)
+}
+
+pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
+    let response = loopback_request(
+        port,
+        token,
+        "GET",
+        "/api/status",
+        None,
+        Duration::from_millis(700),
+    )?;
     if response.starts_with("HTTP/1.1 200") {
         return Ok(());
     }

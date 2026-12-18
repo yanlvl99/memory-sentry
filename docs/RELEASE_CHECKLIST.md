@@ -17,7 +17,7 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Install on a clean user account with Spotify Desktop and Spicetify already installed.
 - [ ] Verify setup rejects unsupported OS editions before modifying files.
 - [ ] Confirm setup is per-user, does not ask for admin and does not alter antivirus/SmartScreen/firewall settings.
-- [ ] Confirm original process limits are durably saved before each initial cap.
+- [ ] Confirm the recovery record is durably saved before each initial cap.
 - [ ] Confirm every role starts at a 38 MB automatic ceiling with a 4 MB absolute floor, and that Audio adapts upward to 60 MB under sustained load like the other roles.
 - [ ] Confirm the ceiling follows the working-set percentile and that a machine with plenty of free memory keeps a wider margin than one under pressure.
 - [ ] Confirm a process that faults heavily per resident megabyte, or burns CPU while holding a small share of its ceiling, receives a relief increase and that the engine does not descend back into that ceiling afterwards (learned safe floor).

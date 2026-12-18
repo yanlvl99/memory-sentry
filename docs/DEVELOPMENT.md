@@ -44,9 +44,9 @@ To test a new server build without restarting Spotify or the plugin, run:
 
     powershell -ExecutionPolicy Bypass -File scripts\swap-server.ps1
 
-The script builds the release binary (pass `-SkipBuild` to reuse the last build) and runs `memory-sentry-server.exe --swap <exe>`. The running instance restores its limits and exits, the new build replaces it in `%LOCALAPPDATA%\Programs\MemorySentryForSpicetify`, and the monitor relaunches. The plugin reconnects by itself on its next poll, so Spotify stays open throughout.
+The script builds the release binary (pass `-SkipBuild` to reuse the last build) and runs `memory-sentry-server.exe --swap <exe>`. The running instance releases its limits back to the Windows default soft limits and exits, the new build replaces it in `%LOCALAPPDATA%\Programs\MemorySentryForSpicetify`, and the monitor relaunches. The plugin reconnects by itself on its next poll, so Spotify stays open throughout.
 
-The release mode selector in the dashboard controls whether trimming releases memory only down to the current ceiling (`trimToCap`, default) or as much unused memory as possible. The setting is saved through `/api/config`; aggressive mode requests a one-time trim when applying a manual limit or lowering an adaptive ceiling.
+The release mode selector in the dashboard controls how a fixed limit is applied (`trimToCap`, default): with it on, the pinned floor and ceiling do the bounding on their own; with it off, the working set is emptied first and pinned second. The order is deliberate — `EmptyWorkingSet` ignores a hard floor and empties the working set regardless, so trimming after pinning would release everything anyway, while trimming first lets the pinned limits bound how far it grows back. The setting is saved through `/api/config`; aggressive mode also requests a one-time trim when lowering an adaptive ceiling. If pinning fails with a Win32 error (a refused hard-floor reservation is one cause), the server falls back to a ceiling-only cap at the same value and logs it as such; a gone process or invalid limit surfaces directly.
 
 ## Architecture
 
@@ -54,9 +54,8 @@ The server is implemented in Rust; the Custom App is JavaScript served to Spotif
 
 - app/index.js: Spicetify plugin installed by the official per-user MSI; automatic English/Brazilian Portuguese localization and missing-server help.
 - server/crates/Core/src/lib.rs: platform-independent adaptive policy and unit tests.
-- server/crates/Windows/src/lib.rs: Win32 process/memory/window primitives, process identity checks, Windows version gate and per-user single-instance lock.
-- server/crates/Spotify/src/lib.rs: the Spotify app profile (executable name, Chromium role classification and command-line sub-labels) behind the generic AppProfile seam.
-- server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the adaptive monitor.
+- server/crates/Windows/src/lib.rs: the Win32 pieces that stay local — process snapshot with PEB command lines, memory counters, window-state classification, Windows version gate and per-user single-instance lock. Working-set caps, trims, fixed-limit pinning, release to the Windows defaults, window enumeration, foreground and audio-session detection, role classification, and system memory/pressure readings come from the MemLeash library, pinned by commit in `server/Cargo.toml`.
+- server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the adaptive monitor. The Spotify profile (executable name, Chromium role tokens, sub-labels) is built in Monitor.rs with MemLeash's profile builder.
 - server/src/main.rs: the binary entry point that dispatches the configure, monitor, launch, swap and uninstall commands.
 - installer/wix/Product.wxs: per-user MSI product definition, install wizard and custom actions.
 - [BENCHMARKING.md](BENCHMARKING.md): repeatable RAM and interaction-latency tests.

@@ -12,7 +12,7 @@ The adaptive engine also keeps a coarse **learned usage profile**: a single busy
 
 ## Local storage
 
-Settings, an internal per-install access token, a recovery file containing original working-set limits, a learned per-process usage profile (the busy scores described above), and diagnostic logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. Logs are capped/rotated by the server, and the data folder (including its logs) is left in place when you uninstall, so a reinstall keeps them. No Spotify account credentials, track names, playlist data, or listening history are intentionally read or stored.
+Settings, an internal per-install access token, a recovery file listing the processes currently capped, a learned per-process usage profile (the busy scores described above), and diagnostic logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. Logs are capped/rotated by the server, and the data folder (including its logs) is left in place when you uninstall, so a reinstall keeps them. No Spotify account credentials, track names, playlist data, or listening history are intentionally read or stored.
 
 ## Local API
 
@@ -20,8 +20,8 @@ The server binds only to `127.0.0.1`, checks the request host and Spotify HTTPS 
 
 ## Dependencies and installation
 
-The current server is written in Rust with no third-party runtime dependencies and does not require a global Node.js installation or Koffi. Node.js 22+ may be requested temporarily only to restore limits recorded by a legacy Node-based installation. The source and installer are public so the behavior can be audited. The installer does not ask for administrator privileges and does not disable operating-system security controls.
+The current server is written in Rust and builds on the MemLeash library, pinned to a fixed commit, along with the crates it pulls in; nothing is downloaded at runtime. It does not require a global Node.js installation or Koffi. Node.js 22+ may be requested temporarily only to restore limits recorded by a legacy Node-based installation. The source and installer are public so the behavior can be audited. The installer does not ask for administrator privileges and does not disable operating-system security controls.
 
 ## User control
 
-Optimization can be switched off by selecting **Disabled** in the dashboard. When disabled or when Spotify becomes visible, the server attempts to restore saved original working-set limits. The package includes an uninstaller and recovery procedure. A forced process termination or system crash can interrupt cleanup, so original settings are persisted before applying changes and recovery is attempted on the next launch.
+Optimization can be switched off by selecting **Disabled** in the dashboard. When disabled or when Spotify becomes visible, the server releases the caps it applied, returning processes to the Windows default limits. The package includes an uninstaller and recovery procedure. A forced process termination or system crash can interrupt cleanup, so applied caps are recorded before they take effect and recovery is attempted on the next launch.

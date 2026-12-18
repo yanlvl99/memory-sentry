@@ -20,11 +20,11 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 ## What it does
 
 - **Per-process limits:** Monitors Spotify's process tree instead of treating the application as one process.
-- **Adaptive control:** Adjusts working-set ceilings using each process's recent memory demand and system memory pressure.
+- **Adaptive control:** Each process starts pinned at a fixed working-set limit; after that, adaptive adjustments move its ceiling using recent memory demand and system memory pressure.
 - **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, hidden, or in any combination of those states.
-- **Manual limits:** Pin an individual process to a fixed ceiling while other processes continue using the adaptive policy.
+- **Manual limits:** Pin an individual process to a fixed working-set limit while other processes continue using the adaptive policy.
 - **Persistent identities:** Manual and learned settings follow a process identity derived from its role and selected command-line attributes, not its Windows PID.
-- **Recovery:** Requests restoration of the original Windows limits when Spotify returns to the foreground or optimization is disabled.
+- **Recovery:** Releases its caps, returning Spotify to the Windows default limits, when Spotify returns to the foreground or optimization is disabled.
 
 ## Requirements
 
@@ -55,7 +55,7 @@ Open Memory Sentry from Spotify's sidebar.
 The main memory mode has two states:
 
 - **Custom:** Runs the adaptive policy and allows individual processes to be pinned to manual limits.
-- **Disabled:** Stops applying new limits and requests restoration of the original Windows limits.
+- **Disabled:** Stops applying new limits and releases the caps already applied.
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
 
@@ -65,7 +65,7 @@ A manual limit only overrides the adaptive policy for the selected process. The 
 
 Spotify runs multiple processes for different tasks, such as audio, rendering, GPU work, and utility services. Memory Sentry discovers this process tree and classifies its members by role.
 
-The adaptive policy maintains a history of each process's working-set demand. It uses that history alongside Windows memory-pressure information to choose a suitable ceiling. CPU and page-fault signals help detect when a process may need additional headroom.
+When optimization first applies to a process, its working set is pinned at the starting limit for its role, floor and ceiling together. From there the adaptive policy maintains a history of each process's working-set demand and uses it alongside Windows memory-pressure information to move the ceiling. CPU and page-fault signals help detect when a process may need additional headroom. A manual limit pins the process at the value you choose instead.
 
 On Windows, Memory Sentry applies per-process working-set limits through [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
@@ -81,7 +81,7 @@ For a repeatable way to measure memory changes and restore responsiveness, see t
 
 ### Recovery behavior
 
-Before applying a limit, the server records the original Windows limits for the affected process. It attempts to restore them when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
+Before applying a limit, the server records the affected process so the cap can be released later. Releasing returns the process to the Windows default soft limits; it happens when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
 
 If restoration cannot be confirmed, recovery data is retained for another attempt. Do not delete recovery files manually.
 

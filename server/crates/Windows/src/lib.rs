@@ -1,5 +1,8 @@
-//! Win32 process, memory, window-state and installation primitives.
-//! All operations validate the process creation timestamp immediately before mutation.
+//! Win32 discovery and installation primitives the server still owns: process enumeration with
+//! command lines read from the remote PEB, per-process memory counters (including the private
+//! working set), window-state classification, and setup helpers. Working-set mutation, window
+//! enumeration, foreground and audio detection live in the MemLeash library; nothing here
+//! changes another process's limits.
 
 // The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows). Off
 // Windows it compiles to an empty crate, mirroring the previous `#[cfg(windows)] mod platform`.
@@ -10,11 +13,6 @@ use std::path::Path;
 use std::process::Command;
 
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
-pub const PROCESS_SET_QUOTA: u32 = 0x0100;
-pub const QUOTA_LIMITS_HARDWS_MIN_DISABLE: u32 = 0x0000_0002;
-pub const QUOTA_LIMITS_HARDWS_MAX_ENABLE: u32 = 0x0000_0004;
-pub const HARD_CAP_FLAGS: u32 = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE;
-pub const MIN_WORKING_SET_BYTES: usize = 80 * 1024;
 const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 const PROCESS_TERMINATE: u32 = 0x0001;
 const ERROR_NO_MORE_FILES: u32 = 18;
@@ -79,22 +77,6 @@ struct ProcessMemoryCountersEx2 {
     shared_commit_usage: u64,
 }
 
-// MEMORYSTATUSEX for GlobalMemoryStatusEx; the adaptive engine reads this as its memory-pressure
-// signal (Android lmkd uses Pressure Stall Information; Windows has no PSI, so dwMemoryLoad plus the
-// available/total physical ratio is the closest built-in proxy).
-#[repr(C)]
-struct MemoryStatusEx {
-    dw_length: u32,
-    dw_memory_load: u32,
-    ull_total_phys: u64,
-    ull_avail_phys: u64,
-    ull_total_page_file: u64,
-    ull_avail_page_file: u64,
-    ull_total_virtual: u64,
-    ull_avail_virtual: u64,
-    ull_avail_extended_virtual: u64,
-}
-
 #[repr(C)]
 struct RtlOsVersionInfoExW {
     size: u32,
@@ -137,9 +119,6 @@ extern "system" {
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
     fn SetLastError(error: u32);
-    fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
-    fn CreateMemoryResourceNotification(notification_type: i32) -> Handle;
-    fn QueryMemoryResourceNotification(handle: Handle, state: *mut i32) -> i32;
     fn GetProcessTimes(
         process: Handle,
         creation: *mut FileTime,
@@ -147,14 +126,6 @@ extern "system" {
         kernel: *mut FileTime,
         user: *mut FileTime,
     ) -> i32;
-    fn GetProcessWorkingSetSizeEx(
-        process: Handle,
-        minimum: *mut usize,
-        maximum: *mut usize,
-        flags: *mut u32,
-    ) -> i32;
-    fn SetProcessWorkingSetSizeEx(process: Handle, minimum: usize, maximum: usize, flags: u32) -> i32;
-    fn GetCurrentProcessId() -> u32;
     fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> Handle;
     fn ReleaseMutex(handle: Handle) -> i32;
     fn QueryFullProcessImageNameW(process: Handle, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
@@ -178,27 +149,6 @@ extern "system" {
 #[link(name = "psapi")]
 extern "system" {
     fn GetProcessMemoryInfo(process: Handle, counters: *mut c_void, size: u32) -> i32;
-    fn EmptyWorkingSet(process: Handle) -> i32;
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn IsWindow(hwnd: Handle) -> i32;
-    fn IsWindowVisible(hwnd: Handle) -> i32;
-    fn IsIconic(hwnd: Handle) -> i32;
-    fn GetForegroundWindow() -> Handle;
-    fn GetWindowThreadProcessId(hwnd: Handle, process_id: *mut u32) -> u32;
-    fn EnumWindows(callback: Option<unsafe extern "system" fn(Handle, isize) -> i32>, param: isize) -> i32;
-    fn GetWindow(hwnd: Handle, relationship: i32) -> Handle;
-    fn GetWindowLongW(hwnd: Handle, index: i32) -> i32;
-    fn GetWindowTextLengthW(hwnd: Handle) -> i32;
-    fn GetWindowTextW(hwnd: Handle, buffer: *mut u16, max_count: i32) -> i32;
-    fn GetWindowRect(hwnd: Handle, rect: *mut WindowRect) -> i32;
-}
-
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmGetWindowAttribute(hwnd: Handle, attribute: u32, value: *mut c_void, size: u32) -> i32;
 }
 
 #[link(name = "bcrypt")]
@@ -215,97 +165,6 @@ extern "system" {
         process_information: *mut c_void,
         process_information_length: u32,
         return_length: *mut u32,
-    ) -> i32;
-}
-
-/// Reads system physical memory for the adaptive pressure signal: returns
-/// `(total_mb, available_mb, memory_load_percent)`. On failure returns zeros so callers treat the
-/// pressure as unknown rather than trusting stale values.
-pub fn system_memory() -> (u64, u64, u32) {
-    let mut status = MemoryStatusEx {
-        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
-        dw_memory_load: 0,
-        ull_total_phys: 0,
-        ull_avail_phys: 0,
-        ull_total_page_file: 0,
-        ull_avail_page_file: 0,
-        ull_total_virtual: 0,
-        ull_avail_virtual: 0,
-        ull_avail_extended_virtual: 0,
-    };
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-    if ok == 0 {
-        return (0, 0, 0);
-    }
-    const MIB: u64 = 1024 * 1024;
-    (
-        status.ull_total_phys / MIB,
-        status.ull_avail_phys / MIB,
-        status.dw_memory_load,
-    )
-}
-
-/// Coarse system memory pressure. The primary signal is the OS memory resource notification, which is
-/// the same Low/High condition Windows uses to ask applications to shrink or grow; the GlobalMemoryStatusEx
-/// ratio is only a fallback when the notification object cannot be created. This is the trigger the
-/// policy uses instead of a timer, mirroring the documented Windows behaviour of keeping memory use
-/// constant while neither the Low nor the High condition is signalled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MemoryPressure {
-    High,
-    Normal,
-    Low,
-}
-
-pub fn memory_pressure() -> MemoryPressure {
-    use std::sync::OnceLock;
-    static LOW: OnceLock<usize> = OnceLock::new();
-    static HIGH: OnceLock<usize> = OnceLock::new();
-    // The handles live for the process; the OS closes them at termination. Re-creating them per poll
-    // would leak handles at the monitor cadence.
-    let low = *LOW.get_or_init(|| unsafe { CreateMemoryResourceNotification(0) as usize });
-    let high = *HIGH.get_or_init(|| unsafe { CreateMemoryResourceNotification(1) as usize });
-    let mut state: i32 = 0;
-    unsafe {
-        if low != 0
-            && QueryMemoryResourceNotification(low as Handle, &mut state) != 0
-            && state != 0
-        {
-            return MemoryPressure::Low;
-        }
-        state = 0;
-        if high != 0
-            && QueryMemoryResourceNotification(high as Handle, &mut state) != 0
-            && state != 0
-        {
-            return MemoryPressure::High;
-        }
-    }
-    let (total, available, load) = system_memory();
-    let available_pct = if total > 0 {
-        available.saturating_mul(100).checked_div(total).unwrap_or(100)
-    } else {
-        100
-    };
-    if load >= 90 || available_pct <= 10 {
-        MemoryPressure::Low
-    } else if available_pct >= 40 {
-        MemoryPressure::High
-    } else {
-        MemoryPressure::Normal
-    }
-}
-
-#[link(name = "ole32")]
-extern "system" {
-    fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
-    fn CoUninitialize();
-    fn CoCreateInstance(
-        rclsid: *const Guid,
-        outer: *mut c_void,
-        class_context: u32,
-        iid: *const Guid,
-        out: *mut *mut c_void,
     ) -> i32;
 }
 
@@ -385,13 +244,6 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct OriginalLimits {
-    pub minimum: usize,
-    pub maximum: usize,
-    pub flags: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct ProcessStats {
     pub creation: u64,
     pub cpu_time_ms: f64,
@@ -399,13 +251,6 @@ pub struct ProcessStats {
     pub private_working_set_mb: Option<f64>,
     pub private_mb: Option<f64>,
     pub page_fault_count: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RestoreOutcome {
-    Restored,
-    ProcessGone,
-    PidReused,
 }
 
 fn last_error() -> u32 {
@@ -499,228 +344,9 @@ pub fn inspect_process(pid: u32) -> Result<ProcessStats, String> {
     result
 }
 
-pub fn read_original_limits(pid: u32, expected_creation: u64) -> Result<OriginalLimits, String> {
-    let handle = open_process(pid, PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA)?;
-    let result = (|| {
-        let (creation, _) = process_times(handle)?;
-        if creation != expected_creation {
-            return Err("Process identity changed before reading working-set limits.".to_string());
-        }
-        let mut minimum = 0usize;
-        let mut maximum = 0usize;
-        let mut flags = 0u32;
-        let ok = unsafe {
-            GetProcessWorkingSetSizeEx(handle, &mut minimum, &mut maximum, &mut flags)
-        };
-        if ok == 0 {
-            return Err(format!("GetProcessWorkingSetSizeEx failed with Win32 error {}", last_error()));
-        }
-        Ok(OriginalLimits { minimum, maximum, flags })
-    })();
-    unsafe { CloseHandle(handle); }
-    result
-}
-
-pub fn set_working_set_limits(
-    pid: u32,
-    expected_creation: u64,
-    minimum: usize,
-    maximum: usize,
-    flags: u32,
-) -> Result<(), String> {
-    let handle = open_process(pid, PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA)?;
-    let result = (|| {
-        let (creation, _) = process_times(handle)?;
-        if creation != expected_creation {
-            return Err("Process identity changed before setting working-set limits; skipped.".to_string());
-        }
-        let ok = unsafe { SetProcessWorkingSetSizeEx(handle, minimum, maximum, flags) };
-        if ok == 0 {
-            return Err(format!("SetProcessWorkingSetSizeEx failed with Win32 error {}", last_error()));
-        }
-        Ok(())
-    })();
-    unsafe { CloseHandle(handle); }
-    result
-}
-
-pub fn empty_working_set(pid: u32, expected_creation: u64) -> Result<(), String> {
-    let handle = open_process(pid, PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA)?;
-    let result = (|| {
-        let (creation, _) = process_times(handle)?;
-        if creation != expected_creation {
-            return Err("Process identity changed before trimming; skipped.".to_string());
-        }
-        let ok = unsafe { EmptyWorkingSet(handle) };
-        if ok == 0 {
-            return Err(format!("EmptyWorkingSet failed with Win32 error {}", last_error()));
-        }
-        Ok(())
-    })();
-    unsafe { CloseHandle(handle); }
-    result
-}
-
-pub fn restore_working_set_limits(
-    pid: u32,
-    expected_creation: u64,
-    minimum: usize,
-    maximum: usize,
-    flags: u32,
-) -> Result<RestoreOutcome, String> {
-    let handle = match open_process(pid, PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA) {
-        Ok(handle) => handle,
-        Err(error) if error.contains("error 87") || error.contains("error 1168") => {
-            return Ok(RestoreOutcome::ProcessGone);
-        }
-        Err(error) => return Err(error),
-    };
-    let result = (|| {
-        let (creation, _) = process_times(handle)?;
-        if creation != expected_creation {
-            return Ok(RestoreOutcome::PidReused);
-        }
-        let ok = unsafe { SetProcessWorkingSetSizeEx(handle, minimum, maximum, flags) };
-        if ok == 0 {
-            return Err(format!("Could not restore PID {pid}: Win32 error {}", last_error()));
-        }
-        Ok(RestoreOutcome::Restored)
-    })();
-    unsafe { CloseHandle(handle); }
-    result
-}
-
-pub fn foreground_process_id() -> Option<u32> {
-    let foreground = unsafe { GetForegroundWindow() };
-    if foreground.is_null() {
-        return None;
-    }
-    let mut process_id = 0;
-    let thread_id = unsafe { GetWindowThreadProcessId(foreground, &mut process_id) };
-    if thread_id == 0 || process_id == 0 {
-        None
-    } else {
-        Some(process_id)
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct WindowRect {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
-const GW_OWNER: i32 = 4;
-const GWL_EXSTYLE: i32 = -20;
-const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
-const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
-const DWMWA_CLOAKED: u32 = 14;
-
-/// One titled top-level window owned by one of the scanned processes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WindowCandidate {
-    pub pid: u32,
-    pub hwnd: usize,
-    pub title: String,
-    pub on_screen: bool,
-    pub iconic: bool,
-    pub area: i64,
-}
-
-/// The shell can keep WS_VISIBLE on a window it stopped presenting (another virtual
-/// desktop, a suppressed UWP or shell surface), so visibility alone is not proof that
-/// the user can see the window.
-fn is_window_cloaked(window: Handle) -> bool {
-    let mut cloaked: i32 = 0;
-    unsafe {
-        DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED,
-            &mut cloaked as *mut i32 as *mut c_void,
-            std::mem::size_of::<i32>() as u32,
-        ) == 0
-            && cloaked != 0
-    }
-}
-
-struct WindowScan {
-    pids: Vec<u32>,
-    found: Vec<WindowCandidate>,
-}
-
-unsafe extern "system" fn scan_top_level_window(window: Handle, param: isize) -> i32 {
-    let scan = &mut *(param as *mut WindowScan);
-    if IsWindow(window) == 0 {
-        return 1;
-    }
-    let mut pid = 0;
-    if GetWindowThreadProcessId(window, &mut pid) == 0 || !scan.pids.contains(&pid) {
-        return 1;
-    }
-    // Owned windows are dialogs, and tool or no-activate windows are notifications,
-    // tray icons and invisible Electron support surfaces. None of them is the main
-    // Spotify window we are looking for.
-    if !GetWindow(window, GW_OWNER).is_null() {
-        return 1;
-    }
-    if GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
-        return 1;
-    }
-    let title_length = GetWindowTextLengthW(window);
-    if title_length <= 0 {
-        return 1;
-    }
-    let mut buffer = vec![0u16; title_length as usize + 1];
-    let written = GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32);
-    let title = String::from_utf16_lossy(&buffer[..written.max(0) as usize]);
-    let mut rect = WindowRect::default();
-    let _ = GetWindowRect(window, &mut rect);
-    let area = (rect.right - rect.left).max(0) as i64 * (rect.bottom - rect.top).max(0) as i64;
-    // A window without a usable area is a support surface (Spotify keeps a 1x1
-    // "GDI+ Window", plus IME and 0x0 helper windows). They can carry a title while
-    // never being the app window, and a real window hidden to the tray keeps its last
-    // size, so requiring a plausible area separates "hidden" from "leftover garbage".
-    const MINIMUM_WINDOW_AREA: i64 = 256;
-    if area < MINIMUM_WINDOW_AREA {
-        return 1;
-    }
-    let on_screen = IsWindowVisible(window) != 0 && !is_window_cloaked(window);
-    scan.found.push(WindowCandidate {
-        pid,
-        hwnd: window as usize,
-        title,
-        on_screen,
-        iconic: IsIconic(window) != 0,
-        area,
-    });
-    1
-}
-
-/// Every titled top-level window of the given processes, read straight from the window
-/// manager. This replaces the PowerShell MainWindowHandle probe: the .NET property only
-/// accepts unowned *visible* windows, so it always reports 0 once Spotify hides itself
-/// in the tray, and the handle it does return can be destroyed at any moment.
-pub fn window_candidates(pids: &[u32]) -> Vec<WindowCandidate> {
-    if pids.is_empty() {
-        return Vec::new();
-    }
-    let mut scan = WindowScan {
-        pids: pids.to_vec(),
-        found: Vec::new(),
-    };
-    unsafe {
-        EnumWindows(Some(scan_top_level_window), &mut scan as *mut WindowScan as isize);
-    }
-    scan.found.sort_by_key(|window| (window.pid, window.hwnd));
-    scan.found
-}
-
 /// The window that best represents the process: the largest one the user can see,
 /// then the largest minimized one, then the largest hidden one.
-fn largest_window(list: &[WindowCandidate]) -> Option<&WindowCandidate> {
+fn largest_window(list: &[memleash::WindowCandidate]) -> Option<&memleash::WindowCandidate> {
     list.iter()
         .filter(|window| window.on_screen && !window.iconic)
         .max_by_key(|window| window.area)
@@ -738,9 +364,9 @@ fn largest_window(list: &[WindowCandidate]) -> Option<&WindowCandidate> {
 /// on screen: after a tray hide the shell can hand focus to a leftover window of the
 /// same process, and trusting the process id alone would keep reporting foreground.
 pub fn classify_windows(
-    candidates: &[WindowCandidate],
+    candidates: &[memleash::WindowCandidate],
     is_foreground: bool,
-) -> (&'static str, Option<&WindowCandidate>) {
+) -> (&'static str, Option<&memleash::WindowCandidate>) {
     if candidates.is_empty() {
         return ("window-not-found", None);
     }
@@ -1141,7 +767,7 @@ pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
 /// to stop".
 pub fn installed_process_pids(installed_exe: &Path) -> Result<Vec<u32>, String> {
     let mut pids = Vec::new();
-    let self_pid = current_process_id();
+    let self_pid = std::process::id();
     for entry in process_entries()? {
         let pid = entry.th32_process_id;
         if pid != self_pid && process_matches_executable(pid, installed_exe) {
@@ -1205,377 +831,9 @@ pub fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
     Ok(SingleInstanceGuard { handle })
 }
 
-pub fn current_process_id() -> u32 {
-    unsafe { GetCurrentProcessId() }
-}
-
-const COINIT_MULTITHREADED: u32 = 0x0000_0000;
-const CLSCTX_ALL: u32 = 0x17;
-const E_RENDER: i32 = 0;
-const DEVICE_STATE_ACTIVE: u32 = 0x0000_0001;
-const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32 as i32;
-const AUDIO_SESSION_STATE_EXPIRED: i32 = 2;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
-
-const CLSID_MM_DEVICE_ENUMERATOR: Guid = Guid {
-    data1: 0xBCDE_0395,
-    data2: 0xE52F,
-    data3: 0x467C,
-    data4: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
-};
-const IID_IMM_DEVICE_ENUMERATOR: Guid = Guid {
-    data1: 0xA956_64D2,
-    data2: 0x9614,
-    data3: 0x4F35,
-    data4: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6],
-};
-const IID_IAUDIO_SESSION_MANAGER2: Guid = Guid {
-    data1: 0x77AA_99A0,
-    data2: 0x1BD6,
-    data3: 0x484F,
-    data4: [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F],
-};
-const IID_IAUDIO_SESSION_CONTROL2: Guid = Guid {
-    data1: 0xBFB7_FF88,
-    data2: 0x7239,
-    data3: 0x4FC9,
-    data4: [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D],
-};
-
-type QueryInterfaceFn = unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
-type AddRefFn = unsafe extern "system" fn(*mut c_void) -> u32;
-type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableUnknown {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-}
-
-#[repr(C)]
-struct UnknownObject {
-    vtable: *const VtableUnknown,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableImmDeviceEnumerator {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    enum_audio_endpoints: unsafe extern "system" fn(
-        *mut c_void,
-        i32,
-        u32,
-        *mut *mut ImmDeviceCollection,
-    ) -> i32,
-}
-
-#[repr(C)]
-struct ImmDeviceEnumerator {
-    vtable: *const VtableImmDeviceEnumerator,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableImmDeviceCollection {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    get_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32,
-    item: unsafe extern "system" fn(*mut c_void, u32, *mut *mut ImmDevice) -> i32,
-}
-
-#[repr(C)]
-struct ImmDeviceCollection {
-    vtable: *const VtableImmDeviceCollection,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableImmDevice {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    activate: unsafe extern "system" fn(
-        *mut c_void,
-        *const Guid,
-        u32,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> i32,
-}
-
-#[repr(C)]
-struct ImmDevice {
-    vtable: *const VtableImmDevice,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableAudioSessionManager2 {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    get_audio_session_control: *const c_void,
-    get_simple_audio_volume: *const c_void,
-    get_session_enumerator:
-        unsafe extern "system" fn(*mut c_void, *mut *mut AudioSessionEnumerator) -> i32,
-}
-
-#[repr(C)]
-struct AudioSessionManager2 {
-    vtable: *const VtableAudioSessionManager2,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableAudioSessionEnumerator {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    get_count: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32,
-    get_session: unsafe extern "system" fn(*mut c_void, i32, *mut *mut AudioSessionControl) -> i32,
-}
-
-#[repr(C)]
-struct AudioSessionEnumerator {
-    vtable: *const VtableAudioSessionEnumerator,
-}
-
-#[repr(C)]
-#[allow(dead_code)]
-struct VtableAudioSessionControl2 {
-    query_interface: QueryInterfaceFn,
-    add_ref: AddRefFn,
-    release: ReleaseFn,
-    get_state: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32,
-    get_display_name: *const c_void,
-    set_display_name: *const c_void,
-    get_icon_path: *const c_void,
-    set_icon_path: *const c_void,
-    get_grouping_param: *const c_void,
-    set_grouping_param: *const c_void,
-    register_audio_session_notification: *const c_void,
-    unregister_audio_session_notification: *const c_void,
-    get_session_identifier: *const c_void,
-    get_session_instance_identifier: *const c_void,
-    get_process_id: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32,
-}
-
-#[repr(C)]
-struct AudioSessionControl {
-    vtable: *const VtableAudioSessionControl2,
-}
-
-struct ComPtr<T> {
-    ptr: *mut T,
-}
-
-impl<T> ComPtr<T> {
-    unsafe fn claim(ptr: *mut T) -> Self {
-        debug_assert!(!ptr.is_null());
-        Self { ptr }
-    }
-
-    fn raw(&self) -> *mut c_void {
-        self.ptr.cast()
-    }
-}
-
-impl<T> Drop for ComPtr<T> {
-    fn drop(&mut self) {
-        if self.ptr.is_null() {
-            return;
-        }
-        unsafe {
-            let object = self.ptr.cast::<UnknownObject>();
-            let vtable = (*object).vtable;
-            ((*vtable).release)(self.ptr.cast());
-        }
-    }
-}
-
-fn hresult_error(context: &str, hr: i32) -> String {
-    format!("{context} failed with HRESULT 0x{:08X}", hr as u32)
-}
-
-fn check_hresult(hr: i32, context: &str) -> Result<(), String> {
-    if hr < 0 {
-        Err(hresult_error(context, hr))
-    } else {
-        Ok(())
-    }
-}
-
-unsafe fn query_interface(object: *mut c_void, iid: &Guid) -> Result<*mut c_void, i32> {
-    let base = object.cast::<UnknownObject>();
-    let vtable = (*base).vtable;
-    let mut out: *mut c_void = std::ptr::null_mut();
-    let hr = ((*vtable).query_interface)(object, iid, &mut out);
-    if hr < 0 {
-        return Err(hr);
-    }
-    Ok(out)
-}
-
-unsafe fn collect_device_session_pids(
-    device: &ComPtr<ImmDevice>,
-    pids: &mut Vec<u32>,
-) -> Result<(), String> {
-    let mut manager: *mut c_void = std::ptr::null_mut();
-    check_hresult(
-        ((*(*device.ptr).vtable).activate)(
-            device.raw(),
-            &IID_IAUDIO_SESSION_MANAGER2,
-            CLSCTX_ALL,
-            std::ptr::null_mut(),
-            &mut manager,
-        ),
-        "IMMDevice::Activate(IAudioSessionManager2)",
-    )?;
-    let manager = ComPtr::claim(manager.cast::<AudioSessionManager2>());
-
-    let mut sessions: *mut AudioSessionEnumerator = std::ptr::null_mut();
-    check_hresult(
-        ((*(*manager.ptr).vtable).get_session_enumerator)(manager.raw(), &mut sessions),
-        "IAudioSessionManager2::GetSessionEnumerator",
-    )?;
-    let sessions = ComPtr::claim(sessions);
-
-    let mut count = 0i32;
-    check_hresult(
-        ((*(*sessions.ptr).vtable).get_count)(sessions.raw(), &mut count),
-        "IAudioSessionEnumerator::GetCount",
-    )?;
-
-    for index in 0..count {
-        let mut control: *mut AudioSessionControl = std::ptr::null_mut();
-        let listed =
-            ((*(*sessions.ptr).vtable).get_session)(sessions.raw(), index, &mut control) >= 0;
-        if !listed || control.is_null() {
-            continue;
-        }
-        let control = ComPtr::claim(control);
-        let control2 = match query_interface(control.raw(), &IID_IAUDIO_SESSION_CONTROL2) {
-            Ok(ptr) => ComPtr::claim(ptr.cast::<AudioSessionControl>()),
-            Err(_) => continue,
-        };
-        let mut state = 0i32;
-        let queried = ((*(*control2.ptr).vtable).get_state)(control2.raw(), &mut state) >= 0;
-        if !queried || state == AUDIO_SESSION_STATE_EXPIRED {
-            continue;
-        }
-        let mut pid = 0u32;
-        if ((*(*control2.ptr).vtable).get_process_id)(control2.raw(), &mut pid) < 0 {
-            continue;
-        }
-        if pid != 0 {
-            pids.push(pid);
-        }
-    }
-    Ok(())
-}
-
-unsafe fn collect_audio_session_pids() -> Result<Vec<u32>, String> {
-    let mut enumerator: *mut c_void = std::ptr::null_mut();
-    check_hresult(
-        CoCreateInstance(
-            &CLSID_MM_DEVICE_ENUMERATOR,
-            std::ptr::null_mut(),
-            CLSCTX_ALL,
-            &IID_IMM_DEVICE_ENUMERATOR,
-            &mut enumerator,
-        ),
-        "CoCreateInstance(MMDeviceEnumerator)",
-    )?;
-    let enumerator = ComPtr::claim(enumerator.cast::<ImmDeviceEnumerator>());
-
-    let mut collection: *mut ImmDeviceCollection = std::ptr::null_mut();
-    check_hresult(
-        ((*(*enumerator.ptr).vtable).enum_audio_endpoints)(
-            enumerator.raw(),
-            E_RENDER,
-            DEVICE_STATE_ACTIVE,
-            &mut collection,
-        ),
-        "IMMDeviceEnumerator::EnumAudioEndpoints",
-    )?;
-    let collection = ComPtr::claim(collection);
-
-    let mut device_count = 0u32;
-    check_hresult(
-        ((*(*collection.ptr).vtable).get_count)(collection.raw(), &mut device_count),
-        "IMMDeviceCollection::GetCount",
-    )?;
-
-    let mut pids = Vec::new();
-    for index in 0..device_count {
-        let mut device: *mut ImmDevice = std::ptr::null_mut();
-        check_hresult(
-            ((*(*collection.ptr).vtable).item)(collection.raw(), index, &mut device),
-            "IMMDeviceCollection::Item",
-        )?;
-        let device = ComPtr::claim(device);
-        collect_device_session_pids(&device, &mut pids)?;
-    }
-    pids.sort_unstable();
-    pids.dedup();
-    Ok(pids)
-}
-
-pub fn audio_session_pids() -> Result<Vec<u32>, String> {
-    let hr = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_MULTITHREADED) };
-    let owns_initialization = if hr >= 0 {
-        true
-    } else if hr == RPC_E_CHANGED_MODE {
-        false
-    } else {
-        return Err(hresult_error("CoInitializeEx", hr));
-    };
-    let result = unsafe { collect_audio_session_pids() };
-    if owns_initialization {
-        unsafe { CoUninitialize(); }
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn memory_pressure_reports_a_level_without_panicking() {
-        let pressure = memory_pressure();
-        println!("memory pressure: {pressure:?}");
-        let (total, available, _) = system_memory();
-        if total > 0 {
-            assert!(available <= total);
-        }
-    }
-
-    #[test]
-    fn audio_session_pids_enumerates_without_panicking() {
-        let result = audio_session_pids();
-        match &result {
-            Ok(pids) => println!("audio session pids: {pids:?}"),
-            Err(error) => println!("audio session discovery unavailable: {error}"),
-        }
-        if let Ok(pids) = result {
-            assert!(pids.windows(2).all(|pair| pair[0] <= pair[1]));
-        }
-    }
 
     #[test]
     fn parse_command_line_utf16_decodes_a_known_command_line() {
@@ -1627,7 +885,7 @@ mod tests {
         // the whole FFI chain works on this machine: OpenProcess(QUERY_LIMITED|VM_READ) ->
         // NtQueryInformationProcess -> the x64 PEB offsets -> ReadProcessMemory. Our own test binary
         // always has a command line containing its executable name, so this asserts a non-empty read.
-        let pid = current_process_id();
+        let pid = std::process::id();
         let cmd = native_command_line(pid).expect("a process can always PEB-read its own command line");
         let exe_stem = std::env::current_exe()
             .ok()
@@ -1714,7 +972,7 @@ mod tests {
 
     #[test]
     fn classify_windows_separates_tray_hidden_from_minimized_and_visible() {
-        let window = |on_screen: bool, iconic: bool, area: i64| WindowCandidate {
+        let window = |on_screen: bool, iconic: bool, area: i64| memleash::WindowCandidate {
             pid: 10,
             hwnd: 1,
             title: "Spotify".to_string(),
@@ -1762,11 +1020,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn window_candidate_scan_accepts_the_current_process_without_panicking() {
-        assert!(window_candidates(&[]).is_empty());
-        let own = std::process::id();
-        let found = window_candidates(&[own]);
-        assert!(found.iter().all(|window| window.pid == own));
-    }
 }
