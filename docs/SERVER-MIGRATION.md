@@ -4,21 +4,21 @@ This document tracks the move from the legacy Node.js server to the current serv
 
 ## Current release-candidate status
 
-The server implements process discovery, Windows working-set operations, the loopback dashboard API, per-install authentication, recovery persistence, per-user startup, and guarded upgrade/uninstall commands. The current implementation is written in Rust and uses no third-party crates in its core. New installations do not require Node.js or Koffi; Node.js 22+ may be needed temporarily to recover limits saved by the legacy Node.js version.
+The server implements process discovery, Windows working-set operations, the loopback dashboard API, per-install authentication, recovery persistence, per-user startup, and guarded upgrade/uninstall commands. The current implementation is written in Rust, with the MemLeash library (pinned by commit) providing the working-set operations. New installations do not require Node.js or Koffi; Node.js 22+ may be needed temporarily to recover limits saved by the legacy Node.js version.
 
-Adaptive limits apply to Spotify's process tree after the configured background delay. Every role starts at a 38 MB automatic ceiling with a 4 MB absolute floor, and the target ceiling is a high percentile of each identity's recent working-set demand plus a margin that depends on system memory pressure; a change needs to pass a dead band and is rate-limited to one every eight seconds. A process that faults heavily per resident megabyte, or that burns CPU while holding a small share of its ceiling, receives a relief increase and records that ceiling as its learned safe floor. Audio adapts upward to 60 MB under sustained load, never descends below 25 MB, and a renderer keeps 38 MB while the window is visible in the background. In Custom mode a pinned process holds a fixed ceiling (the Audio manual default is 36 MB) while its siblings keep adapting, keyed by PID-free process identity. Pins and learned profiles persist across Spotify restarts and PID changes, while original limits are backed up per process instance. The same configured background delay applies to every process the engine manages.
+Adaptive limits apply to Spotify's process tree after the configured background delay. Every role starts at a 38 MB automatic ceiling with a 4 MB absolute floor, and the target ceiling is a high percentile of each identity's recent working-set demand plus a margin that depends on system memory pressure; a change needs to pass a dead band and is rate-limited to one every eight seconds. A process that faults heavily per resident megabyte, or that burns CPU while holding a small share of its ceiling, receives a relief increase and records that ceiling as its learned safe floor. Audio adapts upward to 60 MB under sustained load, never descends below 25 MB, and a renderer keeps 38 MB while the window is visible in the background. In Custom mode a pinned process holds a fixed ceiling (the Audio manual default is 36 MB) while its siblings keep adapting, keyed by PID-free process identity. Pins and learned profiles persist across Spotify restarts and PID changes, while applied caps are recorded per process instance so they can be released on recovery. The same configured background delay applies to every process the engine manages.
 
 ## Important safety model
 
 1. Each working-set change verifies the target process creation timestamp before modifying or restoring limits.
-2. Original working-set limits are written to recovery storage before an initial cap is applied.
-3. Failed restoration retains recovery records and can block upgrade or uninstall.
+2. Each applied cap is written to recovery storage before it takes effect, so it can be released back to the Windows default limits.
+3. A failed release retains recovery records and can block upgrade or uninstall.
 4. The server API binds only to `127.0.0.1`, requires an internal token, and checks the Host header and Spotify HTTPS Origin.
 5. The plugin does not download or execute the server.
 6. Setup is per-user and does not request elevation or disable Windows security tools.
 7. Logs remain local in the data folder (`%LOCALAPPDATA%\MemorySentryForSpicetify\logs`), which the uninstaller leaves in place.
 
-Selecting **Disabled** in the dashboard stops new limits and retries pending restoration while disabled. This recovery design reduces the risk of losing recorded limits, but real Windows desktop testing is still required to validate playback continuity, foreground restoration, startup recovery, and uninstall behavior.
+Selecting **Disabled** in the dashboard stops new limits and retries pending releases while disabled. This recovery design reduces the risk of leaving a cap behind, but real Windows desktop testing is still required to validate playback continuity, foreground restoration, startup recovery, and uninstall behavior.
 
 ## Release milestones
 

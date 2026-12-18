@@ -18,11 +18,11 @@ The only supported installation method is the official per-user MSI from GitHub 
 
 ## Upgrade from the Node.js preview
 
-The official per-user MSI is also the supported upgrade route. Before replacing a previous installation, it asks the old server to restore recorded limits and preserves recovery data if restoration cannot be confirmed. If a previous Node-based version has an outstanding `working-set-backup.json`, the installer stops only the matching legacy server and attempts its restore command. It may require Node.js 22+ temporarily for that migration. Never delete a recovery backup manually to force an upgrade.
+The official per-user MSI is also the supported upgrade route. Before replacing a previous installation, it asks the old server to release the caps it applied and preserves recovery data if that cannot be confirmed. If a previous Node-based version has an outstanding `working-set-backup.json`, the installer stops only the matching legacy server and attempts its restore command. It may require Node.js 22+ temporarily for that migration. Never delete a recovery backup manually to force an upgrade.
 
 ## Uninstall
 
-Use Windows Settings → Apps → Installed apps → Memory Sentry → Uninstall. The pre-uninstall command restores recorded working-set limits, removes the current-user startup entry and deregisters the plugin before the files are removed. Spotify does not need to be closed manually; `spicetify apply` may refresh/restart it. If recovery fails, uninstall stops and preserves program/recovery data.
+Use Windows Settings → Apps → Installed apps → Memory Sentry → Uninstall. The pre-uninstall command releases the working-set caps it applied, returning Spotify to the Windows default limits, then removes the current-user startup entry and deregisters the plugin before the files are removed. Spotify does not need to be closed manually; `spicetify apply` may refresh/restart it. If recovery fails, uninstall stops and preserves program/recovery data.
 
 Settings and logs remain at `%LOCALAPPDATA%\MemorySentryForSpicetify` after uninstall, so reinstalling keeps the current configuration.
 

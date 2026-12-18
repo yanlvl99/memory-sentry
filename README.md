@@ -24,7 +24,7 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 - **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, hidden, or in any combination of those states.
 - **Manual limits:** Pin an individual process to a fixed ceiling while other processes continue using the adaptive policy.
 - **Persistent identities:** Manual and learned settings follow a process identity derived from its role and selected command-line attributes, not its Windows PID.
-- **Recovery:** Requests restoration of the original Windows limits when Spotify returns to the foreground or optimization is disabled.
+- **Recovery:** Releases its caps, returning Spotify to the Windows default limits, when Spotify returns to the foreground or optimization is disabled.
 
 ## Requirements
 
@@ -55,7 +55,7 @@ Open Memory Sentry from Spotify's sidebar.
 The main memory mode has two states:
 
 - **Custom:** Runs the adaptive policy and allows individual processes to be pinned to manual limits.
-- **Disabled:** Stops applying new limits and requests restoration of the original Windows limits.
+- **Disabled:** Stops applying new limits and releases the caps already applied.
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
 
@@ -81,7 +81,7 @@ For a repeatable way to measure memory changes and restore responsiveness, see t
 
 ### Recovery behavior
 
-Before applying a limit, the server records the original Windows limits for the affected process. It attempts to restore them when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
+Before applying a limit, the server records the affected process so the cap can be released later. Releasing returns the process to the Windows default soft limits; it happens when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
 
 If restoration cannot be confirmed, recovery data is retained for another attempt. Do not delete recovery files manually.
 

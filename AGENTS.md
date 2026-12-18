@@ -22,8 +22,11 @@ Two parts, never conflated:
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent adaptive policy and unit tests. No
     Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI (process snapshot, working-set calls,
-    window state, memory pressure, audio sessions, arch check, single-instance lock). `#![cfg(windows)]`.
+  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI (process snapshot, window state, arch
+    check, single-instance lock). `#![cfg(windows)]`. Working-set caps/trims, foreground and
+    audio-session detection, and system memory readings come from the MemLeash library, pinned by
+    commit in `server/Cargo.toml`; releasing a cap returns the process to the Windows default
+    soft limits.
   - `crates/Spotify`: the `AppProfile` implementor holding all Spotify-specific knowledge (executable
     name, Chromium command-line role classification, sub-labels). The generic engine reaches the
     managed app only through the `AppProfile` trait, so supporting another app means adding one crate.

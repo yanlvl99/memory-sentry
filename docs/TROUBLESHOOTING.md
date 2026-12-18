@@ -19,7 +19,7 @@ The first command prints a direct error if the launcher cannot initialize; the s
 
 ## Uninstall while Spotify is open
 
-The uninstaller asks the server to restore the original Windows working-set limits and exit, removes its current-user startup registration, then removes the plugin from Spicetify and runs `spicetify apply`. That lets Spicetify refresh Spotify as part of removing the app; you should not need to close Spotify manually for a normal uninstall. If the server cannot confirm recovery or its process will not exit, uninstall stops and preserves the recovery files instead of deleting them.
+The uninstaller asks the server to release its working-set caps, returning Spotify to the Windows default limits, and exit, removes its current-user startup registration, then removes the plugin from Spicetify and runs `spicetify apply`. That lets Spicetify refresh Spotify as part of removing the app; you should not need to close Spotify manually for a normal uninstall. If the server cannot confirm recovery or its process will not exit, uninstall stops and preserves the recovery files instead of deleting them.
 
 ## Two Memory Sentry entries in Programs and Features
 
@@ -53,7 +53,7 @@ This can be expected. Memory Sentry limits the **resident working set**—the pr
 
 Private working set, commit size, and pagefile I/O are different measurements. Pages removed from a working set can remain cached in RAM and return through a soft page fault. Modified private pages may be written to the pagefile later if Windows needs their physical frames, but commit size alone does not show how much data is currently on disk. Use separate system-level counters to measure pagefile I/O.
 
-The server applies role-based ceilings only to Spotify's process tree, never system-wide. The exact starting ceiling, floors and how the target responds to memory pressure are described in the [README](../README.md) and the [Benchmarking Guide](BENCHMARKING.md). Original limits are recorded for recovery; a restore is not guaranteed to complete immediately.
+The server applies role-based ceilings only to Spotify's process tree, never system-wide. The exact starting ceiling, floors and how the target responds to memory pressure are described in the [README](../README.md) and the [Benchmarking Guide](BENCHMARKING.md). Applied caps are recorded so they can be released back to the Windows defaults, though that release is not guaranteed to complete immediately.
 
 If hard faults, pagefile I/O, or restore latency rise sharply on a low-memory PC, the limits may be too aggressive for that machine. Turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include the measurements in a report. Custom mode is the only active mode; pinning a process to Manual only fixes that process's ceiling and does not stop limits.
 

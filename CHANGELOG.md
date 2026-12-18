@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Maintenance: the server now uses the MemLeash library (pinned by commit) for working-set caps, trims, foreground and audio-session detection, and system memory readings, replacing the equivalent hand-written Win32 calls. Releasing a cap returns the process to the Windows default soft limits instead of restoring captured originals, so recovery records no longer store original limits; records written by older builds still load (PR #120).
 - Maintenance: removed the static package validator (`tests/validate-package.js`) and its CI steps; the Rust test suites and the Windows builds are the automated gates now (PR #119).
 - CI: the nightly channel is retired. The nightly workflow is gone; releases come from the release workflow only (PR #119).
 - Maintenance: removed the debug console (`tools/DebugConsole`), the feature-gated debug API in the server and the `-DebugApi` switch in the packaging script. The shipped server never carried those routes; now the code is gone too (PR #119).
