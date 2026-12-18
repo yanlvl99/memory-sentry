@@ -5,7 +5,7 @@ version = 3
 [[package]]
 name = "memleash"
 version = "0.1.0"
-source = "git+https://github.com/yanlvl99/memleash?rev=9f7051fe58e58be1e40b90b27386da23bc8a9ce8#9f7051fe58e58be1e40b90b27386da23bc8a9ce8"
+source = "git+https://github.com/yanlvl99/memleash?rev=e912c553653dfe3a10725de280842e0e27b8e133#e912c553653dfe3a10725de280842e0e27b8e133"
 dependencies = [
  "memleash-profiles",
  "memleash-win32",
@@ -14,12 +14,12 @@ dependencies = [
 [[package]]
 name = "memleash-profiles"
 version = "0.1.0"
-source = "git+https://github.com/yanlvl99/memleash?rev=9f7051fe58e58be1e40b90b27386da23bc8a9ce8#9f7051fe58e58be1e40b90b27386da23bc8a9ce8"
+source = "git+https://github.com/yanlvl99/memleash?rev=e912c553653dfe3a10725de280842e0e27b8e133#e912c553653dfe3a10725de280842e0e27b8e133"
 
 [[package]]
 name = "memleash-win32"
 version = "0.1.0"
-source = "git+https://github.com/yanlvl99/memleash?rev=9f7051fe58e58be1e40b90b27386da23bc8a9ce8#9f7051fe58e58be1e40b90b27386da23bc8a9ce8"
+source = "git+https://github.com/yanlvl99/memleash?rev=e912c553653dfe3a10725de280842e0e27b8e133#e912c553653dfe3a10725de280842e0e27b8e133"
 dependencies = [
  "thiserror",
  "windows",
