@@ -29,7 +29,7 @@ name = "memory-sentry-server"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-memleash = { git = "https://github.com/yanlvl99/memleash", rev = "1ba2f4d5ff38ae9050686a6e0bed32c7e323f685" }
+memleash = { git = "https://github.com/yanlvl99/memleash", rev = "9f7051fe58e58be1e40b90b27386da23bc8a9ce8" }
 
 [dependencies]
 memory_sentry_core = { path = "crates/Core", package = "memory-sentry-core" }
