@@ -44,7 +44,7 @@ Windows Server, macOS, and Linux are not supported.
 
 See the [Installation Guide](docs/INSTALLATION.md) for detailed installation, upgrade, and uninstall instructions.
 
-**About the Marketplace:** The Spicetify Marketplace entry only links to this repository. It does not install or distribute the Memory Sentry server. The official per-user MSI is the only supported installation method.
+The official per-user MSI from GitHub Releases is the only supported installation method.
 
 **Release warning:** Current installers are unsigned and may display Windows SmartScreen reputation warnings. A SHA-256 checksum confirms file integrity, not publisher identity. Do not disable Windows security tools or blindly bypass warnings.
 
@@ -103,12 +103,10 @@ The project uses Rust for the Windows server and JavaScript for the Spicetify Cu
 
 Requirements:
 - Stable Rust toolchain.
-- Node.js 22 or newer for package validation.
 
 Run the main checks from the repository root:
 
 ```bash
-node tests/validate-package.js
 cargo test --manifest-path server/Cargo.toml --locked
 ```
 

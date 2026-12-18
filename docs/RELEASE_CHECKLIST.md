@@ -9,7 +9,7 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] The WiX toolset builds the per-user MSI in CI.
 - [ ] Only the official MSI and its SHA-256 checksum are uploaded and independently verified.
 - [ ] Setup version and the version stated in README agree; the changelog accurately describes the unreleased changes.
-- [ ] Marketplace manifest and preview exist, root README is valid, and the repository topic spicetify-apps is verified.
+- [ ] Root README is valid and points at the GitHub Releases MSI as the only installation method.
 - [ ] No Node.js requirement remains for new server installations. Any remaining Node dependency is clearly documented as legacy recovery only.
 
 ## Required Windows 10 and Windows 11 desktop validation
@@ -39,4 +39,3 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] MSI and SHA-256 files are attached to the correct release.
 - [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 real-desktop test passes.
 - [ ] Never state the release has no antivirus warnings; the current executable is unsigned.
-- [ ] Verify the exact GitHub repository topic `spicetify-apps`, then submit the discovery listing. The listing only links to the repository and cannot install Memory Sentry.

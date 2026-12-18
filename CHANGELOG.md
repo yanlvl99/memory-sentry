@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Maintenance: removed the static package validator (`tests/validate-package.js`) and its CI steps; the Rust test suites and the Windows builds are the automated gates now (PR #119).
+- CI: the nightly channel is retired. The nightly workflow is gone; releases come from the release workflow only (PR #119).
+- Maintenance: removed the debug console (`tools/DebugConsole`), the feature-gated debug API in the server and the `-DebugApi` switch in the packaging script. The shipped server never carried those routes; now the code is gone too (PR #119).
+- Distribution: the Spicetify Marketplace listing is dropped. The root Marketplace manifest, its cover artwork and `docs/MARKETPLACE.md` are removed, and the docs now state the one installation path that exists: the official per-user MSI from GitHub Releases (PR #119).
+
 ## 1.0.0-rc.11 — Spicetify detection fix
 
 - Setup: the installer now finds Spicetify installed via Winget (under `WinGet\Packages\Spicetify.Spicetify_*`), Scoop and the legacy `.spicetify` folder, and reads the user's PATH from the registry so a stale installer process no longer misses it; when Spicetify is still not found, the error (and `setup.log`) lists every location checked (issue #116).

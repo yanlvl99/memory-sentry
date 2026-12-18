@@ -14,7 +14,7 @@
 6. The installer lays down the server and Custom App, migrates an existing install's data, writes its local settings, starts and health-checks the local API, then applies the plugin through `spicetify apply`. Spicetify may restart Spotify automatically.
 7. When Spotify returns, select Memory Sentry in the sidebar. The server is also registered to start at login for the current user.
 
-The **Marketplace entry only links to the project repository**; it does not install or distribute Memory Sentry. The only supported installation method is the official per-user MSI from GitHub Releases. GitHub-generated source archives are for code review, not installation.
+The only supported installation method is the official per-user MSI from GitHub Releases. GitHub-generated source archives are for code review, not installation.
 
 ## Upgrade from the Node.js preview
 
