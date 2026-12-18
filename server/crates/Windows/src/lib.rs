@@ -850,15 +850,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_command_line_utf16_decodes_a_known_command_line() {
-        // The remote PEB stores the command line as a UTF-16LE UNICODE_STRING; a wrong byte order or
-        // an odd-length truncation would corrupt the identity sub-labels, so pin the decode exactly.
-        let cmdline = "\"C:\\Users\\me\\AppData\\Spotify.exe\" --type=renderer --renderer-client-id=7";
-        let bytes: Vec<u8> = cmdline.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
-        assert_eq!(parse_command_line_utf16(&bytes), cmdline);
-    }
-
-    #[test]
     fn decode_base64_decodes_known_vectors() {
         // The PowerShell discovery path ships command lines as base64; a wrong alphabet or padding
         // step here would silently corrupt every identity sub-label, so pin known vectors including
@@ -886,7 +877,7 @@ mod tests {
     fn native_process_snapshot_enumerates_without_panicking() {
         // Must never panic on a real machine even with no Spotify running or with processes we cannot
         // open; any process present carries a non-zero pid, and command lines may be empty when the
-        // PEB read is not permitted (the caller's fallback then covers a broad failure).
+        // command-line read is not permitted (the caller's fallback then covers a broad failure).
         let snapshot = native_process_snapshot(&["spotify.exe"]).expect("toolhelp enumeration should succeed on Windows");
         for process in &snapshot.processes {
             assert_ne!(process.pid, 0);
@@ -894,24 +885,39 @@ mod tests {
     }
 
     #[test]
-    fn native_command_line_reads_our_own_live_process() {
-        // The pure parser proves the decode, but only a read against a real, accessible process proves
-        // the whole FFI chain works on this machine: OpenProcess(QUERY_LIMITED|VM_READ) ->
-        // NtQueryInformationProcess -> the x64 PEB offsets -> ReadProcessMemory. Our own test binary
-        // always has a command line containing its executable name, so this asserts a non-empty read.
+    fn snapshot_reads_own_command_line_and_rejects_tampered_creation() {
+        // Proves the snapshot wiring end to end on a real, accessible process: enumerate by our
+        // own executable name, inspect locally for the creation time, then read the command line
+        // through MemLeash with that identity. Our own test binary always has a command line
+        // naming its executable, so the row must carry a non-empty one.
         let pid = std::process::id();
-        let cmd = native_command_line(pid).expect("a process can always PEB-read its own command line");
-        let exe_stem = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_default();
-        assert!(!cmd.is_empty(), "self command line should not be empty for pid {pid}");
-        if !exe_stem.is_empty() {
-            assert!(
-                cmd.to_ascii_lowercase().contains(&exe_stem.to_ascii_lowercase()),
-                "self command line should name its own executable; got: {cmd}"
-            );
-        }
+        let exe_name = std::env::current_exe()
+            .expect("current exe")
+            .file_name()
+            .expect("exe file name")
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let snapshot = native_process_snapshot(&[&exe_name]).expect("toolhelp enumeration");
+        let row = snapshot
+            .processes
+            .iter()
+            .find(|process| process.pid == pid)
+            .expect("own process in snapshot");
+        assert_ne!(row.creation, 0, "inspect must stamp the creation time");
+        assert_eq!(inspect_process(pid).expect("inspect own process").creation, row.creation);
+        assert!(!row.cmd.is_empty(), "self command line should not be empty for pid {pid}");
+        assert!(
+            row.cmd.to_ascii_lowercase().contains(&exe_name),
+            "self command line should name its own executable; got: {}",
+            row.cmd
+        );
+        // The same read with a tampered creation time must fail: the identity is revalidated
+        // before the read, so a reused PID can never lend its command line to this row.
+        let tampered = memleash::ProcessId { pid, creation_time: row.creation.wrapping_add(1) };
+        assert!(
+            memleash::command_line(tampered).is_err(),
+            "tampered creation time must not read a command line"
+        );
     }
 
     // Proves native discovery is behavior-equivalent to the retired PowerShell/WMI path on REAL
@@ -946,7 +952,7 @@ mod tests {
     }
 
     // Quantifies the STEP A win directly: the old path spawns powershell.exe + a WMI query every tick,
-    // the new one is an in-process Toolhelp walk + PEB reads. #[ignore]d so the suite never pays the
+    // the new one is an in-process Toolhelp walk + command-line reads. #[ignore]d so the suite never pays the
     // multi-second PowerShell cost; run manually to show the recurring per-tick cost collapse.
     #[test]
     #[ignore = "times powershell_snapshot (multi-second); run manually for the perf figure"]
