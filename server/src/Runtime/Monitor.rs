@@ -212,16 +212,16 @@ pub fn run_monitor() -> Result<(), String> {
     thread::spawn(move || loop {
         // Prefer pure Win32 discovery (no per-tick subprocess). Fall back to the proven PowerShell/WMI
         // path whenever native enumeration fails outright, OR finds processes but reads none of their
-        // command lines - a broad PEB-read failure would collapse every identity to the bare role, so we
+        // command lines - a broad command-line read failure would collapse every identity to the bare role, so we
         // would rather pay the old cost for that pass than mis-attribute caps. An empty native result
         // with no processes is trusted (Spotify simply is not running) so idle passes stay cheap.
         let native = windows::native_process_snapshot(&["spotify.exe"]);
-        let peb_failed_broadly = native
+        let command_lines_failed_broadly = native
             .as_ref()
             .map(|snapshot| !snapshot.processes.is_empty() && snapshot.processes.iter().all(|p| p.cmd.is_empty()))
             .unwrap_or(false);
         let result = match native {
-            Ok(snapshot) if !peb_failed_broadly => Ok(snapshot),
+            Ok(snapshot) if !command_lines_failed_broadly => Ok(snapshot),
             _ => windows::powershell_snapshot(spotify_profile().exe_name()),
         };
         // Stamp the observation instant before handing the snapshot over: the main loop drains the

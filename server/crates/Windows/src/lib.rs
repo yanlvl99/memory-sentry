@@ -592,20 +592,22 @@ fn process_entries() -> Result<Vec<ProcessEntry32W>, String> {
 }
 
 /// Pure Win32 process discovery, app-agnostic: enumerate every process whose executable base name is
-/// in `targets` (lowercased) with a Toolhelp32 snapshot, read each command line from the remote PEB,
-/// then reuse inspect_process for creation/CPU/working-set/faults. This replaces the per-tick
-/// PowerShell + Get-CimInstance subprocess (tens of MB transient + a WMI query every snapshot) with
-/// in-process calls. The Snapshot/ProcessRow shape is identical so the monitor, API and dashboard are
-/// unchanged. Callers keep a PowerShell fallback for the rare pass where native enumeration or the PEB
-/// reads fail broadly, so discovery is never worse than before. Which executable to target is supplied
-/// by the caller (the application profile) and never hardcoded here.
+/// in `targets` (lowercased) with a Toolhelp32 snapshot, inspect each for creation/CPU/working-set/
+/// faults, then read its command line through MemLeash with that creation time as the validated
+/// identity. This replaces the per-tick PowerShell + Get-CimInstance subprocess (tens of MB transient
+/// + a WMI query every snapshot) with in-process calls. The Snapshot/ProcessRow shape is identical so
+/// the monitor, API and dashboard are unchanged. A failed command-line read degrades to an empty
+/// command line, as before; callers keep a PowerShell fallback for the rare pass where native
+/// enumeration or the command-line reads fail broadly, so discovery is never worse than before.
+/// Which executable to target is supplied by the caller (the application profile) and never
+/// hardcoded here.
 pub fn native_process_snapshot(targets: &[&str]) -> Result<Snapshot, String> {
     let mut snapshot = Snapshot::default();
     for entry in process_entries()? {
         let pid = entry.th32_process_id;
         let ppid = entry.th32_parent_process_id.max(0) as u32;
         if pid != 0 && targets.iter().any(|target| entry_exe_matches(&entry.sz_exe_file, target)) {
-            let cmd = native_command_line(pid).unwrap_or_default();
+            let mut cmd = String::new();
             let mut creation = 0u64;
             let mut cpu_time_ms = 0.0f64;
             let mut working_set_mb = None;
@@ -622,6 +624,18 @@ pub fn native_process_snapshot(targets: &[&str]) -> Result<Snapshot, String> {
                     private_working_set_mb = stats.private_working_set_mb;
                     private_mb = stats.private_mb;
                     page_fault_count = Some(stats.page_fault_count);
+                    // MemLeash revalidates (pid, creation) before reading, so a reused PID can
+                    // never lend its command line to this row. Its read needs
+                    // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, so protected processes fail
+                    // here more often than they did with the old limited-access read; the empty
+                    // command line and the caller's broad-failure PowerShell fallback absorb
+                    // that, as before. The read only happens inside this inspect success arm:
+                    // when inspect fails the row keeps an empty command line unread.
+                    cmd = memleash::command_line(memleash::ProcessId {
+                        pid,
+                        creation_time: creation,
+                    })
+                    .unwrap_or_default();
                 }
                 Err(_) => error_code = -1,
             }
@@ -747,7 +761,7 @@ fn decode_base64(input: &str) -> Vec<u8> {
 }
 
 pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
-    let Ok(handle) = open_process(pid, 0x1000) else { return false; };
+    let Ok(handle) = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return false; };
     let mut buffer = vec![0u16; 32_768];
     let mut length = buffer.len() as u32;
     let queried = unsafe {
