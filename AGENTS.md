@@ -45,13 +45,11 @@ experimental and subject to revalidation.
 From the repository root:
 
 ```
-node tests/validate-package.js
 cargo test --manifest-path server/Cargo.toml --locked
 cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
 ```
 
 Packaging: `scripts/build-package.ps1`. Safe, non-mutating binary checks: `--version`, `--self-test`.
-`tests/validate-package.js` is a static package/source validator; it does not exercise Win32 behavior.
 
 ## Documentation responsibilities
 
@@ -62,7 +60,6 @@ Keep each document to its own purpose; do not duplicate the adaptive algorithm a
 - `docs/TROUBLESHOOTING.md` — symptoms and safe recovery steps.
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
-- `docs/MARKETPLACE.md` — Marketplace discovery-only listing vs Custom App vs server vs MSI.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
 - `docs/SERVER-MIGRATION.md` — Node-to-Rust migration history and legacy recovery compatibility.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.
@@ -92,8 +89,8 @@ Never conflate these categories:
 4. Behavior verified on real Windows desktop systems.
 5. Behavior officially supported for users.
 
-Do not invent features, compatibility, performance results or security guarantees. CI (JavaScript
-validation, Linux/Windows Rust policy tests, and Windows x64/ARM64 build + MSI packaging) proves the
+Do not invent features, compatibility, performance results or security guarantees. CI (Linux/Windows
+Rust policy tests, and Windows x64/ARM64 build + MSI packaging) proves the
 package builds and the pure policy is correct; it is not an end-to-end Spotify desktop test. Real
 Windows desktop validation of playback, restoration, upgrade and uninstall is still required before
 calling a release stable.

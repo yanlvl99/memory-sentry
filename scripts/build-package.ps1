@@ -1,19 +1,11 @@
 [CmdletBinding()]
-param([string]$Version = "", [switch]$DebugApi)
+param([string]$Version = "")
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
-# A debug package is a local diagnostic build, never a release: it compiles the server with the
-# debug-api feature (extra POST routes for tools/DebugConsole) and produces an MSI named *-debug.msi
-# so it cannot be mistaken for an official installer. The release path passes no --features at all,
-# which is what keeps those routes out of every CI build and every user's machine.
 $CargoArgs = @("build", "--release", "--locked")
-if ($DebugApi) {
-    $CargoArgs += @("--features", "debug-api")
-    Write-Host "DEBUG BUILD: server compiled with --features debug-api; not for distribution." -ForegroundColor Yellow
-}
 
 if (-not $Version) {
     $cargo = Get-Content -LiteralPath (Join-Path $Root "server\Cargo.toml") -Raw
@@ -51,11 +43,6 @@ $Architectures = @(
     @{ Name = "x64";   Target = "x86_64-pc-windows-msvc";  WixArch = "x64" },
     @{ Name = "arm64"; Target = "aarch64-pc-windows-msvc"; WixArch = "arm64" }
 )
-if ($DebugApi) {
-    # A diagnostic build only needs the architecture this machine runs.
-    $Architectures = $Architectures | Where-Object { $_.Name -eq $HostArch }
-}
-
 # Prepare one shared staging folder. The architecture-independent payload (Custom App and docs) is
 # copied once; only MemorySentry.exe is replaced per architecture before each MSI build.
 $Stage = Join-Path $Dist "stage"
@@ -69,7 +56,7 @@ Copy-Item -Path (Join-Path $Root "app\*") -Destination (Join-Path $Stage "app") 
 foreach ($doc in @("README.md", "LICENSE", "PRIVACY.md", "SECURITY.md")) {
     Copy-Item -LiteralPath (Join-Path $Root $doc) -Destination $Stage -Force
 }
-foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "BENCHMARKING.md", "MARKETPLACE.md", "SERVER-MIGRATION.md", "RELEASE_CHECKLIST.md", "DEVELOPMENT.md")) {
+foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "BENCHMARKING.md", "SERVER-MIGRATION.md", "RELEASE_CHECKLIST.md", "DEVELOPMENT.md")) {
     Copy-Item -LiteralPath (Join-Path $Root ("docs\" + $doc)) -Destination (Join-Path $Stage "docs") -Force
 }
 
@@ -98,9 +85,7 @@ foreach ($arch in $Architectures) {
 
         Copy-Item -LiteralPath $Binary -Destination (Join-Path $Stage "MemorySentry.exe") -Force
 
-        $Suffix = ""
-        if ($DebugApi) { $Suffix = "-debug" }
-        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + "-" + $Name + $Suffix + ".msi")
+        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + "-" + $Name + ".msi")
         Push-Location $WixProjDir
         try {
             & $WixCommand.Source build -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "MssMsiVersion=$MsiVersion" -arch $arch.WixArch -o $Msi "Product.wxs"
@@ -108,9 +93,7 @@ foreach ($arch in $Architectures) {
         } finally { Pop-Location }
         if (-not (Test-Path -LiteralPath $Msi -PathType Leaf)) { throw "WiX completed without producing $Msi." }
         Write-Sha256 $Msi
-        $Kind = "Official installer"
-        if ($DebugApi) { $Kind = "DEBUG installer" }
-        Write-Host ($Kind + " (" + $Name + "): " + $Msi)
+        Write-Host ("Official installer (" + $Name + "): " + $Msi)
     } catch {
         $buildErrors += "${Name}: $_"
         Write-Warning ("Build failed for " + $Name + ": " + $_)

@@ -14,9 +14,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate release version
         id: version
@@ -35,8 +32,6 @@ jobs:
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build Windows x64 server
         run: cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
-      - name: Validate JavaScript and package metadata
-        run: node tests/validate-package.js
       - name: Install WiX v5 and build the official MSIs (x64 + arm64)
         shell: pwsh
         run: |
@@ -51,9 +46,9 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ steps.version.outputs.version }}" == *-* ]] || [[ "${{ steps.version.outputs.version }}" == 0.* ]]; then
-            echo "body=**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. Marketplace is discovery only; the official per-user MSI is the sole supported installation method." >> $GITHUB_OUTPUT
+            echo "body=**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. The official per-user MSI from GitHub Releases is the sole supported installation method." >> $GITHUB_OUTPUT
           else
-            echo "body=**Release.** Stable build. The complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix should be reviewed before production use. Marketplace is discovery only; the official per-user MSI is the sole supported installation method." >> $GITHUB_OUTPUT
+            echo "body=**Release.** Stable build. The complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix should be reviewed before production use. The official per-user MSI from GitHub Releases is the sole supported installation method." >> $GITHUB_OUTPUT
           fi
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2

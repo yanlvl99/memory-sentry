@@ -31,8 +31,7 @@ Selecting **Disabled** in the dashboard stops new limits and retries pending res
 - [ ] Test on a real Windows 10 desktop with Spotify and Spicetify installed.
 - [ ] Test on a real Windows 11 desktop with Spotify and Spicetify installed.
 - [ ] Measure playback continuity, working-set changes, restore-to-interaction latency, failed process operations, restart recovery, and uninstall.
-- [ ] Verify the Marketplace discovery-only/missing-server screen and the official MSI path.
-- [ ] Verify the `spicetify-apps` topic remains set and submit the listing for public discovery.
+- [ ] Verify the missing-server screen and the official MSI path.
 
 ## Installer format
 

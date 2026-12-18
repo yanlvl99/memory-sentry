@@ -17,10 +17,6 @@ mod Setup;
 mod Store;
 mod Api;
 mod Monitor;
-// The debug-only HTTP surface for tools/DebugConsole. Gated by the `debug-api` feature so the
-// shipped server has no such routes at all; see the feature comment in server/Cargo.toml.
-#[cfg(feature = "debug-api")]
-mod DebugApi;
 
 // Re-export the CLI-time entry points so the `Runtime::` command dispatch in main.rs keeps working
 // now that the install/upgrade operations live in the Setup submodule.

@@ -190,8 +190,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     );
 
     format!(
-        "{{\"ok\":true,\"debugApi\":{},\"helper\":{{\"running\":true,\"version\":{},\"node\":\"Server\",\"runtime\":\"Server\",\"startedAt\":{}}},\"spotify\":{{\"found\":{},\"rootPid\":{},\"windowTitle\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}],\"cap\":{{\"active\":{},\"cappedProcesses\":{},\"adaptive\":true,\"minMB\":{},\"maxMB\":{}}}}}",
-        cfg!(feature = "debug-api"),
+        "{{\"ok\":true,\"helper\":{{\"running\":true,\"version\":{},\"node\":\"Server\",\"runtime\":\"Server\",\"startedAt\":{}}},\"spotify\":{{\"found\":{},\"rootPid\":{},\"windowTitle\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}],\"cap\":{{\"active\":{},\"cappedProcesses\":{},\"adaptive\":true,\"minMB\":{},\"maxMB\":{}}}}}",
         json_quote(VERSION),
         json_quote(&state.started_at),
         state.root_pid.is_some(),
@@ -674,62 +673,6 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             maybe_auto_optimize(&mut state, now);
             write_http_response(stream, 200, "OK", r#"{"ok":true}"#, Some(origin));
         }
-        // Debug-only diagnostics and on-demand cap control. Absent from every build that does not
-        // pass --features debug-api, where these paths fall through to the 404 arm below.
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/windows") => {
-            write_http_response(stream, 200, "OK", &DebugApi::windows_view(&state), Some(origin));
-        }
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/probe") => {
-            write_http_response(
-                stream,
-                200,
-                "OK",
-                &DebugApi::probe(&state, &request.body),
-                Some(origin),
-            );
-        }
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/system") => {
-            write_http_response(stream, 200, "OK", &DebugApi::system_view(&state), Some(origin));
-        }
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/force-cap") => match DebugApi::force_cap(&mut state, &request.body) {
-            Ok(payload) => write_http_response(stream, 200, "OK", &payload, Some(origin)),
-            Err(error) => {
-                let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
-                write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
-            }
-        },
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/release-cap") => match DebugApi::release_cap(&mut state, &request.body) {
-            Ok(payload) => write_http_response(stream, 200, "OK", &payload, Some(origin)),
-            Err(error) => {
-                let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
-                write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
-            }
-        },
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/empty") => match DebugApi::empty_working_set(&state, &request.body) {
-            Ok(payload) => write_http_response(stream, 200, "OK", &payload, Some(origin)),
-            Err(error) => {
-                let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
-                write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
-            }
-        },
-        #[cfg(feature = "debug-api")]
-        ("POST", "/api/debug/window-control") => {
-            // Always 200: the payload carries its own ok/error so a scenario cleanup can fire a verb
-            // at a window that may already be gone without the HTTP client throwing.
-            write_http_response(
-                stream,
-                200,
-                "OK",
-                &DebugApi::window_control(&request.body),
-                Some(origin),
-            );
-        },
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
             Ok(()) => {
                 let payload = format!(
