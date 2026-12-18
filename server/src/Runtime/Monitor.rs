@@ -1,5 +1,5 @@
 //! The Spotify process monitor. This module owns the polling loop and everything derived from it:
-//! classifying processes into roles and PID-free identities, applying and restoring working-set
+//! discovering processes through MemLeash's scan, applying and restoring working-set
 //! ceilings, tracking the foreground/background window state, and driving the adaptive policy
 //! decisions via the Core crate. The shared types, constants and path/time helpers live in the
 //! parent module and reach this one through `use super::*;`.
@@ -69,7 +69,7 @@ pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     })
 }
 
-fn role_from_label(label: &str) -> ProcessRole {
+pub(crate) fn role_from_label(label: &str) -> ProcessRole {
     match label {
         "Main" => ProcessRole::Main,
         "GPU" => ProcessRole::Gpu,
@@ -88,47 +88,71 @@ pub(crate) fn is_child_process_command(cmd: &str) -> bool {
     lower.contains("--type=") || lower.contains("--type =")
 }
 
-/// Classify a process into its role through the MemLeash profile. The audio-session PIDs
-/// (discovered from the OS, not the command line) take precedence over any stray token.
-pub(crate) fn process_role(
-    process: &windows::ProcessRow,
-    root_pid: Option<u32>,
-    audio_pids: &BTreeSet<u32>,
-) -> ProcessRole {
-    let class = spotify_profile().classify(
-        &process.cmd,
-        Some(process.pid) == root_pid,
-        audio_pids.contains(&process.pid),
-    );
-    role_from_label(class.role)
-}
-
-/// The persistence identity and sub-label for a process already classified into `role`: the
-/// role label plus the live sub-label when one exists (`Renderer:#7`, `Utility:network`),
-/// otherwise the bare role label. Never a PID, so a cap survives a restart of Spotify. A
-/// renderer without a client id but with `--extension-process` is the extension host (`ext`);
-/// that one marker is not a flag value, so it is applied here over the profile's result.
-pub(crate) fn identity_and_sub_label(cmd: &str, role: ProcessRole) -> (String, Option<String>) {
-    let class = spotify_profile().classify(cmd, false, false);
-    if role_from_label(class.role) != role {
-        // The role came from the audio session or the root lineage, not from a token, so the
-        // command line carries no sub-label for it.
-        return (role.label().to_string(), None);
+/// One scanned process as a dashboard/monitor row. Role, identity and sub-label come from the
+/// scan's classification; the one marker the profile cannot express, a renderer without a
+/// client id but with `--extension-process`, is applied here as the `ext` sub-label.
+pub(crate) fn row_from_scanned(process: memleash::ScannedProcess) -> windows::ProcessRow {
+    let cmd = process.command_line.unwrap_or_default();
+    let mut sub_label = process.sub_label;
+    let mut identity = process.identity;
+    if sub_label.is_none()
+        && process.role == "Renderer"
+        && cmd.to_ascii_lowercase().contains("--extension-process")
+    {
+        sub_label = Some("ext".to_string());
+        identity = "Renderer:ext".to_string();
     }
-    let sub_label = class.sub_label.or_else(|| {
-        (role == ProcessRole::Renderer
-            && cmd.to_ascii_lowercase().contains("--extension-process"))
-        .then(|| "ext".to_string())
-    });
-    let identity = match &sub_label {
-        Some(sub) => format!("{}:{sub}", role.label()),
-        None => role.label().to_string(),
-    };
-    (identity, sub_label)
+    let metrics = process.metrics;
+    windows::ProcessRow {
+        pid: process.info.id.pid,
+        ppid: process.info.parent_pid,
+        cmd,
+        role: process.role,
+        identity,
+        sub_label,
+        creation: process.info.id.creation_time,
+        cpu_time_ms: metrics.map(|m| m.cpu_time_ms).unwrap_or(0.0),
+        cpu_percent: None,
+        working_set_mb: metrics.map(|m| m.working_set_mb),
+        private_working_set_mb: metrics.and_then(|m| m.private_working_set_mb),
+        private_mb: metrics.and_then(|m| m.private_mb),
+        page_fault_count: metrics.map(|m| m.page_fault_count),
+        page_faults_delta: None,
+        page_faults_per_sec: None,
+        error_code: if metrics.is_none() { -1 } else { 0 },
+    }
 }
 
-pub(crate) fn process_identity(cmd: &str, role: ProcessRole) -> String {
-    identity_and_sub_label(cmd, role).0
+/// Discovery through MemLeash's scan, fail-closed: a partial or broad failure is a discovery
+/// error, never an accepted snapshot. Any skipped process means the tree may be missing its
+/// root or a capped child, and accepting it would release or mis-attribute caps; a process
+/// that merely exited mid-scan costs one rejected pass. Unreadable audio sessions would strip
+/// the audio process of its protection, and every command line unreadable is the broad failure
+/// the old PowerShell fallback covered: identities would collapse to bare roles.
+fn scan_snapshot() -> Result<windows::Snapshot, String> {
+    let scan = memleash::scan(spotify_profile()).map_err(|error| error.to_string())?;
+    adapt_scan(scan)
+}
+
+pub(crate) fn adapt_scan(scan: memleash::AppSnapshot) -> Result<windows::Snapshot, String> {
+    if !scan.audio_available {
+        return Err("audio sessions could not be read during discovery".to_string());
+    }
+    if scan.skipped_processes > 0 {
+        return Err(format!(
+            "{} Spotify process(es) could not be read during discovery",
+            scan.skipped_processes
+        ));
+    }
+    if !scan.processes.is_empty()
+        && scan.processes.iter().all(|p| p.command_line.is_none())
+    {
+        return Err("no Spotify command line could be read during discovery".to_string());
+    }
+    Ok(windows::Snapshot {
+        processes: scan.processes.into_iter().map(row_from_scanned).collect(),
+        captured_at_ms: 0,
+    })
 }
 
 pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
@@ -156,8 +180,6 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         target_retry_at_ms: BTreeMap::new(),
         page_fault_baselines: BTreeMap::new(),
         cpu_baselines: BTreeMap::new(),
-        audio_pids: BTreeSet::new(),
-        audio_pids_error: String::new(),
         telemetry: Telemetry::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
@@ -210,20 +232,7 @@ pub fn run_monitor() -> Result<(), String> {
     let (tx, rx) = mpsc::channel::<Result<windows::Snapshot, String>>();
     let snapshot_shared = Arc::clone(&shared);
     thread::spawn(move || loop {
-        // Prefer pure Win32 discovery (no per-tick subprocess). Fall back to the proven PowerShell/WMI
-        // path whenever native enumeration fails outright, OR finds processes but reads none of their
-        // command lines - a broad PEB-read failure would collapse every identity to the bare role, so we
-        // would rather pay the old cost for that pass than mis-attribute caps. An empty native result
-        // with no processes is trusted (Spotify simply is not running) so idle passes stay cheap.
-        let native = windows::native_process_snapshot(&["spotify.exe"]);
-        let peb_failed_broadly = native
-            .as_ref()
-            .map(|snapshot| !snapshot.processes.is_empty() && snapshot.processes.iter().all(|p| p.cmd.is_empty()))
-            .unwrap_or(false);
-        let result = match native {
-            Ok(snapshot) if !peb_failed_broadly => Ok(snapshot),
-            _ => windows::powershell_snapshot(spotify_profile().exe_name()),
-        };
+        let result = scan_snapshot();
         // Stamp the observation instant before handing the snapshot over: the main loop drains the
         // channel up to a poll interval later, and CPU windows measured from that acceptance time
         // would be too short, inflating the next percentage.
@@ -235,7 +244,7 @@ pub fn run_monitor() -> Result<(), String> {
             break;
         }
         // Refresh the process list sooner while the dashboard is watching; otherwise keep the economical
-        // background interval. Native discovery is cheap enough that neither cadence spawns a subprocess.
+        // background interval. Discovery is in-process, so neither cadence spawns a subprocess.
         let watched = snapshot_shared
             .lock()
             .map(|s| now_ms().saturating_sub(s.last_status_request_ms) < WATCH_STALE_MS)
@@ -401,7 +410,6 @@ pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snaps
     state
         .cpu_baselines
         .retain(|(pid, creation), _| active.get(pid).copied() == Some(*creation));
-    refresh_audio_session_pids(state);
 }
 
 pub(crate) fn spotify_process_is_foreground(
@@ -413,45 +421,6 @@ pub(crate) fn spotify_process_is_foreground(
         .unwrap_or(false)
 }
 
-pub(crate) fn refresh_audio_session_pids(state: &mut AppState) {
-    match memleash::active_audio_pids() {
-        Ok(pids) => {
-            let pids: BTreeSet<u32> = pids.into_iter().collect();
-            if pids != state.audio_pids {
-                let listed = if pids.is_empty() {
-                    "none".to_string()
-                } else {
-                    pids.iter()
-                        .map(|pid| pid.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                state.audio_pids = pids;
-                log_event(
-                    state,
-                    format!("Audio session processes updated: {listed}."),
-                    "info",
-                );
-            }
-            state.audio_pids_error.clear();
-        }
-        Err(error) => {
-            let error = error.to_string();
-            if state.audio_pids_error != error {
-                state.audio_pids_error = error.clone();
-                log_event(
-                    state,
-                    format!(
-                        "Audio session discovery failed: {error}; keeping {} known PID(s).",
-                        state.audio_pids.len()
-                    ),
-                    "warn",
-                );
-            }
-        }
-    }
-}
-
 /// Whether an identity string's leading segment is a known role. Guards against malformed keys
 /// surviving in the settings file; identities may themselves contain ':' (e.g. `Renderer:#7`).
 pub(crate) fn identity_role_prefix_ok(identity: &str) -> bool {
@@ -461,11 +430,8 @@ pub(crate) fn identity_role_prefix_ok(identity: &str) -> bool {
 /// In Custom mode a manual cap stored under an EXACT identity key is a "pin": that process keeps
 /// its fixed ceiling while the rest of the fleet stays adaptive. Only an exact identity match
 /// counts, so a bare-role default never pins every sibling of the role.
-pub(crate) fn identity_pin_cap(settings: &Settings, process: &windows::ProcessRow, role: ProcessRole) -> Option<u32> {
-    settings
-        .manual_role_caps
-        .get(&process_identity(&process.cmd, role))
-        .copied()
+pub(crate) fn identity_pin_cap(settings: &Settings, process: &windows::ProcessRow) -> Option<u32> {
+    settings.manual_role_caps.get(&process.identity).copied()
 }
 
 pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, ProcessRole)> {
@@ -493,7 +459,7 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, Process
         .map(|p| {
             (
                 p.clone(),
-                process_role(p, Some(root_pid), &state.audio_pids),
+                role_from_label(&p.role),
             )
         })
         .collect()
@@ -902,7 +868,7 @@ pub(crate) fn update_caps(state: &mut AppState, now: u64) {
         if record.manual {
             continue;
         }
-        let identity = process_identity(&process.cmd, role);
+        let identity = process.identity.clone();
         ensure_profile(state, process.pid, process.creation, role, now);
         let profile_snapshot_at = state
             .profiles
@@ -1129,7 +1095,7 @@ pub(crate) fn configured_auto_cap(
 ) -> Option<u32> {
     cap_for_identity(
         &settings.auto_role_caps,
-        &process_identity(&process.cmd, role),
+        &process.identity,
         role,
     )
 }
@@ -1336,7 +1302,7 @@ pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
         let pin = state
             .settings
             .custom_mode
-            .then(|| identity_pin_cap(&state.settings, &process, role))
+            .then(|| identity_pin_cap(&state.settings, &process))
             .flatten();
         if let Some(cap) = pin {
             // apply_manual_cap keeps the existing record even when converting an
@@ -1426,55 +1392,55 @@ pub(crate) fn refresh_memory(state: &mut AppState, now: u64) {
     let mut fault_rate = 0.0f64;
     let mut measured = 0u64;
     for process in &mut state.snapshot.processes {
-        if let Ok(stats) = windows::inspect_process(process.pid) {
-            if stats.creation == process.creation {
-                process.working_set_mb = Some(stats.working_set_mb);
-                // The dashboard shows the private working set whenever Windows provides it, so the
-                // native fast refresh must update that field too - not just working_set_mb, or the
-                // "Atualizacao" slider would only move RAM numbers when a discovery fallback landed.
-                process.private_working_set_mb = stats.private_working_set_mb;
-                // Native CPU on the cheap memory cadence: the percentage divides the cpu-time delta by
-                // the exact age of the shared baseline (now - sampled at), not by this loop's nominal
-                // interval, and both writers refresh it - so the snapshot path and this one can never
-                // dilute each other's windows. GetProcessTimes and the WMI CPU fields share the same
-                // 100 ns -> ms basis.
-                let key = target_key(process.pid, process.creation);
-                if let Some((previous_cpu, previous_at)) = state.cpu_baselines.get(&key).copied() {
-                    let elapsed = now.saturating_sub(previous_at);
-                    if elapsed > 0 {
-                        if let Some(percent) =
-                            estimate_cpu_percent(previous_cpu, stats.cpu_time_ms as u64, elapsed)
-                        {
-                            process.cpu_percent = Some((percent * 10.0).round() / 10.0);
-                        }
+        if let Ok(stats) = memleash::inspect(memleash::ProcessId {
+            pid: process.pid,
+            creation_time: process.creation,
+        }) {
+            process.working_set_mb = Some(stats.working_set_mb);
+            // The dashboard shows the private working set whenever Windows provides it, so the
+            // fast refresh must update that field too, not just working_set_mb.
+            process.private_working_set_mb = stats.private_working_set_mb;
+            process.private_mb = stats.private_mb;
+            // Native CPU on the cheap memory cadence: the percentage divides the cpu-time delta by
+            // the exact age of the shared baseline (now - sampled at), not by this loop's nominal
+            // interval, and both writers refresh it - so the snapshot path and this one can never
+            // dilute each other's windows.
+            let key = target_key(process.pid, process.creation);
+            if let Some((previous_cpu, previous_at)) = state.cpu_baselines.get(&key).copied() {
+                let elapsed = now.saturating_sub(previous_at);
+                if elapsed > 0 {
+                    if let Some(percent) =
+                        estimate_cpu_percent(previous_cpu, stats.cpu_time_ms as u64, elapsed)
+                    {
+                        process.cpu_percent = Some((percent * 10.0).round() / 10.0);
                     }
                 }
-                state
-                    .cpu_baselines
-                    .insert(key, (stats.cpu_time_ms as u64, now));
-                process.cpu_time_ms = stats.cpu_time_ms;
-                if let Some((previous_faults, previous_at)) =
-                    state.page_fault_baselines.get(&key).copied()
-                {
-                    let delta = faults_since(previous_faults, stats.page_fault_count);
-                    process.page_faults_delta = Some(delta);
-                    if let Some(rate) = estimate_faults_per_second(
-                        previous_faults,
-                        stats.page_fault_count,
-                        now.saturating_sub(previous_at),
-                    ) {
-                        process.page_faults_per_sec = Some(rate);
-                        fault_rate += rate;
-                    }
-                    fault_delta = fault_delta.saturating_add(delta);
-                    measured += 1;
-                }
-                process.page_fault_count = Some(stats.page_fault_count);
-                process.error_code = 0;
-                state
-                    .page_fault_baselines
-                    .insert(key, (stats.page_fault_count, now));
             }
+            state
+                .cpu_baselines
+                .insert(key, (stats.cpu_time_ms as u64, now));
+            process.cpu_time_ms = stats.cpu_time_ms;
+            if let Some((previous_faults, previous_at)) =
+                state.page_fault_baselines.get(&key).copied()
+            {
+                let delta = faults_since(previous_faults, stats.page_fault_count);
+                process.page_faults_delta = Some(delta);
+                if let Some(rate) = estimate_faults_per_second(
+                    previous_faults,
+                    stats.page_fault_count,
+                    now.saturating_sub(previous_at),
+                ) {
+                    process.page_faults_per_sec = Some(rate);
+                    fault_rate += rate;
+                }
+                fault_delta = fault_delta.saturating_add(delta);
+                measured += 1;
+            }
+            process.page_fault_count = Some(stats.page_fault_count);
+            process.error_code = 0;
+            state
+                .page_fault_baselines
+                .insert(key, (stats.page_fault_count, now));
         }
     }
     if let Some(interval_ms) = interval.filter(|_| measured > 0) {

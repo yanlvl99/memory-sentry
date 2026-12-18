@@ -5,7 +5,7 @@ use memory_sentry_windows as windows;
 use memory_sentry_core::{
     MemoryPressure, ProcessRole, DemandHistogram, MAX_CAP_MB, MIN_CAP_MB, pressure_level,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -240,8 +240,6 @@ pub(crate) struct AppState {
     target_retry_at_ms: BTreeMap<(u32, u64), u64>,
     page_fault_baselines: BTreeMap<(u32, u64), (u64, u64)>,
     cpu_baselines: BTreeMap<(u32, u64), (u64, u64)>,
-    audio_pids: BTreeSet<u32>,
-    audio_pids_error: String,
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,

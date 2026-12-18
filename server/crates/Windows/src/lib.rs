@@ -232,6 +232,9 @@ pub struct ProcessRow {
     // dividing it by a different (wider) window.
     pub page_faults_per_sec: Option<f64>,
     pub error_code: i32,
+    pub role: String,
+    pub identity: String,
+    pub sub_label: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -629,6 +632,7 @@ pub fn native_process_snapshot(targets: &[&str]) -> Result<Snapshot, String> {
                 pid, ppid, cmd, creation, cpu_time_ms, cpu_percent: None,
                 working_set_mb, private_working_set_mb, private_mb,
                 page_fault_count, page_faults_delta: None, page_faults_per_sec: None, error_code,
+                role: String::new(), identity: String::new(), sub_label: None,
             });
         }
     }
@@ -714,6 +718,7 @@ try {
                     working_set_mb, private_working_set_mb,
                     private_mb: (private > 0.0).then_some(private / (1024.0 * 1024.0)),
                     page_fault_count, page_faults_delta: None, page_faults_per_sec: None, error_code,
+                    role: String::new(), identity: String::new(), sub_label: None,
                 });
             }
             _ => {}
