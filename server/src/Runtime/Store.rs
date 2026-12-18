@@ -445,16 +445,17 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
                 continue;
             }
             let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 8 {
-                continue;
-            }
-            let (Ok(pid), Ok(creation), Ok(minimum), Ok(maximum), Ok(flags)) = (
-                fields[0].parse::<u32>(),
-                fields[1].parse::<u64>(),
-                fields[3].parse::<usize>(),
-                fields[4].parse::<usize>(),
-                fields[5].parse::<u32>(),
-            ) else {
+            // v2 records carry no original limits: releasing a cap returns the process to the
+            // Windows default soft limits, so identity plus the applied cap is all recovery
+            // needs. v1 files written by older builds have three extra columns (the captured
+            // original minimum/maximum/flags) between the role and the applied cap; skip them.
+            let (applied, applied_at, manual) = match fields.len() {
+                6 => (fields[3], fields[4], fields[5]),
+                8.. => (fields[6], fields[7], fields.get(8).copied().unwrap_or("")),
+                _ => continue,
+            };
+            let (Ok(pid), Ok(creation)) = (fields[0].parse::<u32>(), fields[1].parse::<u64>())
+            else {
                 continue;
             };
             if pid == 0 || creation == 0 {
@@ -464,15 +465,9 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
                 pid,
                 creation,
                 role: fields[2].to_string(),
-                minimum,
-                maximum,
-                flags,
-                applied_maximum_mb: fields[6].parse::<u32>().ok(),
-                applied_at: fields[7].to_string(),
-                manual: fields
-                    .get(8)
-                    .map(|value| *value == "manual")
-                    .unwrap_or(false),
+                applied_maximum_mb: applied.parse::<u32>().ok(),
+                applied_at: applied_at.to_string(),
+                manual: manual == "manual",
             };
             records.insert((pid, creation), record);
         }
@@ -491,16 +486,13 @@ pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
         return Ok(());
     }
     let temp = state.backup_path.with_extension("tsv.tmp");
-    let mut contents = format!("{MINIMUM_BACKUP_HEADER}\n");
+    let mut contents = format!("{RECOVERY_HEADER}\n");
     for r in state.active_caps.values() {
         contents.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
             r.pid,
             r.creation,
             r.role,
-            r.minimum,
-            r.maximum,
-            r.flags,
             r.applied_maximum_mb
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
@@ -549,5 +541,36 @@ mod tests {
 
         let _ = fs::remove_dir_all(dir);
     }
-}
 
+    #[test]
+    fn recovery_records_load_from_both_file_formats() {
+        let dir = unique_dir("recovery-formats");
+        // v1: pid, creation, role, original minimum, maximum, flags, applied cap, time, kind.
+        let v1 = dir.join("v1.tsv");
+        fs::write(
+            &v1,
+            "# Memory Sentry recovery records v1\n42\t100\tMain\t204800\t1413120\t0\t36\t2026-12-01T00:00:00Z\tmanual\n",
+        )
+        .expect("v1 file");
+        let records = load_backup_file(&v1);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].pid, 42);
+        assert_eq!(records[0].applied_maximum_mb, Some(36));
+        assert!(records[0].manual);
+
+        // v2: the original-limit columns are gone.
+        let v2 = dir.join("v2.tsv");
+        fs::write(
+            &v2,
+            "# Memory Sentry recovery records v2\n43\t200\tRenderer\t28\t2026-12-01T00:00:00Z\tautomatic\n",
+        )
+        .expect("v2 file");
+        let records = load_backup_file(&v2);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].pid, 43);
+        assert_eq!(records[0].applied_maximum_mb, Some(28));
+        assert!(!records[0].manual);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}

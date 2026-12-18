@@ -163,7 +163,13 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         None
     };
-    let (sys_total_mb, sys_avail_mb, mem_load) = windows::system_memory();
+    let system = memleash::system_memory().unwrap_or(memleash::SystemMemory {
+        total_mb: 0,
+        available_mb: 0,
+        load_percent: 0,
+    });
+    let (sys_total_mb, sys_avail_mb, mem_load) =
+        (system.total_mb, system.available_mb, system.load_percent);
     // Report the same pressure the adaptive engine acts on (read once per pass in update_caps),
     // not a separate ratio computed here, so the dashboard and the engine never disagree.
     let pressure_str = state.current_pressure.map(|p| match p {
@@ -531,7 +537,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
             // written on this error path, so active_caps must match the on-disk settings.
             state.active_caps = previous_caps;
             let _ = persist_or_log(state);
-            return Err("The setting was not changed because some original process limits could not be restored.".to_string());
+            return Err("The setting was not changed because some caps could not be released.".to_string());
         }
         if failed > 0 {
             log_event(

@@ -31,7 +31,6 @@ pub(crate) fn app_profile() -> &'static dyn AppProfile {
     &APP_PROFILE
 }
 
-
 pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
     AppState {
         settings_path: base.join("settings.json"),
@@ -180,7 +179,7 @@ pub fn run_monitor() -> Result<(), String> {
                 Err(_) => return Err("State lock poisoned".to_string()),
             };
             let is_foreground = spotify_process_is_foreground(
-                windows::foreground_process_id(),
+                memleash::foreground_pid(),
                 s.snapshot.processes.iter().map(|process| process.pid),
             );
             let (current_window_state, reason) = observe_window_state(&mut s, is_foreground);
@@ -287,7 +286,7 @@ pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snaps
     state.snapshot_serial += 1;
     state.snapshot_ok = true;
     let is_foreground = spotify_process_is_foreground(
-        windows::foreground_process_id(),
+        memleash::foreground_pid(),
         state.snapshot.processes.iter().map(|process| process.pid),
     );
     let (window_state, reason) = observe_window_state(state, is_foreground);
@@ -314,7 +313,7 @@ pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snaps
 }
 
 pub(crate) fn refresh_audio_session_pids(state: &mut AppState) {
-    match windows::audio_session_pids() {
+    match memleash::active_audio_pids() {
         Ok(pids) => {
             let pids: BTreeSet<u32> = pids.into_iter().collect();
             if pids != state.audio_pids {
@@ -336,6 +335,7 @@ pub(crate) fn refresh_audio_session_pids(state: &mut AppState) {
             state.audio_pids_error.clear();
         }
         Err(error) => {
+            let error = error.to_string();
             if state.audio_pids_error != error {
                 state.audio_pids_error = error.clone();
                 log_event(
@@ -503,29 +503,20 @@ pub(crate) fn apply_initial_cap(
         state.active_caps.remove(&process.pid);
         let _ = persist_or_log(state);
     }
-    let limits = windows::read_original_limits(process.pid, process.creation)?;
     let before = process.working_set_mb;
     let baseline = configured_auto_cap(&state.settings, process, role)
         .unwrap_or_else(|| role.baseline_cap_mb().unwrap_or(24));
-    let record = BackupRecord::capture_original(process.pid, process.creation, role, limits, false);
+    let record = BackupRecord::new(process.pid, process.creation, role, false);
     state.active_caps.insert(process.pid, record);
     // Recovery must be durable before the working-set limit is changed.
     if !persist_or_log(state) {
         state.active_caps.remove(&process.pid);
         return Err("Recovery record could not be saved; no memory limit was changed.".to_string());
     }
-    let cap_bytes = baseline as usize * 1024 * 1024;
-    let minimum = windows::MIN_WORKING_SET_BYTES.min(cap_bytes);
-    if let Err(error) = windows::set_working_set_limits(
-        process.pid,
-        process.creation,
-        minimum,
-        cap_bytes,
-        windows::HARD_CAP_FLAGS,
-    ) {
+    if let Err(error) = memleash::cap(process_id(process.pid, process.creation), baseline) {
         state.active_caps.remove(&process.pid);
         let _ = persist_or_log(state);
-        return Err(error);
+        return Err(error.to_string());
     }
     if let Some(record) = state.active_caps.get_mut(&process.pid) {
         record.record_applied_cap(role, baseline, false);
@@ -535,13 +526,7 @@ pub(crate) fn apply_initial_cap(
         // is not left with a working-set limit that has no durable recovery record, then drop the
         // in-memory record and report the failure.
         if let Some(record) = state.active_caps.get(&process.pid) {
-            let _ = windows::restore_working_set_limits(
-                record.pid,
-                record.creation,
-                record.minimum,
-                record.maximum,
-                record.flags,
-            );
+            let _ = release_record(record);
         }
         state.active_caps.remove(&process.pid);
         let _ = persist_or_log(state);
@@ -552,9 +537,9 @@ pub(crate) fn apply_initial_cap(
     ensure_profile(state, process.pid, process.creation, role, now);
     let mut trimmed = false;
     if !state.settings.trim_to_cap && before.map(|mb| mb > baseline as f64).unwrap_or(false) {
-        trimmed = windows::empty_working_set(process.pid, process.creation).is_ok();
+        trimmed = memleash::empty_working_set(process_id(process.pid, process.creation)).is_ok();
     }
-    let after = windows::inspect_process(process.pid)
+    let after = memleash::inspect(process_id(process.pid, process.creation))
         .ok()
         .map(|m| m.working_set_mb);
     log_event(
@@ -604,12 +589,9 @@ pub(crate) fn apply_manual_cap(
             );
         }
     }
-    let mut record = if let Some(record) = previous.clone() {
-        record
-    } else {
-        let limits = windows::read_original_limits(process.pid, process.creation)?;
-        BackupRecord::capture_original(process.pid, process.creation, role, limits, true)
-    };
+    let mut record = previous
+        .clone()
+        .unwrap_or_else(|| BackupRecord::new(process.pid, process.creation, role, true));
     record.record_applied_cap(role, cap_mb, true);
     state.active_caps.insert(process.pid, record);
     if !persist_or_log(state) {
@@ -620,29 +602,21 @@ pub(crate) fn apply_manual_cap(
         }
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
-    let cap_bytes = cap_mb as usize * 1024 * 1024;
-    let minimum = windows::MIN_WORKING_SET_BYTES.min(cap_bytes);
-    if let Err(error) = windows::set_working_set_limits(
-        process.pid,
-        process.creation,
-        minimum,
-        cap_bytes,
-        windows::HARD_CAP_FLAGS,
-    ) {
+    if let Err(error) = memleash::cap(process_id(process.pid, process.creation), cap_mb) {
         if let Some(previous) = previous {
             state.active_caps.insert(process.pid, previous);
         } else {
             state.active_caps.remove(&process.pid);
         }
         let _ = persist_or_log(state);
-        return Err(error);
+        return Err(error.to_string());
     }
     let trimmed = !state.settings.trim_to_cap
         && process
             .working_set_mb
             .map(|working_set_mb| working_set_mb > cap_mb as f64)
             .unwrap_or(false)
-        && windows::empty_working_set(process.pid, process.creation).is_ok();
+        && memleash::empty_working_set(process_id(process.pid, process.creation)).is_ok();
     log_event(
         state,
         format!(
@@ -665,31 +639,25 @@ pub(crate) fn restore_one_record(
     record: &BackupRecord,
     reason: &str,
 ) -> Result<(), String> {
-    match windows::restore_working_set_limits(
-        record.pid,
-        record.creation,
-        record.minimum,
-        record.maximum,
-        record.flags,
-    ) {
-        Ok(windows::RestoreOutcome::Restored) => {
+    match release_record(record) {
+        Ok(ReleaseOutcome::Released) => {
             log_event(
                 state,
                 format!(
-                    "Restored original working-set limits for {} PID {} ({reason}).",
+                    "Released working-set cap for {} PID {} ({reason}).",
                     record.role, record.pid
                 ),
                 "info",
             );
         }
-        Ok(windows::RestoreOutcome::ProcessGone) => {
+        Ok(ReleaseOutcome::ProcessGone) => {
             log_event(
                 state,
                 format!("Removed recovery for exited PID {} ({reason}).", record.pid),
                 "warn",
             );
         }
-        Ok(windows::RestoreOutcome::PidReused) => {
+        Ok(ReleaseOutcome::PidReused) => {
             log_event(
                 state,
                 format!(
@@ -699,13 +667,13 @@ pub(crate) fn restore_one_record(
                 "warn",
             );
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.message),
     }
     state.active_caps.remove(&record.pid);
     state.profiles.remove(&record.pid);
     if !persist_or_log(state) {
         return Err(
-            "Original limits were restored, but recovery data could not be updated.".to_string(),
+            "The cap was released, but recovery data could not be updated.".to_string(),
         );
     }
     Ok(())
@@ -750,27 +718,21 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
             );
             continue;
         }
-        match windows::restore_working_set_limits(
-            record.pid,
-            record.creation,
-            record.minimum,
-            record.maximum,
-            record.flags,
-        ) {
-            Ok(windows::RestoreOutcome::Restored) => {
+        match release_record(&record) {
+            Ok(ReleaseOutcome::Released) => {
                 state.active_caps.remove(&record.pid);
                 state.profiles.remove(&record.pid);
                 restored_or_gone += 1;
                 log_event(
                     state,
                     format!(
-                        "Restored original working-set limits for {} PID {} ({reason}).",
+                        "Released working-set cap for {} PID {} ({reason}).",
                         record.role, record.pid
                     ),
                     "info",
                 );
             }
-            Ok(windows::RestoreOutcome::ProcessGone) => {
+            Ok(ReleaseOutcome::ProcessGone) => {
                 state.active_caps.remove(&record.pid);
                 state.profiles.remove(&record.pid);
                 restored_or_gone += 1;
@@ -780,7 +742,7 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
                     "warn",
                 );
             }
-            Ok(windows::RestoreOutcome::PidReused) => {
+            Ok(ReleaseOutcome::PidReused) => {
                 state.active_caps.remove(&record.pid);
                 state.profiles.remove(&record.pid);
                 restored_or_gone += 1;
@@ -794,17 +756,17 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
                 );
             }
             Err(error) => {
-                // Win32 error 5 (access denied) means we can no longer modify that process - it is
+                // Access denied means we can no longer modify that process - it is
                 // exiting, already gone, or protected. The durable backup is intact and restoration is
                 // retried, so this is benign and must NOT raise the red helper-error banner or count as
                 // a failure. Any other error is a genuine restore problem and still surfaces as an error.
-                let benign = error.contains("error 5");
+                let benign = error.access_denied;
                 if !benign {
                     failed += 1;
                 }
                 log_event(
                     state,
-                    format!("{error}; recovery was preserved."),
+                    format!("{}; recovery was preserved.", error.message),
                     if benign { "warn" } else { "error" },
                 );
             }
@@ -818,6 +780,44 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
     (restored_or_gone, failed)
 }
 
+/// Coarse system memory pressure for the adaptive policy. The primary signal is the OS memory
+/// resource notification, the same Low/High condition Windows uses to ask applications to shrink
+/// or grow; the available/total ratio is only a fallback when the notification cannot be read.
+fn memory_pressure() -> MemoryPressure {
+    use std::sync::OnceLock;
+    static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
+    // The notification handles live for the process; re-creating them per pass would churn handles
+    // at the monitor cadence.
+    if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
+        if let Ok(availability) = watcher.availability() {
+            return match availability {
+                memleash::MemoryAvailability::Low => MemoryPressure::Low,
+                memleash::MemoryAvailability::High => MemoryPressure::High,
+                memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
+            };
+        }
+    }
+    let Ok(memory) = memleash::system_memory() else {
+        return MemoryPressure::Normal;
+    };
+    let available_pct = if memory.total_mb > 0 {
+        memory
+            .available_mb
+            .saturating_mul(100)
+            .checked_div(memory.total_mb)
+            .unwrap_or(100)
+    } else {
+        100
+    };
+    if memory.load_percent >= 90 || available_pct <= 10 {
+        MemoryPressure::Low
+    } else if available_pct >= 40 {
+        MemoryPressure::High
+    } else {
+        MemoryPressure::Normal
+    }
+}
+
 pub(crate) fn update_caps(state: &mut AppState, now: u64) {
     if !state.snapshot_ok
         || state.snapshot_at_ms == 0
@@ -828,13 +828,9 @@ pub(crate) fn update_caps(state: &mut AppState, now: u64) {
     let targets = descendants(state);
     // Installed-RAM tier is read once per pass and fed to every sample so headroom scales with the
     // machine. GlobalMemoryStatusEx is cheap; no need to cache it across the loop.
-    let (system_total_mb, _, _) = windows::system_memory();
+    let system_total_mb = memleash::system_memory().map(|m| m.total_mb).unwrap_or(0);
     // System pressure is read once per pass: it decides how much headroom the target keeps.
-    let pressure = match windows::memory_pressure() {
-        windows::MemoryPressure::Low => MemoryPressure::Low,
-        windows::MemoryPressure::High => MemoryPressure::High,
-        windows::MemoryPressure::Normal => MemoryPressure::Normal,
-    };
+    let pressure = memory_pressure();
     state.current_pressure = Some(pressure);
     for (process, role) in targets {
         let record = state.active_caps.get(&process.pid).cloned();
@@ -890,15 +886,7 @@ pub(crate) fn update_caps(state: &mut AppState, now: u64) {
             .min(role_max);
         let rebased = current_cap.clamp(effective_floor, role_max);
         if rebased != current_cap {
-            let cap_bytes = rebased as usize * 1024 * 1024;
-            let minimum_bytes = windows::MIN_WORKING_SET_BYTES.min(cap_bytes);
-            match windows::set_working_set_limits(
-                process.pid,
-                process.creation,
-                minimum_bytes,
-                cap_bytes,
-                windows::HARD_CAP_FLAGS,
-            ) {
+            match memleash::cap(process_id(process.pid, process.creation), rebased) {
                 Ok(()) => {
                     if let Some(record) = state.active_caps.get_mut(&process.pid) {
                         record.record_applied_cap(role, rebased, false);
@@ -998,15 +986,7 @@ pub(crate) fn update_caps(state: &mut AppState, now: u64) {
         if let Some(decision) = decide_adjustment(profile_sample) {
             let old_cap = current_cap;
             let next_cap = decision.next_cap_mb;
-            let cap_bytes = next_cap as usize * 1024 * 1024;
-            let minimum = windows::MIN_WORKING_SET_BYTES.min(cap_bytes);
-            match windows::set_working_set_limits(
-                process.pid,
-                process.creation,
-                minimum,
-                cap_bytes,
-                windows::HARD_CAP_FLAGS,
-            ) {
+            match memleash::cap(process_id(process.pid, process.creation), next_cap) {
                 Ok(()) => {
                     if let Some(record) = state.active_caps.get_mut(&process.pid) {
                         record.record_applied_cap(role, next_cap, false);
@@ -1046,8 +1026,11 @@ pub(crate) fn update_caps(state: &mut AppState, now: u64) {
                         && ws > next_cap as f64 + 4.0
                         && now.saturating_sub(profile.last_trim_at_ms) >= TRIM_COOLDOWN_MS
                     {
-                        trimmed =
-                            windows::empty_working_set(process.pid, process.creation).is_ok();
+                        trimmed = memleash::empty_working_set(process_id(
+                            process.pid,
+                            process.creation,
+                        ))
+                        .is_ok();
                         if let Some(p) = state.profiles.get_mut(&process.pid) {
                             p.last_trim_at_ms = now;
                         }
@@ -1275,23 +1258,15 @@ pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
         .collect();
     if !no_longer_eligible.is_empty() {
         for record in no_longer_eligible {
-            let outcome = windows::restore_working_set_limits(
-                record.pid,
-                record.creation,
-                record.minimum,
-                record.maximum,
-                record.flags,
-            );
-            match outcome {
-                Ok(_) => {}
-                Err(error) => log_event(
+            if let Err(error) = release_record(&record) {
+                log_event(
                     state,
                     format!(
-                        "Dropped no-longer-eligible PID {}: {error}",
-                        record.pid
+                        "Dropped no-longer-eligible PID {}: {}",
+                        record.pid, error.message
                     ),
                     "warn",
-                ),
+                );
             }
             // A record outside the live target set can never be acted on again; remove it so it is
             // not retried every poll (a dead/PID-reused process cannot have its limits restored).
@@ -1313,7 +1288,7 @@ pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
             .then(|| identity_pin_cap(&state.settings, &process, role))
             .flatten();
         if let Some(cap) = pin {
-            // apply_manual_cap preserves the original limits even when converting an existing
+            // apply_manual_cap keeps the existing record even when converting an
             // adaptive record, and is idempotent once that exact cap is already applied.
             let already = state
                 .active_caps

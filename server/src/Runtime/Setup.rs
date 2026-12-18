@@ -593,15 +593,8 @@ pub fn prepare_upgrade() -> Result<(), String> {
     let records = load_backup_file(&backup_path);
     let mut failures = Vec::new();
     for record in &records {
-        match windows::restore_working_set_limits(
-            record.pid,
-            record.creation,
-            record.minimum,
-            record.maximum,
-            record.flags,
-        ) {
-            Ok(_) => {}
-            Err(error) => failures.push(format!("PID {}: {error}", record.pid)),
+        if let Err(error) = release_record(record) {
+            failures.push(format!("PID {}: {}", record.pid, error.message));
         }
     }
     if !failures.is_empty() {
@@ -791,18 +784,12 @@ pub fn restore_limits_command() -> Result<(), String> {
     let records = load_backup_file(&backup_path);
     let mut failed = Vec::new();
     for record in &records {
-        match windows::restore_working_set_limits(
-            record.pid,
-            record.creation,
-            record.minimum,
-            record.maximum,
-            record.flags,
-        ) {
-            Ok(windows::RestoreOutcome::Restored) => println!("Restored PID {}", record.pid),
-            Ok(windows::RestoreOutcome::ProcessGone | windows::RestoreOutcome::PidReused) => {
+        match release_record(record) {
+            Ok(ReleaseOutcome::Released) => println!("Released PID {}", record.pid),
+            Ok(ReleaseOutcome::ProcessGone | ReleaseOutcome::PidReused) => {
                 println!("Skipped exited/reused PID {}", record.pid)
             }
-            Err(error) => failed.push(format!("PID {}: {error}", record.pid)),
+            Err(error) => failed.push(format!("PID {}: {}", record.pid, error.message)),
         }
     }
     if !failed.is_empty() {

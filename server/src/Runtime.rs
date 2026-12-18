@@ -68,7 +68,7 @@ const FOCUS_POLL_INTERVAL_MS: u64 = 100;
 const CLIENT_STATE_FRESH_MS: u64 = 5000;
 const TARGET_RETRY_DELAY_MS: u64 = 2500;
 const TRIM_COOLDOWN_MS: u64 = 15_000;
-const MINIMUM_BACKUP_HEADER: &str = "# Memory Sentry recovery records v1";
+const RECOVERY_HEADER: &str = "# Memory Sentry recovery records v2";
 const APP_NAME: &str = "MemorySentryForSpicetify";
 const LEGACY_APP_NAME: &str = "SpicetifyMemorySentry";
 const CURRENT_SCHEMA_VERSION: u32 = 4;
@@ -106,29 +106,17 @@ pub(crate) struct BackupRecord {
     pid: u32,
     creation: u64,
     role: String,
-    minimum: usize,
-    maximum: usize,
-    flags: u32,
     applied_maximum_mb: Option<u32>,
     applied_at: String,
     manual: bool,
 }
 
 impl BackupRecord {
-    fn capture_original(
-        pid: u32,
-        creation: u64,
-        role: ProcessRole,
-        limits: windows::OriginalLimits,
-        manual: bool,
-    ) -> Self {
+    fn new(pid: u32, creation: u64, role: ProcessRole, manual: bool) -> Self {
         Self {
             pid,
             creation,
             role: role_name(role).to_string(),
-            minimum: limits.minimum,
-            maximum: limits.maximum,
-            flags: limits.flags,
             applied_maximum_mb: None,
             applied_at: iso_now(),
             manual,
@@ -140,6 +128,49 @@ impl BackupRecord {
         self.applied_maximum_mb = Some(cap_mb);
         self.applied_at = iso_now();
         self.manual = manual;
+    }
+}
+
+pub(crate) fn process_id(pid: u32, creation: u64) -> memleash::ProcessId {
+    memleash::ProcessId { pid, creation_time: creation }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReleaseOutcome {
+    Released,
+    ProcessGone,
+    PidReused,
+}
+
+pub(crate) struct ReleaseError {
+    pub(crate) message: String,
+    pub(crate) access_denied: bool,
+}
+
+fn win32_code(error: &memleash::Error) -> Option<u32> {
+    let source = match error {
+        memleash::Error::OpenProcess { source, .. } => source,
+        memleash::Error::Win32 { source, .. } => source,
+        _ => return None,
+    };
+    // windows::core::Error carries the Win32 code in the low word of its HRESULT.
+    Some(source.code().0 as u32 & 0xFFFF)
+}
+
+/// Release a capped process back to the Windows default soft working-set limits.
+/// A process that already exited (or whose PID was reused) is not an error: there
+/// is nothing left to release, and the new process must not be touched.
+pub(crate) fn release_record(record: &BackupRecord) -> Result<ReleaseOutcome, ReleaseError> {
+    match memleash::release(process_id(record.pid, record.creation)) {
+        Ok(()) => Ok(ReleaseOutcome::Released),
+        Err(memleash::Error::PidReused { .. }) => Ok(ReleaseOutcome::PidReused),
+        Err(error) if matches!(win32_code(&error), Some(87 | 1168)) => {
+            Ok(ReleaseOutcome::ProcessGone)
+        }
+        Err(error) => Err(ReleaseError {
+            access_denied: win32_code(&error) == Some(5),
+            message: format!("Could not release PID {}: {error}", record.pid),
+        }),
     }
 }
 
@@ -422,21 +453,14 @@ mod tests {
     }
 
     #[test]
-    fn updating_caps_preserves_the_first_captured_original_limits() {
-        let originals = windows::OriginalLimits {
-            minimum: 1024,
-            maximum: 8 * 1024 * 1024,
-            flags: 0x1234,
-        };
-        let mut record =
-            BackupRecord::capture_original(42, 100, ProcessRole::Main, originals, false);
+    fn updating_caps_keeps_the_record_identity() {
+        let mut record = BackupRecord::new(42, 100, ProcessRole::Main, false);
 
         record.record_applied_cap(ProcessRole::Main, 36, false);
         record.record_applied_cap(ProcessRole::Main, 64, false);
 
-        assert_eq!(record.minimum, originals.minimum);
-        assert_eq!(record.maximum, originals.maximum);
-        assert_eq!(record.flags, originals.flags);
+        assert_eq!(record.pid, 42);
+        assert_eq!(record.creation, 100);
         assert_eq!(record.applied_maximum_mb, Some(64));
     }
 
