@@ -229,14 +229,22 @@ fn housekeeping_order(role: ProcessRole) -> usize {
     }
 }
 
-/// One classified process in an observation. `id` must identify one process
-/// instance uniquely (for example PID plus creation time): it is the
-/// episode bookkeeping key, ids must not repeat within an observation, and
-/// a recycled id is a different instance only once the old one has been
-/// absent from an observation. Configuration never keys on it.
+/// One process instance: PID plus creation time. Mirrors the shape the
+/// caller already validates before mutating a process, without the Core
+/// depending on the platform library. A recycled PID with a different
+/// creation time is a different instance.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ProcessId {
+    pub pid: u32,
+    pub creation_time: u64,
+}
+
+/// One classified process in an observation. `id` is the episode
+/// bookkeeping key and must not repeat within an observation.
+/// Configuration never keys on it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Process {
-    pub id: u64,
+    pub id: ProcessId,
     pub role: ProcessRole,
     pub audio_active: bool,
 }
@@ -252,20 +260,20 @@ pub struct Observation<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Trim {
-        id: u64,
+        id: ProcessId,
     },
     TrimAndCap {
-        id: u64,
+        id: ProcessId,
         cap_mb: u32,
     },
     /// Cap without trimming: pressure escalation or a state change after the
     /// episode's single trim already happened.
     Cap {
-        id: u64,
+        id: ProcessId,
         cap_mb: u32,
     },
     Release {
-        id: u64,
+        id: ProcessId,
     },
     ReleaseAll,
 }
@@ -274,10 +282,10 @@ pub enum Action {
 struct Episode {
     pending_since_ms: Option<u64>,
     level: Option<CapLevel>,
-    trimmed: BTreeSet<u64>,
+    trimmed: BTreeSet<ProcessId>,
     /// Cap currently applied per process, so a desired-cap change (pressure
     /// escalation, manual limit edited mid-episode) reconciles exactly.
-    capped: BTreeMap<u64, u32>,
+    capped: BTreeMap<ProcessId, u32>,
 }
 
 pub struct Policy {
@@ -347,7 +355,7 @@ impl Policy {
         // bookkeeping would strand it with no later release. Trimmed-only
         // processes leave no residue and are simply forgotten; a recycled
         // id returning later is a different instance and acts again.
-        let present: BTreeSet<u64> = observation.processes.iter().map(|p| p.id).collect();
+        let present: BTreeSet<ProcessId> = observation.processes.iter().map(|p| p.id).collect();
         let mut actions = Vec::new();
         self.episode.capped.retain(|id, _| {
             let keep = present.contains(id);
@@ -455,9 +463,16 @@ mod tests {
         ProcessRole::Audio,
     ];
 
-    fn process(id: u64, role: ProcessRole) -> Process {
+    fn id(pid: u32) -> ProcessId {
+        ProcessId {
+            pid,
+            creation_time: 100,
+        }
+    }
+
+    fn process(pid: u32, role: ProcessRole) -> Process {
         Process {
-            id,
+            id: id(pid),
             role,
             audio_active: false,
         }
@@ -532,7 +547,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -599,12 +617,12 @@ mod tests {
         for role in ROLES {
             let processes = [process(1, role)];
             let (_, high) = acted(Config::default(), MemoryPressure::High, &processes);
-            assert_eq!(high, vec![Action::Trim { id: 1 }], "{role:?} high");
+            assert_eq!(high, vec![Action::Trim { id: id(1) }], "{role:?} high");
             let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
             assert_eq!(
                 normal,
                 vec![Action::TrimAndCap {
-                    id: 1,
+                    id: id(1),
                     cap_mb: provisional_floor_mb(role)
                 }],
                 "{role:?} normal"
@@ -613,7 +631,7 @@ mod tests {
             assert_eq!(
                 low,
                 vec![Action::TrimAndCap {
-                    id: 1,
+                    id: id(1),
                     cap_mb: provisional_minimum_floor_mb(role)
                 }],
                 "{role:?} low"
@@ -626,7 +644,7 @@ mod tests {
     fn pressure_worsening_escalates_the_cap_without_retrimming() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::High, &processes);
-        assert_eq!(first, vec![Action::Trim { id: 1 }]);
+        assert_eq!(first, vec![Action::Trim { id: id(1) }]);
         // Plenty -> normal: cap appears, no second trim.
         assert_eq!(
             observe(
@@ -636,7 +654,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 16 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         // Normal -> scarce: cap tightens to the minimum floor.
         assert_eq!(
@@ -647,7 +668,10 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 8 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 8
+            }]
         );
         // Pressure recovering does not loosen or cycle inside the episode.
         assert!(observe(
@@ -687,7 +711,7 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Trim { id: 1 }]
+            vec![Action::Trim { id: id(1) }]
         );
         // Minimizing later in the same episode adds the cap, no second trim.
         assert_eq!(
@@ -698,7 +722,10 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 8 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 8
+            }]
         );
         // Back to visible: the automatic cap comes off.
         assert_eq!(
@@ -709,7 +736,7 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
         // The release is not repeated, and minimizing again reapplies the
         // cap without a second trim.
@@ -729,7 +756,10 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 8 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 8
+            }]
         );
     }
 
@@ -739,7 +769,13 @@ mod tests {
         audio.audio_active = true;
         let processes = [audio, process(2, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
-        assert_eq!(actions, vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]);
+        assert_eq!(
+            actions,
+            vec![Action::TrimAndCap {
+                id: id(2),
+                cap_mb: 8
+            }]
+        );
         // Still nothing while it keeps playing, in any pressure.
         assert!(observe(
             &mut policy,
@@ -765,7 +801,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
         // And it stays untouched while playing.
         assert!(observe(
@@ -846,7 +882,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -871,7 +910,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         // Same configuration again: no repeated trim, no cap churn.
         policy.set_config(Config::default());
@@ -893,7 +935,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 48 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 48
+            }]
         );
         // Changed manual value reconciles the same way.
         policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(24)));
@@ -905,7 +950,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 24 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 24
+            }]
         );
         // Cleared manual limit falls back to the automatic floor, leaving
         // no residual manual value behind.
@@ -918,7 +966,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 16 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         // Deselecting the trigger for the current state releases everything.
         policy.set_config(Config {
@@ -958,7 +1009,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Trim { id: 1 }]
+            vec![Action::Trim { id: id(1) }]
         );
         // Minimizing caps at the manual value, no second trim.
         assert_eq!(
@@ -969,7 +1020,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 48 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 48
+            }]
         );
         // Back to visible releases the manual cap too.
         assert_eq!(
@@ -980,7 +1034,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
         assert!(observe(
             &mut policy,
@@ -1051,14 +1105,17 @@ mod tests {
         // Plentiful memory is trim-only even for a manually pinned role:
         // the manual limit is the cap value, never a reason to cap.
         let (_, actions) = acted(config, MemoryPressure::High, &processes);
-        assert_eq!(actions, vec![Action::Trim { id: 1 }]);
+        assert_eq!(actions, vec![Action::Trim { id: id(1) }]);
         // When a cap applies, the manual value replaces the automatic floor
         // at normal and scarce pressure alike.
         for pressure in [MemoryPressure::Normal, MemoryPressure::Low] {
             let (_, actions) = acted(config, pressure, &processes);
             assert_eq!(
                 actions,
-                vec![Action::TrimAndCap { id: 1, cap_mb: 48 }],
+                vec![Action::TrimAndCap {
+                    id: id(1),
+                    cap_mb: 48
+                }],
                 "{pressure:?}"
             );
         }
@@ -1076,17 +1133,62 @@ mod tests {
 
     #[test]
     fn manual_limit_is_per_role_and_clamped() {
-        let config = Config::default()
-            .with_manual_cap(ProcessRole::Renderer, Some(1))
-            .with_manual_cap(ProcessRole::Gpu, Some(30));
+        // Distinct value per role: a swapped table index cannot pass.
+        let mut config = Config::default();
+        for (index, role) in ROLES.iter().enumerate() {
+            config = config.with_manual_cap(*role, Some(41 + index as u32));
+        }
+        for (index, role) in ROLES.iter().enumerate() {
+            assert_eq!(
+                config.manual_cap_mb(*role),
+                Some(41 + index as u32),
+                "{role:?}"
+            );
+        }
+        // Clearing one role leaves every other role's limit standing.
+        let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
+        for (index, role) in ROLES.iter().enumerate() {
+            let expected = (*role != ProcessRole::Gpu).then_some(41 + index as u32);
+            assert_eq!(cleared.manual_cap_mb(*role), expected, "{role:?}");
+        }
+        // Below the technical floor clamps up to it.
+        let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, Some(1));
         assert_eq!(
-            config.manual_cap_mb(ProcessRole::Renderer),
+            clamped.manual_cap_mb(ProcessRole::Renderer),
             Some(MIN_CAP_MB)
         );
-        assert_eq!(config.manual_cap_mb(ProcessRole::Gpu), Some(30));
-        assert_eq!(config.manual_cap_mb(ProcessRole::Main), None);
-        let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
-        assert_eq!(cleared.manual_cap_mb(ProcessRole::Gpu), None);
+    }
+
+    #[test]
+    fn same_pid_with_a_new_creation_time_is_a_new_instance() {
+        let old = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &old);
+        // The PID was recycled: same pid, different creation time. The old
+        // instance's cap is released and the new one gets its own action.
+        let recycled = [Process {
+            id: ProcessId {
+                pid: 1,
+                creation_time: 200,
+            },
+            role: ProcessRole::Renderer,
+            audio_active: false,
+        }];
+        assert_eq!(
+            observe(
+                &mut policy,
+                5_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &recycled
+            ),
+            vec![
+                Action::Release { id: id(1) },
+                Action::TrimAndCap {
+                    id: recycled[0].id,
+                    cap_mb: 16
+                },
+            ]
+        );
     }
 
     #[test]
@@ -1114,7 +1216,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &both
             ),
-            vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]
+            vec![Action::TrimAndCap {
+                id: id(2),
+                cap_mb: 8
+            }]
         );
         assert!(observe(
             &mut policy,
@@ -1130,7 +1235,13 @@ mod tests {
     fn escalation_from_an_automatic_cap_is_cap_only() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        assert_eq!(first, vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]);
+        assert_eq!(
+            first,
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
+        );
         // Normal -> scarce over an existing automatic cap: tighten to the
         // minimum floor with Cap alone, never a second trim.
         assert_eq!(
@@ -1141,7 +1252,10 @@ mod tests {
                 MemoryPressure::Low,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 8 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 8
+            }]
         );
         assert!(observe(
             &mut policy,
@@ -1195,7 +1309,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         // Leaving the tray for an unselected state releases the cap.
         assert_eq!(
@@ -1227,7 +1344,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &[audio]
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 36 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 36
+            }]
         );
 
         // Form two: capped, released when audio started, and when audio
@@ -1244,7 +1364,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
         root.role = ProcessRole::Main;
         root.audio_active = false;
@@ -1256,7 +1376,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::Cap { id: 1, cap_mb: 16 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1270,7 +1393,13 @@ mod tests {
         renderer.audio_active = true;
         let processes = [renderer, process(2, ProcessRole::Utility)];
         let (mut policy, actions) = acted(config, MemoryPressure::Low, &processes);
-        assert_eq!(actions, vec![Action::TrimAndCap { id: 2, cap_mb: 4 }]);
+        assert_eq!(
+            actions,
+            vec![Action::TrimAndCap {
+                id: id(2),
+                cap_mb: 4
+            }]
+        );
         renderer.audio_active = false;
         assert_eq!(
             observe(
@@ -1280,7 +1409,10 @@ mod tests {
                 MemoryPressure::Low,
                 &[renderer, process(2, ProcessRole::Utility)]
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 48 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 48
+            }]
         );
     }
 
@@ -1300,7 +1432,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &both[..1]
             ),
-            vec![Action::Release { id: 2 }]
+            vec![Action::Release { id: id(2) }]
         );
         // The same id returning is treated as a new instance and gets its
         // one action; the one that stayed is not re-trimmed.
@@ -1312,7 +1444,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &both
             ),
-            vec![Action::TrimAndCap { id: 2, cap_mb: 8 }]
+            vec![Action::TrimAndCap {
+                id: id(2),
+                cap_mb: 8
+            }]
         );
     }
 
@@ -1332,7 +1467,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         // A longer custom delay gates from the first triggered observation.
         let mut policy = Policy::new(Config {
@@ -1362,7 +1500,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1374,9 +1515,21 @@ mod tests {
         assert_eq!(provisional_minimum_floor_mb(ProcessRole::Audio), 25);
         let processes = [process(1, ProcessRole::Audio)];
         let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        assert_eq!(normal, vec![Action::TrimAndCap { id: 1, cap_mb: 36 }]);
+        assert_eq!(
+            normal,
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 36
+            }]
+        );
         let (_, low) = acted(Config::default(), MemoryPressure::Low, &processes);
-        assert_eq!(low, vec![Action::TrimAndCap { id: 1, cap_mb: 25 }]);
+        assert_eq!(
+            low,
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 25
+            }]
+        );
     }
 
     #[test]
@@ -1393,7 +1546,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &[]
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
         // Back in the foreground afterwards: nothing left to release.
         assert!(observe(
@@ -1426,7 +1579,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
     }
 
@@ -1449,7 +1602,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
         root.role = ProcessRole::Audio;
         root.audio_active = true;
@@ -1461,7 +1617,7 @@ mod tests {
                 MemoryPressure::Normal,
                 &[root]
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
     }
 
@@ -1496,7 +1652,7 @@ mod tests {
                 MemoryPressure::High,
                 &processes
             ),
-            vec![Action::Trim { id: 1 }]
+            vec![Action::Trim { id: id(1) }]
         );
     }
 
@@ -1504,7 +1660,7 @@ mod tests {
     fn foreground_after_trim_only_releases_nothing() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::High, &processes);
-        assert_eq!(actions, vec![Action::Trim { id: 1 }]);
+        assert_eq!(actions, vec![Action::Trim { id: id(1) }]);
         assert!(observe(
             &mut policy,
             5_000,
@@ -1534,7 +1690,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1559,7 +1718,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1592,7 +1754,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1622,7 +1787,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
     #[test]
@@ -1653,7 +1821,7 @@ mod tests {
                 MemoryPressure::High,
                 &processes
             ),
-            vec![Action::Trim { id: 1 }]
+            vec![Action::Trim { id: id(1) }]
         );
         assert_eq!(
             observe(
@@ -1663,12 +1831,15 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 8 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 8
+            }]
         );
 
         // Audio stopping under plentiful memory only trims.
         let mut audio = [Process {
-            id: 1,
+            id: id(1),
             role: ProcessRole::Audio,
             audio_active: true,
         }];
@@ -1683,7 +1854,7 @@ mod tests {
                 MemoryPressure::High,
                 &audio
             ),
-            vec![Action::Trim { id: 1 }]
+            vec![Action::Trim { id: id(1) }]
         );
 
         // Visible under scarcity, then minimized under plentiful: trim only.
@@ -1729,7 +1900,7 @@ mod tests {
                 MemoryPressure::High,
                 &both
             ),
-            vec![Action::Trim { id: 2 }]
+            vec![Action::Trim { id: id(2) }]
         );
     }
 
@@ -1745,14 +1916,14 @@ mod tests {
             process(7, ProcessRole::Crashpad),
         ];
         let (_, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
-        let ids: Vec<u64> = actions
+        let ids: Vec<ProcessId> = actions
             .iter()
             .map(|action| match action {
                 Action::TrimAndCap { id, .. } => *id,
                 other => panic!("expected TrimAndCap, got {other:?}"),
             })
             .collect();
-        assert_eq!(ids, vec![7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(ids, [7, 6, 5, 4, 3, 2, 1].map(id));
     }
 
     #[test]
@@ -1782,7 +1953,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1798,7 +1972,13 @@ mod tests {
     fn visible_under_plentiful_memory_releases_a_normal_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        assert_eq!(actions, vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]);
+        assert_eq!(
+            actions,
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
+        );
         assert_eq!(
             observe(
                 &mut policy,
@@ -1807,7 +1987,7 @@ mod tests {
                 MemoryPressure::High,
                 &processes
             ),
-            vec![Action::Release { id: 1 }]
+            vec![Action::Release { id: id(1) }]
         );
     }
 
@@ -1830,7 +2010,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1864,7 +2047,10 @@ mod tests {
                 MemoryPressure::Normal,
                 &processes
             ),
-            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+            vec![Action::TrimAndCap {
+                id: id(1),
+                cap_mb: 16
+            }]
         );
     }
 
@@ -1889,7 +2075,10 @@ mod tests {
                 MemoryPressure::High,
                 &processes
             ),
-            vec![Action::Cap { id: 1, cap_mb: 48 }]
+            vec![Action::Cap {
+                id: id(1),
+                cap_mb: 48
+            }]
         );
     }
 }
