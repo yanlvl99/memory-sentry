@@ -4,7 +4,7 @@ version = "1.0.0-rc.11"
 edition = "2021"
 rust-version = "1.75"
 publish = false
-description = "Win32 process, memory, window-state and installation primitives for Memory Sentry"
+description = "Win32 process discovery, memory counters, window-state classification and installation primitives for Memory Sentry"
 
 [lib]
 name = "memory_sentry_windows"
@@ -12,3 +12,6 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dependencies]
+memleash = { git = "https://github.com/yanlvl99/memleash", rev = "9f7051fe58e58be1e40b90b27386da23bc8a9ce8" }

@@ -7,7 +7,6 @@ use memory_sentry_core::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -98,7 +97,6 @@ pub(crate) struct Settings {
     // below it again, which is what prevents an 8 -> 16 -> 8 oscillation once the per-role floors are
     // gone. Keyed by process_identity, NEVER a PID. Local-only.
     safe_floors: BTreeMap<String, u32>,
-    schema_version: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +114,7 @@ impl BackupRecord {
         Self {
             pid,
             creation,
-            role: role_name(role).to_string(),
+            role: role.label().to_string(),
             applied_maximum_mb: None,
             applied_at: iso_now(),
             manual,
@@ -124,7 +122,7 @@ impl BackupRecord {
     }
 
     fn record_applied_cap(&mut self, role: ProcessRole, cap_mb: u32, manual: bool) {
-        self.role = role_name(role).to_string();
+        self.role = role.label().to_string();
         self.applied_maximum_mb = Some(cap_mb);
         self.applied_at = iso_now();
         self.manual = manual;
@@ -184,8 +182,6 @@ struct AdaptiveProfile {
     last_evaluated_snapshot_at_ms: u64,
     last_adjustment_at_ms: u64,
     last_reason: String,
-    last_cpu_percent: Option<f64>,
-    last_working_set_mb: Option<f64>,
     last_trim_at_ms: u64,
 }
 
@@ -226,9 +222,7 @@ pub(crate) struct AppState {
     snapshot: windows::Snapshot,
     snapshot_ok: bool,
     snapshot_at_ms: u64,
-    snapshot_serial: u64,
     root_pid: Option<u32>,
-    hwnd: usize,
     window_title: String,
     window_state: String,
     window_state_reason: String,
@@ -335,7 +329,6 @@ fn default_settings() -> Settings {
         auto_role_caps: BTreeMap::new(),
         usage_scores: BTreeMap::new(),
         safe_floors: BTreeMap::new(),
-        schema_version: CURRENT_SCHEMA_VERSION,
     }
 }
 
@@ -347,6 +340,24 @@ mod tests {
 
     fn test_settings() -> Settings {
         Settings { token: "a".repeat(64), ..default_settings() }
+    }
+
+    fn process_row(pid: u32, cmd: &str) -> windows::ProcessRow {
+        windows::ProcessRow {
+            pid,
+            ppid: 1,
+            cmd: cmd.to_string(),
+            creation: 100,
+            cpu_time_ms: 0.0,
+            cpu_percent: None,
+            working_set_mb: None,
+            private_working_set_mb: None,
+            private_mb: None,
+            page_fault_count: None,
+            page_faults_delta: None,
+            page_faults_per_sec: None,
+            error_code: 0,
+        }
     }
 
     #[test]
@@ -365,38 +376,14 @@ mod tests {
         assert!(!spotify_process_is_foreground(None, spotify_pids));
     }
 
-    #[test]
-    fn renderer_and_utility_sub_labels_disambiguate_same_role_processes() {
-        let renderer_a = "spotify.exe --type=renderer --renderer-client-id=7".to_string();
-        let renderer_b = "spotify.exe --type=renderer --renderer-client-id=3".to_string();
-        assert_eq!(process_sub_label(&renderer_a, ProcessRole::Renderer).as_deref(), Some("#7"));
-        assert_eq!(process_sub_label(&renderer_b, ProcessRole::Renderer).as_deref(), Some("#3"));
-        let utility = "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService".to_string();
-        assert_eq!(process_sub_label(&utility, ProcessRole::Utility).as_deref(), Some("network"));
-        assert_eq!(process_sub_label("spotify.exe --type=renderer", ProcessRole::Renderer), None);
-        assert_eq!(process_sub_label("spotify.exe", ProcessRole::Main), None);
-    }
+
 
     #[test]
     fn caps_are_keyed_by_identity_with_role_default_fallback() {
         assert_eq!(process_identity("spotify.exe --type=renderer --renderer-client-id=7", ProcessRole::Renderer), "Renderer:#7");
         assert_eq!(process_identity("spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService", ProcessRole::Utility), "Utility:network");
         assert_eq!(process_identity("spotify.exe", ProcessRole::Main), "Main");
-        let row = |pid: u32, cmd: &str| windows::ProcessRow {
-            pid,
-            ppid: 1,
-            cmd: cmd.to_string(),
-            creation: 100,
-            cpu_time_ms: 0.0,
-            cpu_percent: None,
-            working_set_mb: None,
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: None,
-            page_faults_delta: None,
-            page_faults_per_sec: None,
-            error_code: 0,
-        };
+        let row = process_row;
         let mut settings = test_settings();
         settings.auto_optimize = false;
         settings.manual_role_caps = BTreeMap::from([
@@ -412,21 +399,7 @@ mod tests {
 
     #[test]
     fn custom_pin_requires_exact_identity_match() {
-        let row = |cmd: &str| windows::ProcessRow {
-            pid: 1,
-            ppid: 1,
-            cmd: cmd.to_string(),
-            creation: 100,
-            cpu_time_ms: 0.0,
-            cpu_percent: None,
-            working_set_mb: None,
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: None,
-            page_faults_delta: None,
-            page_faults_per_sec: None,
-            error_code: 0,
-        };
+        let row = |cmd: &str| process_row(1, cmd);
         let mut settings = test_settings();
         settings.custom_mode = true;
         settings.manual_role_caps = BTreeMap::from([("Renderer".to_string(), 40), ("Renderer:#7".to_string(), 90)]);
@@ -446,9 +419,9 @@ mod tests {
         settings.token = "0".repeat(32);
         write_settings(&path, &settings).expect("write settings");
         let raw = fs::read_to_string(&path).unwrap();
-        assert!(raw.contains("\"schemaVersion\""));
+        assert!(raw.contains(&format!("\"schemaVersion\": {CURRENT_SCHEMA_VERSION}")));
         let loaded = load_settings(&path).expect("load settings");
-        assert_eq!(loaded.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(loaded.token, "0".repeat(32));
         let _ = fs::remove_file(&path);
     }
 
@@ -599,21 +572,7 @@ mod tests {
         let mut settings = test_settings();
         settings.auto_optimize = false;
         settings.manual_role_caps = BTreeMap::from([("Renderer".to_string(), 52)]);
-        let restarted_process = windows::ProcessRow {
-            pid: 99,
-            ppid: 1,
-            cmd: "spotify.exe --type=renderer".to_string(),
-            creation: 200,
-            cpu_time_ms: 0.0,
-            cpu_percent: None,
-            working_set_mb: None,
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: None,
-            page_faults_delta: None,
-            page_faults_per_sec: None,
-            error_code: 0,
-        };
+        let restarted_process = process_row(99, "spotify.exe --type=renderer");
 
         assert_eq!(
             manual_cap_for_identity(&settings, &process_identity(&restarted_process.cmd, ProcessRole::Renderer), ProcessRole::Renderer),
@@ -709,21 +668,14 @@ mod tests {
         settings.auto_optimize = false;
         let mut state = build_state(std::env::temp_dir().join("mss-status-payload-test"), settings);
         state.root_pid = Some(10);
-        state.snapshot.processes.push(windows::ProcessRow {
-            pid: 10,
-            ppid: 1,
-            cmd: "spotify.exe".to_string(),
-            creation: 5,
-            cpu_time_ms: 0.0,
-            cpu_percent: Some(0.0),
-            working_set_mb: Some(20.0),
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: Some(100),
-            page_faults_delta: Some(30),
-            page_faults_per_sec: Some(15.5),
-            error_code: 0,
-        });
+        let mut row = process_row(10, "spotify.exe");
+        row.creation = 5;
+        row.cpu_percent = Some(0.0);
+        row.working_set_mb = Some(20.0);
+        row.page_fault_count = Some(100);
+        row.page_faults_delta = Some(30);
+        row.page_faults_per_sec = Some(15.5);
+        state.snapshot.processes.push(row);
         let payload = status_payload(&state);
         // The engine consumes the rate, not the delta, so the debug surface must report the same
         // number: this is what a real-machine calibration of the thrash threshold reads.

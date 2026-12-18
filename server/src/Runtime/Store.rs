@@ -43,11 +43,15 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
+/// The raw value text after `"key":`, shared by every flat JSON reader below.
+fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("\"{key}\"");
     let pos = text.find(&marker)? + marker.len();
-    let tail = text[pos..].trim_start();
-    let tail = tail.strip_prefix(':')?.trim_start();
+    text[pos..].trim_start().strip_prefix(':').map(str::trim_start)
+}
+
+pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
+    let tail = json_value_tail(text, key)?;
     let mut chars = tail.chars();
     if chars.next()? != '"' {
         return None;
@@ -77,9 +81,7 @@ pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_json_number(text: &str, key: &str) -> Option<u64> {
-    let marker = format!("\"{key}\"");
-    let pos = text.find(&marker)? + marker.len();
-    let tail = text[pos..].trim_start().strip_prefix(':')?.trim_start();
+    let tail = json_value_tail(text, key)?;
     let end = tail
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(tail.len());
@@ -96,9 +98,7 @@ pub(crate) fn parse_json_number(text: &str, key: &str) -> Option<u64> {
 }
 
 pub(crate) fn parse_json_number_f64(text: &str, key: &str) -> Option<f64> {
-    let marker = format!("\"{key}\"");
-    let pos = text.find(&marker)? + marker.len();
-    let tail = text[pos..].trim_start().strip_prefix(':')?.trim_start();
+    let tail = json_value_tail(text, key)?;
     let end = tail
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(tail.len());
@@ -109,9 +109,7 @@ pub(crate) fn parse_json_number_f64(text: &str, key: &str) -> Option<f64> {
 }
 
 pub(crate) fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
-    let marker = format!("\"{key}\"");
-    let pos = text.find(&marker)? + marker.len();
-    let tail = text[pos..].trim_start().strip_prefix(':')?.trim_start();
+    let tail = json_value_tail(text, key)?;
     let (literal, value) = if tail.starts_with("true") {
         ("true", true)
     } else if tail.starts_with("false") {
@@ -128,13 +126,7 @@ pub(crate) fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
 }
 
 pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<String>> {
-    let marker = format!("\"{key}\"");
-    let pos = text.find(&marker)? + marker.len();
-    let mut chars = text[pos..]
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start()
-        .chars();
+    let mut chars = json_value_tail(text, key)?.chars();
     if chars.next()? != '[' {
         return None;
     }
@@ -250,30 +242,53 @@ pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("settings.json token is invalid".to_string());
     }
-    let port = parse_json_number(&raw, "port")
+    Ok(parse_settings(&raw, token))
+}
+
+/// Setup's settings: a readable file keeps every field that parses; only an
+/// invalid or missing token is replaced. Defaults are for a file that cannot
+/// be read at all.
+pub(crate) fn settings_for_setup(
+    path: &Path,
+    replacement_token: impl FnOnce() -> Result<String, String>,
+) -> Result<Settings, String> {
+    match load_settings(path) {
+        Ok(settings) => Ok(settings),
+        Err(_) => {
+            let token = replacement_token()?;
+            Ok(match fs::read_to_string(path) {
+                Ok(raw) => parse_settings(&raw, token),
+                Err(_) => Settings { token, ..default_settings() },
+            })
+        }
+    }
+}
+
+fn parse_settings(raw: &str, token: String) -> Settings {
+    let port = parse_json_number(raw, "port")
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
-    let enabled = parse_json_bool(&raw, "enabled").unwrap_or(true);
-    let auto_optimize = parse_json_bool(&raw, "autoOptimize").unwrap_or(true);
-    let custom_mode = parse_json_bool(&raw, "customMode").unwrap_or(false);
+    let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
+    let auto_optimize = parse_json_bool(raw, "autoOptimize").unwrap_or(true);
+    let custom_mode = parse_json_bool(raw, "customMode").unwrap_or(false);
     // Custom is now the only active mode: whenever the plugin is enabled, run the adaptive engine
     // with per-process identity pins available. Coerce legacy Automatic/Manual settings on load.
     let (auto_optimize, custom_mode) = if enabled { (true, true) } else { (auto_optimize, custom_mode) };
-    let hidden_delay_seconds = parse_json_number_f64(&raw, "hiddenDelaySeconds")
+    let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
         .clamp(0.5, 60.0);
-    let refresh_interval_ms = parse_json_number(&raw, "refreshIntervalMs")
+    let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
         .clamp(250, 10_000);
-    let trim_to_cap = parse_json_bool(&raw, "trimToCap").unwrap_or(true);
-    let optimize_when_background = parse_json_bool(&raw, "optimizeWhenBackground").unwrap_or(true);
-    let optimize_when_minimized = parse_json_bool(&raw, "optimizeWhenMinimized").unwrap_or(true);
-    let optimize_when_hidden = parse_json_bool(&raw, "optimizeWhenHidden").unwrap_or(true);
-    let manual_role_caps = parse_manual_role_caps(&raw);
-    let auto_role_caps = parse_auto_role_caps(&raw);
-    let usage_scores = parse_usage_scores(&raw);
-    let safe_floors = parse_safe_floors(&raw);
-    Ok(Settings {
+    let trim_to_cap = parse_json_bool(raw, "trimToCap").unwrap_or(true);
+    let optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
+    let optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
+    let optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
+    let manual_role_caps = parse_manual_role_caps(raw);
+    let auto_role_caps = parse_auto_role_caps(raw);
+    let usage_scores = parse_usage_scores(raw);
+    let safe_floors = parse_safe_floors(raw);
+    Settings {
         port,
         token,
         enabled,
@@ -289,8 +304,14 @@ pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
         auto_role_caps,
         usage_scores,
         safe_floors,
-        schema_version: CURRENT_SCHEMA_VERSION,
-    })
+    }
+}
+
+fn join_identity_map(map: &BTreeMap<String, u32>) -> String {
+    map.iter()
+        .map(|(identity, value)| json_quote(&format!("{identity}:{value}")))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
@@ -298,33 +319,13 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let temp = path.with_extension("json.tmp");
-    let manual_role_caps = settings
-        .manual_role_caps
-        .iter()
-        .map(|(role, cap)| json_quote(&format!("{role}:{cap}")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let auto_role_caps = settings
-        .auto_role_caps
-        .iter()
-        .map(|(role, cap)| json_quote(&format!("{role}:{cap}")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let usage_scores = settings
-        .usage_scores
-        .iter()
-        .map(|(identity, score)| json_quote(&format!("{identity}:{score}")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let safe_floors = settings
-        .safe_floors
-        .iter()
-        .map(|(identity, cap)| json_quote(&format!("{identity}:{cap}")))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let manual_role_caps = join_identity_map(&settings.manual_role_caps);
+    let auto_role_caps = join_identity_map(&settings.auto_role_caps);
+    let usage_scores = join_identity_map(&settings.usage_scores);
+    let safe_floors = join_identity_map(&settings.safe_floors);
     let contents = format!(
         "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"autoOptimize\": {},\n  \"customMode\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"trimToCap\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"autoRoleCaps\": [{}],\n  \"usageScores\": [{}],\n  \"safeFloors\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
-        settings.port, json_quote(&settings.token), settings.enabled, settings.auto_optimize, settings.custom_mode, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.trim_to_cap, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, auto_role_caps, usage_scores, safe_floors, settings.schema_version, VERSION
+        settings.port, json_quote(&settings.token), settings.enabled, settings.auto_optimize, settings.custom_mode, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.trim_to_cap, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, auto_role_caps, usage_scores, safe_floors, CURRENT_SCHEMA_VERSION, VERSION
     );
     let mut file = File::create(&temp).map_err(|e| format!("Could not stage settings: {e}"))?;
     file.write_all(contents.as_bytes())
@@ -389,23 +390,25 @@ pub(crate) fn log_event(state: &mut AppState, message: impl Into<String>, level:
     if level.eq_ignore_ascii_case("error") {
         state.last_error = message.clone();
     }
-    let line = format!(
-        "[{}] [{}] {}\n",
-        iso_now(),
-        level.to_ascii_uppercase(),
-        message
-    );
-    rotate_log_if_large(&state.log_path);
-    if let Some(parent) = state.log_path.parent() {
-        let _ = fs::create_dir_all(parent);
+    let line = format!("[{}] [{}] {}", iso_now(), level.to_ascii_uppercase(), message);
+    let _ = append_log_line(&state.log_path, &line);
+}
+
+/// Append one line to a log file, creating its directory and rotating first. The one append
+/// path every log uses; callers that cannot fail on logging ignore the result.
+pub(crate) fn append_log_line(path: &Path, line: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create log directory {}: {error}", parent.display()))?;
     }
-    if let Ok(mut file) = OpenOptions::new()
+    rotate_log_if_large(path);
+    let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&state.log_path)
-    {
-        let _ = file.write_all(line.as_bytes());
-    }
+        .open(path)
+        .map_err(|error| format!("Could not open log {}: {error}", path.display()))?;
+    writeln!(file, "{line}")
+        .map_err(|error| format!("Could not write log {}: {error}", path.display()))
 }
 
 /// Every app log grows one line at a time and never gets read back for correctness, so all logs
@@ -541,6 +544,7 @@ mod tests {
 
         let _ = fs::remove_dir_all(dir);
     }
+
 
     #[test]
     fn recovery_records_load_from_both_file_formats() {

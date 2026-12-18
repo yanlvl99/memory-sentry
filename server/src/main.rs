@@ -13,20 +13,16 @@ use memory_sentry_core::{
 
 #[cfg(windows)]
 fn log_setup_failure(error: &str) {
-    use std::fs::OpenOptions;
-    use std::io::Write as _;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     let Some(local) = std::env::var_os("LOCALAPPDATA") else { return; };
-    let log_dir = std::path::PathBuf::from(local)
+    let log_path = std::path::PathBuf::from(local)
         .join("MemorySentryForSpicetify")
-        .join("logs");
-    if std::fs::create_dir_all(&log_dir).is_err() { return; }
-    let log_path = log_dir.join("setup.log");
-    Runtime::rotate_log_if_large(&log_path);
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) else { return; };
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let _ = writeln!(file, "[{timestamp}] [SETUP] {error}");
+        .join("logs")
+        .join("setup.log");
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let _ = Runtime::append_log_line(&log_path, &format!("[{timestamp}] [SETUP] {error}"));
 }
 
 fn main() {

@@ -121,7 +121,9 @@ fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<Pat
 /// was checked (used in the error message so `setup.log` shows where the
 /// installer looked instead of only repeating that it was not found).
 fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
-    let mut checked = Vec::new();
+    // Candidate locations in the order they are checked; the checked list feeds the error
+    // message so setup.log shows where the installer looked.
+    let mut candidates: Vec<PathBuf> = Vec::new();
 
     // PATH from the process environment first, then from the registry — a
     // process started before Spicetify was installed keeps a stale copy.
@@ -142,33 +144,24 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
         }
     }
     for folder in folders {
-        for name in ["spicetify.exe", "spicetify"] {
-            if let Some(found) = check_candidate(folder.join(name), &mut checked) {
-                return (Some(found), checked);
-            }
-        }
+        candidates.push(folder.join("spicetify.exe"));
+        candidates.push(folder.join("spicetify"));
     }
 
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let root = PathBuf::from(local);
-        if let Some(found) =
-            check_candidate(root.join("spicetify").join("spicetify.exe"), &mut checked)
-        {
-            return (Some(found), checked);
-        }
+        candidates.push(root.join("spicetify").join("spicetify.exe"));
         // WinGet exposes portable packages through a Links shim.
-        if let Some(found) = check_candidate(
+        candidates.push(
             root.join("Microsoft")
                 .join("WinGet")
                 .join("Links")
                 .join("spicetify.exe"),
-            &mut checked,
-        ) {
-            return (Some(found), checked);
-        }
+        );
         // WinGet portable packages extract under
         // `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per
-        // version, so sweep the folders with that prefix.
+        // version, so sweep the folders with that prefix. Some portable zips
+        // extract one folder deep.
         let packages = root.join("Microsoft").join("WinGet").join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -180,19 +173,12 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
                     continue;
                 }
                 let dir = entry.path();
-                if let Some(found) = check_candidate(dir.join("spicetify.exe"), &mut checked) {
-                    return (Some(found), checked);
-                }
-                // Some portable zips extract one folder deep.
+                candidates.push(dir.join("spicetify.exe"));
                 if let Ok(nested) = fs::read_dir(&dir) {
                     for sub in nested.flatten() {
                         let sub = sub.path();
                         if sub.is_dir() {
-                            if let Some(found) =
-                                check_candidate(sub.join("spicetify.exe"), &mut checked)
-                            {
-                                return (Some(found), checked);
-                            }
+                            candidates.push(sub.join("spicetify.exe"));
                         }
                     }
                 }
@@ -201,14 +187,11 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
     }
 
     if let Some(roaming) = std::env::var_os("APPDATA") {
-        if let Some(found) = check_candidate(
+        candidates.push(
             PathBuf::from(roaming)
                 .join("spicetify")
                 .join("spicetify.exe"),
-            &mut checked,
-        ) {
-            return (Some(found), checked);
-        }
+        );
     }
 
     if let Some(home) = std::env::var_os("USERPROFILE") {
@@ -219,12 +202,16 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
             "scoop/apps/spicetify/current/spicetify.exe",
             "scoop/shims/spicetify.exe",
         ] {
-            if let Some(found) = check_candidate(home.join(relative), &mut checked) {
-                return (Some(found), checked);
-            }
+            candidates.push(home.join(relative));
         }
     }
 
+    let mut checked = Vec::new();
+    for candidate in candidates {
+        if let Some(found) = check_candidate(candidate, &mut checked) {
+            return (Some(found), checked);
+        }
+    }
     (None, checked)
 }
 
@@ -379,38 +366,15 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     // the legacy folder afterwards.
     migrate_legacy_layout()?;
 
-    let existing_raw = fs::read_to_string(&settings_path).unwrap_or_default();
-    let existing_token = parse_json_string(&existing_raw, "token");
-    let app_token = load_app_token(&index_path);
-    let token = existing_token
-        .filter(|value| value.len() >= 32)
-        .or(app_token)
-        .unwrap_or(windows::random_token()?);
-    write_configured_app(&index_path, &token)?;
-    let settings = Settings {
-        port: DEFAULT_PORT,
-        token,
-        enabled: parse_json_bool(&existing_raw, "enabled").unwrap_or(true),
-        auto_optimize: parse_json_bool(&existing_raw, "autoOptimize").unwrap_or(true),
-        custom_mode: parse_json_bool(&existing_raw, "customMode").unwrap_or(false),
-        hidden_delay_seconds: parse_json_number_f64(&existing_raw, "hiddenDelaySeconds")
-            .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
-            .clamp(0.5, 60.0),
-        refresh_interval_ms: parse_json_number(&existing_raw, "refreshIntervalMs")
-            .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
-            .clamp(250, 10_000),
-        trim_to_cap: parse_json_bool(&existing_raw, "trimToCap").unwrap_or(true),
-        optimize_when_background: parse_json_bool(&existing_raw, "optimizeWhenBackground")
-            .unwrap_or(true),
-        optimize_when_minimized: parse_json_bool(&existing_raw, "optimizeWhenMinimized")
-            .unwrap_or(true),
-        optimize_when_hidden: parse_json_bool(&existing_raw, "optimizeWhenHidden").unwrap_or(true),
-        manual_role_caps: parse_manual_role_caps(&existing_raw),
-        auto_role_caps: parse_auto_role_caps(&existing_raw),
-        usage_scores: parse_usage_scores(&existing_raw),
-        safe_floors: parse_safe_floors(&existing_raw),
-        schema_version: CURRENT_SCHEMA_VERSION,
-    };
+    // One settings parser for setup and the monitor. A readable file keeps
+    // every field that parses (saved port, caps, usage, floors, toggles);
+    // only an invalid token is replaced, by the one already in the Custom
+    // App or a fresh one, so app and server agree. Defaults are only for a
+    // file that cannot be read at all.
+    let settings = settings_for_setup(&settings_path, || {
+        load_app_token(&index_path).map(Ok).unwrap_or_else(windows::random_token)
+    })?;
+    write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
     // Start the local API before "spicetify apply" restarts Spotify, so the
     // Custom App does not race server startup during its first render.
@@ -594,7 +558,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
     let mut failures = Vec::new();
     for record in &records {
         if let Err(error) = release_record(record) {
-            failures.push(format!("PID {}: {}", record.pid, error.message));
+            failures.push(error.message);
         }
     }
     if !failures.is_empty() {
@@ -692,23 +656,14 @@ pub fn pre_uninstall() -> Result<(), String> {
 }
 
 fn request_shutdown(port: u16, token: &str) -> Result<(), String> {
-    use std::io::{Read, Write};
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .map_err(|e| format!("Could not reach the running server: {e}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
-    let body = r#"{"action":"shutdown"}"#;
-    let request = format!(
-        "POST /api/action HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://xpui.app.spotify.com\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(), body
-    );
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let mut response = String::new();
-    stream
-        .read_to_string(&mut response)
-        .map_err(|e| e.to_string())?;
+    let response = loopback_request(
+        port,
+        token,
+        "POST",
+        "/api/action",
+        Some(r#"{"action":"shutdown"}"#),
+        Duration::from_secs(2),
+    )?;
     if !response.starts_with("HTTP/1.1 200") {
         return Err(format!(
             "Server did not confirm restoration: {}",
@@ -789,7 +744,7 @@ pub fn restore_limits_command() -> Result<(), String> {
             Ok(ReleaseOutcome::ProcessGone | ReleaseOutcome::PidReused) => {
                 println!("Skipped exited/reused PID {}", record.pid)
             }
-            Err(error) => failed.push(format!("PID {}: {}", record.pid, error.message)),
+            Err(error) => failed.push(error.message),
         }
     }
     if !failed.is_empty() {

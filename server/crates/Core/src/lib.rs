@@ -3,12 +3,8 @@
 //! This module intentionally contains no Win32 side effects. The policy can be
 //! unit-tested on any CI runner before Windows process manipulation is enabled.
 //!
-//! The process-targeting knowledge that differs per managed application is expressed through the
-//! [`AppProfile`] trait here, while the concrete implementors (which executable, how command lines
-//! map to roles) live in dedicated app crates. That keeps the policy, the Win32 layer and the
-//! runtime reusable for any application.
-
-use std::collections::BTreeSet;
+//! Role classification comes from the MemLeash application profile the server builds; this crate
+//! only decides what limit each classified role gets.
 
 /// Hard technical floor for an automatic ceiling. This is a safety bound, not a policy floor: the
 /// per-identity learned safe floor normally sits above it, and the page-fault thrash guard is what
@@ -102,10 +98,6 @@ impl DemandHistogram {
         }
         Some((DEMAND_BUCKETS as f64 - 0.5) * DEMAND_BUCKET_MB)
     }
-
-    pub fn samples(&self) -> f64 {
-        self.total
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,24 +155,6 @@ impl ProcessRole {
         }
     }
 
-    /// Relative importance used to decide WHICH role to trim first under memory pressure, modelled
-    /// on Android's lmkd oom_adj tiers: a LOWER value is the least essential and
-    /// is trimmed/reclaimed first, a HIGHER value is protected. Crashpad is pure housekeeping, the
-    /// utility/helper processes are background services, audio and the paint pipeline (GPU/Renderer)
-    /// and the browser Main drive what the user sees and hears, so they are released last. The
-    /// runtime layer combines this with the live foreground/idle signals to pick reclaim order.
-    pub fn trim_priority(self) -> u8 {
-        match self {
-            Self::Crashpad => 1,
-            Self::Helper => 2,
-            Self::Utility => 3,
-            Self::Audio => 4,
-            Self::Gpu => 5,
-            Self::Renderer => 6,
-            Self::Main => 7,
-        }
-    }
-
     /// Stable machine-readable role name. It is the prefix of every persisted cap/usage identity key
     /// and the label the status API reports, so it must stay byte-identical across versions. Local
     /// label only - never a PII signal.
@@ -203,48 +177,6 @@ impl ProcessRole {
             name,
             "Main" | "GPU" | "Renderer" | "Utility" | "Crashpad" | "Helper" | "Audio"
         )
-    }
-}
-
-/// The application-specific knowledge the generic monitor needs to manage one process tree. Everything
-/// that differs between the program being limited - its executable name, how its command lines map to
-/// the Chromium-style [`ProcessRole`]s, and how to disambiguate sibling processes that share a role -
-/// lives behind this trait. The core policy, the Win32 layer and the runtime therefore stay reusable:
-/// supporting a new project means supplying a new implementor in its own crate and wiring it in one
-/// place, without touching the engine.
-pub trait AppProfile {
-    /// Lowercased executable base names to enumerate (e.g. `["spotify.exe"]`).
-    fn target_executables(&self) -> &'static [&'static str];
-
-    /// The exact image name used to filter OS process queries (e.g. `"Spotify.exe"`).
-    fn process_image_name(&self) -> &'static str;
-
-    /// Whether a command line is a spawned child (helper) process rather than the app root. Used to
-    /// pick the root of the process tree from the enumeration.
-    fn is_child_process(&self, cmd: &str) -> bool;
-
-    /// Classify a process into a role from its command line, its lineage and the live audio-session
-    /// PIDs (which the OS reports independently of the command line).
-    fn classify_role(
-        &self,
-        cmd: &str,
-        pid: u32,
-        root_pid: Option<u32>,
-        audio_pids: &BTreeSet<u32>,
-    ) -> ProcessRole;
-
-    /// A PID-free sub-identity that disambiguates processes sharing a coarse role (e.g. two renderers,
-    /// or network vs storage utilities), derived only from the already-captured command line.
-    fn sub_label(&self, cmd: &str, role: ProcessRole) -> Option<String>;
-
-    /// The persistence key for per-process caps: the role label plus the live sub-label when one exists
-    /// (`Renderer:#7`, `Utility:network`), otherwise the bare role label (`Main`, `GPU`). Never a PID,
-    /// which changes on every launch, so a cap survives a restart of the managed application.
-    fn identity(&self, cmd: &str, role: ProcessRole) -> String {
-        match self.sub_label(cmd, role) {
-            Some(sub) => format!("{}:{}", role.label(), sub),
-            None => role.label().to_string(),
-        }
     }
 }
 
@@ -373,12 +305,6 @@ pub struct PolicySample {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdjustmentDirection {
-    Increase,
-    Decrease,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdjustmentReason {
     DemandIncrease,
     DemandDecrease,
@@ -389,7 +315,6 @@ pub enum AdjustmentReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Adjustment {
     pub next_cap_mb: u32,
-    pub direction: AdjustmentDirection,
     pub reason: AdjustmentReason,
 }
 
@@ -483,7 +408,6 @@ pub fn decide_adjustment(sample: PolicySample) -> Option<Adjustment> {
         if next > sample.current_cap_mb {
             return Some(Adjustment {
                 next_cap_mb: next,
-                direction: AdjustmentDirection::Increase,
                 reason: if thrashing {
                     AdjustmentReason::ThrashRelief
                 } else {
@@ -518,7 +442,6 @@ pub fn decide_adjustment(sample: PolicySample) -> Option<Adjustment> {
             .max(floor as f64) as u32;
         return (next < sample.current_cap_mb).then_some(Adjustment {
             next_cap_mb: next,
-            direction: AdjustmentDirection::Decrease,
             reason: AdjustmentReason::DemandDecrease,
         });
     }
@@ -528,7 +451,6 @@ pub fn decide_adjustment(sample: PolicySample) -> Option<Adjustment> {
             .min(maximum as f64) as u32;
         return (next > sample.current_cap_mb).then_some(Adjustment {
             next_cap_mb: next,
-            direction: AdjustmentDirection::Increase,
             reason: AdjustmentReason::DemandIncrease,
         });
     }
@@ -569,13 +491,17 @@ pub struct FixedLimitOutcome<E> {
 /// releases the pages and the pinned limits then bound how far the working
 /// set grows back. Windows can also refuse the hard-floor reservation
 /// itself, in which case the fallback keeps the process limited by the
-/// ceiling alone instead of leaving it unlimited. A fallback failure is
-/// returned as the error; a trim failure is not, matching the best-effort
-/// trim the callers have always done.
+/// ceiling alone instead of leaving it unlimited. The fallback only runs
+/// when `fallback_worth_trying` accepts the pin error; an error that would
+/// fail the fallback identically (the process is gone, the limit itself is
+/// invalid) surfaces directly instead of being masked by a second failure.
+/// A fallback failure is returned as the error; a trim failure is not,
+/// matching the best-effort trim the callers have always done.
 pub fn apply_fixed_limit_sequence<E>(
     trim_first: bool,
     trim: impl FnOnce() -> Result<(), E>,
     pin: impl FnOnce() -> Result<(), E>,
+    fallback_worth_trying: impl FnOnce(&E) -> bool,
     ceiling_fallback: impl FnOnce() -> Result<(), E>,
 ) -> Result<FixedLimitOutcome<E>, E> {
     let trim = if !trim_first {
@@ -591,6 +517,7 @@ pub fn apply_fixed_limit_sequence<E>(
             pinned: true,
             pin_error: None,
         }),
+        Err(pin_error) if !fallback_worth_trying(&pin_error) => Err(pin_error),
         Err(pin_error) => {
             ceiling_fallback()?;
             Ok(FixedLimitOutcome {
@@ -669,7 +596,6 @@ mod tests {
         let decision = decide_adjustment(s).expect("increase");
         assert_eq!(decision.next_cap_mb, 28);
         assert_eq!(decision.reason, AdjustmentReason::DemandIncrease);
-        assert_eq!(decision.direction, AdjustmentDirection::Increase);
     }
 
     #[test]
@@ -865,7 +791,6 @@ mod tests {
         assert_eq!(ProcessRole::Audio.maximum_cap_mb(), Some(60));
         let decision = decide_adjustment(s).expect("audio should adapt upward under load");
         assert_eq!(decision.next_cap_mb, 46);
-        assert_eq!(decision.direction, AdjustmentDirection::Increase);
         assert_eq!(ProcessRole::Audio.manual_default_cap_mb(), 36);
     }
 
@@ -891,16 +816,6 @@ mod tests {
         assert_eq!(estimate_cpu_percent(20, 10, 100), None);
         assert_eq!(estimate_cpu_percent(0, 4_000, 1_000), Some(100.0));
         assert_eq!(estimate_cpu_percent(1_000, 1_250, 1_000), Some(25.0));
-    }
-
-    #[test]
-    fn trim_priority_orders_housekeeping_first_and_visible_last() {
-        // lmkd-style importance: least essential trims first, the visible/paint pipeline is protected.
-        assert!(ProcessRole::Crashpad.trim_priority() < ProcessRole::Utility.trim_priority());
-        assert!(ProcessRole::Utility.trim_priority() < ProcessRole::Audio.trim_priority());
-        assert!(ProcessRole::Audio.trim_priority() < ProcessRole::Gpu.trim_priority());
-        assert!(ProcessRole::Gpu.trim_priority() < ProcessRole::Renderer.trim_priority());
-        assert!(ProcessRole::Renderer.trim_priority() < ProcessRole::Main.trim_priority());
     }
 
     #[test]
@@ -988,6 +903,7 @@ mod tests {
                 calls.borrow_mut().push("pin");
                 Ok::<(), &str>(())
             },
+            |_| true,
             || {
                 calls.borrow_mut().push("fallback");
                 Ok::<(), &str>(())
@@ -1013,6 +929,7 @@ mod tests {
                 calls.borrow_mut().push("pin");
                 Ok::<(), &str>(())
             },
+            |_| true,
             || {
                 calls.borrow_mut().push("fallback");
                 Ok::<(), &str>(())
@@ -1037,6 +954,7 @@ mod tests {
                 calls.borrow_mut().push("pin");
                 Err("hard floor reservation refused")
             },
+            |_| true,
             || {
                 calls.borrow_mut().push("fallback");
                 Ok::<(), &str>(())
@@ -1055,6 +973,7 @@ mod tests {
             true,
             || Err::<(), &str>("trim failed"),
             || Ok::<(), &str>(()),
+            |_| true,
             || Ok::<(), &str>(()),
         )
         .expect("trim failure is best-effort");
@@ -1065,9 +984,11 @@ mod tests {
             false,
             || Ok::<(), &str>(()),
             || Err("pin refused"),
+            |_| true,
             || Err("fallback failed"),
         )
         .expect_err("fallback failure surfaces");
         assert_eq!(error, "fallback failed");
     }
+
 }

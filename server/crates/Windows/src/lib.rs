@@ -1,5 +1,8 @@
-//! Win32 process, memory, window-state and installation primitives.
-//! All operations validate the process creation timestamp immediately before mutation.
+//! Win32 discovery and installation primitives the server still owns: process enumeration with
+//! command lines read from the remote PEB, per-process memory counters (including the private
+//! working set), window-state classification, and setup helpers. Working-set mutation, window
+//! enumeration, foreground and audio detection live in the MemLeash library; nothing here
+//! changes another process's limits.
 
 // The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows). Off
 // Windows it compiles to an empty crate, mirroring the previous `#[cfg(windows)] mod platform`.
@@ -123,7 +126,6 @@ extern "system" {
         kernel: *mut FileTime,
         user: *mut FileTime,
     ) -> i32;
-    fn GetCurrentProcessId() -> u32;
     fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> Handle;
     fn ReleaseMutex(handle: Handle) -> i32;
     fn QueryFullProcessImageNameW(process: Handle, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
@@ -147,25 +149,6 @@ extern "system" {
 #[link(name = "psapi")]
 extern "system" {
     fn GetProcessMemoryInfo(process: Handle, counters: *mut c_void, size: u32) -> i32;
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn IsWindow(hwnd: Handle) -> i32;
-    fn IsWindowVisible(hwnd: Handle) -> i32;
-    fn IsIconic(hwnd: Handle) -> i32;
-    fn GetWindowThreadProcessId(hwnd: Handle, process_id: *mut u32) -> u32;
-    fn EnumWindows(callback: Option<unsafe extern "system" fn(Handle, isize) -> i32>, param: isize) -> i32;
-    fn GetWindow(hwnd: Handle, relationship: i32) -> Handle;
-    fn GetWindowLongW(hwnd: Handle, index: i32) -> i32;
-    fn GetWindowTextLengthW(hwnd: Handle) -> i32;
-    fn GetWindowTextW(hwnd: Handle, buffer: *mut u16, max_count: i32) -> i32;
-    fn GetWindowRect(hwnd: Handle, rect: *mut WindowRect) -> i32;
-}
-
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmGetWindowAttribute(hwnd: Handle, attribute: u32, value: *mut c_void, size: u32) -> i32;
 }
 
 #[link(name = "bcrypt")]
@@ -361,123 +344,9 @@ pub fn inspect_process(pid: u32) -> Result<ProcessStats, String> {
     result
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct WindowRect {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
-const GW_OWNER: i32 = 4;
-const GWL_EXSTYLE: i32 = -20;
-const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
-const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
-const DWMWA_CLOAKED: u32 = 14;
-
-/// One titled top-level window owned by one of the scanned processes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WindowCandidate {
-    pub pid: u32,
-    pub hwnd: usize,
-    pub title: String,
-    pub on_screen: bool,
-    pub iconic: bool,
-    pub area: i64,
-}
-
-/// The shell can keep WS_VISIBLE on a window it stopped presenting (another virtual
-/// desktop, a suppressed UWP or shell surface), so visibility alone is not proof that
-/// the user can see the window.
-fn is_window_cloaked(window: Handle) -> bool {
-    let mut cloaked: i32 = 0;
-    unsafe {
-        DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED,
-            &mut cloaked as *mut i32 as *mut c_void,
-            std::mem::size_of::<i32>() as u32,
-        ) == 0
-            && cloaked != 0
-    }
-}
-
-struct WindowScan {
-    pids: Vec<u32>,
-    found: Vec<WindowCandidate>,
-}
-
-unsafe extern "system" fn scan_top_level_window(window: Handle, param: isize) -> i32 {
-    let scan = &mut *(param as *mut WindowScan);
-    if IsWindow(window) == 0 {
-        return 1;
-    }
-    let mut pid = 0;
-    if GetWindowThreadProcessId(window, &mut pid) == 0 || !scan.pids.contains(&pid) {
-        return 1;
-    }
-    // Owned windows are dialogs, and tool or no-activate windows are notifications,
-    // tray icons and invisible Electron support surfaces. None of them is the main
-    // Spotify window we are looking for.
-    if !GetWindow(window, GW_OWNER).is_null() {
-        return 1;
-    }
-    if GetWindowLongW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
-        return 1;
-    }
-    let title_length = GetWindowTextLengthW(window);
-    if title_length <= 0 {
-        return 1;
-    }
-    let mut buffer = vec![0u16; title_length as usize + 1];
-    let written = GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32);
-    let title = String::from_utf16_lossy(&buffer[..written.max(0) as usize]);
-    let mut rect = WindowRect::default();
-    let _ = GetWindowRect(window, &mut rect);
-    let area = (rect.right - rect.left).max(0) as i64 * (rect.bottom - rect.top).max(0) as i64;
-    // A window without a usable area is a support surface (Spotify keeps a 1x1
-    // "GDI+ Window", plus IME and 0x0 helper windows). They can carry a title while
-    // never being the app window, and a real window hidden to the tray keeps its last
-    // size, so requiring a plausible area separates "hidden" from "leftover garbage".
-    const MINIMUM_WINDOW_AREA: i64 = 256;
-    if area < MINIMUM_WINDOW_AREA {
-        return 1;
-    }
-    let on_screen = IsWindowVisible(window) != 0 && !is_window_cloaked(window);
-    scan.found.push(WindowCandidate {
-        pid,
-        hwnd: window as usize,
-        title,
-        on_screen,
-        iconic: IsIconic(window) != 0,
-        area,
-    });
-    1
-}
-
-/// Every titled top-level window of the given processes, read straight from the window
-/// manager. This replaces the PowerShell MainWindowHandle probe: the .NET property only
-/// accepts unowned *visible* windows, so it always reports 0 once Spotify hides itself
-/// in the tray, and the handle it does return can be destroyed at any moment.
-pub fn window_candidates(pids: &[u32]) -> Vec<WindowCandidate> {
-    if pids.is_empty() {
-        return Vec::new();
-    }
-    let mut scan = WindowScan {
-        pids: pids.to_vec(),
-        found: Vec::new(),
-    };
-    unsafe {
-        EnumWindows(Some(scan_top_level_window), &mut scan as *mut WindowScan as isize);
-    }
-    scan.found.sort_by_key(|window| (window.pid, window.hwnd));
-    scan.found
-}
-
 /// The window that best represents the process: the largest one the user can see,
 /// then the largest minimized one, then the largest hidden one.
-fn largest_window(list: &[WindowCandidate]) -> Option<&WindowCandidate> {
+fn largest_window(list: &[memleash::WindowCandidate]) -> Option<&memleash::WindowCandidate> {
     list.iter()
         .filter(|window| window.on_screen && !window.iconic)
         .max_by_key(|window| window.area)
@@ -495,9 +364,9 @@ fn largest_window(list: &[WindowCandidate]) -> Option<&WindowCandidate> {
 /// on screen: after a tray hide the shell can hand focus to a leftover window of the
 /// same process, and trusting the process id alone would keep reporting foreground.
 pub fn classify_windows(
-    candidates: &[WindowCandidate],
+    candidates: &[memleash::WindowCandidate],
     is_foreground: bool,
-) -> (&'static str, Option<&WindowCandidate>) {
+) -> (&'static str, Option<&memleash::WindowCandidate>) {
     if candidates.is_empty() {
         return ("window-not-found", None);
     }
@@ -898,7 +767,7 @@ pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
 /// to stop".
 pub fn installed_process_pids(installed_exe: &Path) -> Result<Vec<u32>, String> {
     let mut pids = Vec::new();
-    let self_pid = current_process_id();
+    let self_pid = std::process::id();
     for entry in process_entries()? {
         let pid = entry.th32_process_id;
         if pid != self_pid && process_matches_executable(pid, installed_exe) {
@@ -962,10 +831,6 @@ pub fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
     Ok(SingleInstanceGuard { handle })
 }
 
-pub fn current_process_id() -> u32 {
-    unsafe { GetCurrentProcessId() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1020,7 +885,7 @@ mod tests {
         // the whole FFI chain works on this machine: OpenProcess(QUERY_LIMITED|VM_READ) ->
         // NtQueryInformationProcess -> the x64 PEB offsets -> ReadProcessMemory. Our own test binary
         // always has a command line containing its executable name, so this asserts a non-empty read.
-        let pid = current_process_id();
+        let pid = std::process::id();
         let cmd = native_command_line(pid).expect("a process can always PEB-read its own command line");
         let exe_stem = std::env::current_exe()
             .ok()
@@ -1107,7 +972,7 @@ mod tests {
 
     #[test]
     fn classify_windows_separates_tray_hidden_from_minimized_and_visible() {
-        let window = |on_screen: bool, iconic: bool, area: i64| WindowCandidate {
+        let window = |on_screen: bool, iconic: bool, area: i64| memleash::WindowCandidate {
             pid: 10,
             hwnd: 1,
             title: "Spotify".to_string(),
@@ -1155,11 +1020,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn window_candidate_scan_accepts_the_current_process_without_panicking() {
-        assert!(window_candidates(&[]).is_empty());
-        let own = std::process::id();
-        let found = window_candidates(&[own]);
-        assert!(found.iter().all(|window| window.pid == own));
-    }
 }
