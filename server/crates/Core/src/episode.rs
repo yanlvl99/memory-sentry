@@ -1793,4 +1793,103 @@ mod tests {
         assert_eq!(config.background_delay_ms, 123);
         assert_eq!(config.manual_cap_mb(ProcessRole::Renderer), None);
     }
+
+    #[test]
+    fn visible_under_plentiful_memory_releases_a_normal_cap() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(actions, vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]);
+        assert_eq!(
+            observe(
+                &mut policy,
+                3_000,
+                WindowState::VisibleBackground,
+                MemoryPressure::High,
+                &processes
+            ),
+            vec![Action::Release { id: 1 }]
+        );
+    }
+
+    #[test]
+    fn config_new_honors_asymmetric_triggers() {
+        let config = Config::new(true, Triggers::new(false, false, true).unwrap(), 0);
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(config);
+        for window in [WindowState::Minimized, WindowState::VisibleBackground] {
+            assert!(
+                observe(&mut policy, 0, window, MemoryPressure::Normal, &processes).is_empty(),
+                "{window:?}"
+            );
+        }
+        assert_eq!(
+            observe(
+                &mut policy,
+                0,
+                WindowState::Tray,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn lengthened_delay_after_empty_episode_acted_does_not_trap_new_process() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let mut policy = Policy::new(Config::default());
+        observe(
+            &mut policy,
+            0,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &[],
+        );
+        observe(
+            &mut policy,
+            2_000,
+            WindowState::Minimized,
+            MemoryPressure::Normal,
+            &[],
+        );
+        policy.set_config(Config {
+            background_delay_ms: 60_000,
+            ..Config::default()
+        });
+        assert_eq!(
+            observe(
+                &mut policy,
+                3_000,
+                WindowState::Minimized,
+                MemoryPressure::Normal,
+                &processes
+            ),
+            vec![Action::TrimAndCap { id: 1, cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn manual_edit_reconciles_an_applied_cap_under_plentiful_memory() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert!(observe(
+            &mut policy,
+            3_000,
+            WindowState::Minimized,
+            MemoryPressure::High,
+            &processes
+        )
+        .is_empty());
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        assert_eq!(
+            observe(
+                &mut policy,
+                4_000,
+                WindowState::Minimized,
+                MemoryPressure::High,
+                &processes
+            ),
+            vec![Action::Cap { id: 1, cap_mb: 48 }]
+        );
+    }
 }
