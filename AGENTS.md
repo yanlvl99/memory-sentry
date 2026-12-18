@@ -22,9 +22,9 @@ Two parts, never conflated:
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent adaptive policy and unit tests. No
     Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (process snapshot
-    with PEB command lines, memory counters, window-state classification, arch check,
-    single-instance lock). `#![cfg(windows)]`. Working-set caps/trims/pins, window enumeration,
+  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (process snapshot,
+    memory counters, window-state classification, arch check,
+    single-instance lock). `#![cfg(windows)]`. Working-set caps/trims/pins, command lines, window enumeration,
     foreground and audio-session detection, role classification and system memory readings come
     from the MemLeash library, pinned by commit in `server/Cargo.toml`; releasing a cap returns
     the process to the Windows default soft limits.
