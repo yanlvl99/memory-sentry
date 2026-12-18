@@ -5,8 +5,9 @@
 //! parent module and reach this one through `use super::*;`.
 
 use memory_sentry_core::{
-    decide_adjustment, estimate_cpu_percent, estimate_faults_per_second, faults_since, memory_tier,
-    usage_ewma, AdjustmentReason, AppProfile, DemandHistogram, MemoryPressure, ProcessRole,
+    apply_fixed_limit_sequence, decide_adjustment, estimate_cpu_percent,
+    estimate_faults_per_second, faults_since, memory_tier, usage_ewma, AdjustmentReason,
+    AppProfile, DemandHistogram, FixedLimitOutcome, FixedLimitTrim, MemoryPressure, ProcessRole,
     DEMAND_PERCENTILE, MAX_CAP_MB, MIN_CAP_MB,
 };
 use memory_sentry_spotify::SpotifyProfile;
@@ -488,6 +489,66 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
     }
 }
 
+// Whether applying a fixed limit first empties the working set. The setting
+// name reads backwards in the stored schema: trim_to_cap means the limit
+// itself does the trimming, so the explicit empty only runs when it is off
+// and the process currently sits above the limit.
+fn trim_before_fixed_limit(trim_to_cap: bool, working_set_mb: Option<f64>, limit_mb: u32) -> bool {
+    !trim_to_cap
+        && working_set_mb
+            .map(|mb| mb > limit_mb as f64)
+            .unwrap_or(false)
+}
+
+// Apply a fixed working-set limit: trim first when asked, then pin floor and
+// ceiling at the same value. The order matters because EmptyWorkingSet
+// ignores a hard floor and empties the working set regardless; trimming
+// first releases the pages, and the pinned limits then bound how far the
+// working set grows back. Windows can refuse the hard-floor reservation, so
+// a refused pin falls back to a ceiling-only cap at the same value: the
+// process stays limited, just without the floor. Only when that fallback
+// also fails does the error reach the caller; the process then keeps
+// whatever limit it already had (none, for a first application), and
+// callers roll back their recovery record as before.
+fn apply_fixed_limit(
+    pid: u32,
+    creation: u64,
+    limit_mb: u32,
+    trim_to_cap: bool,
+    working_set_mb: Option<f64>,
+) -> Result<FixedLimitOutcome<memleash::Error>, memleash::Error> {
+    apply_fixed_limit_sequence(
+        trim_before_fixed_limit(trim_to_cap, working_set_mb, limit_mb),
+        || memleash::empty_working_set(process_id(pid, creation)),
+        || memleash::set_working_set_limits(process_id(pid, creation), limit_mb, limit_mb),
+        || memleash::cap(process_id(pid, creation), limit_mb),
+    )
+}
+
+// Log suffix describing how a fixed limit landed: pinned, ceiling-only
+// fallback after a refused hard floor, and what the trim step did. Keeping
+// the three apart is what makes a refused reservation visible in the log
+// instead of looking like a pin.
+fn fixed_limit_note(outcome: &FixedLimitOutcome<memleash::Error>) -> String {
+    let trim = match outcome.trim {
+        FixedLimitTrim::Trimmed => ", one-time trim requested",
+        FixedLimitTrim::TrimFailed => ", one-time trim failed",
+        FixedLimitTrim::NotRequested => "",
+    };
+    if outcome.pinned {
+        format!(" pinned{trim}")
+    } else {
+        format!(
+            " ceiling only, hard floor refused ({}){trim}",
+            outcome
+                .pin_error
+                .as_ref()
+                .map(|error| error.to_string())
+                .unwrap_or_else(|| "unknown error".to_string())
+        )
+    }
+}
+
 pub(crate) fn apply_initial_cap(
     state: &mut AppState,
     process: &windows::ProcessRow,
@@ -513,52 +574,64 @@ pub(crate) fn apply_initial_cap(
         state.active_caps.remove(&process.pid);
         return Err("Recovery record could not be saved; no memory limit was changed.".to_string());
     }
-    if let Err(error) = memleash::cap(process_id(process.pid, process.creation), baseline) {
-        state.active_caps.remove(&process.pid);
-        let _ = persist_or_log(state);
-        return Err(error.to_string());
-    }
+    let outcome = match apply_fixed_limit(
+        process.pid,
+        process.creation,
+        baseline,
+        state.settings.trim_to_cap,
+        before,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            state.active_caps.remove(&process.pid);
+            let _ = persist_or_log(state);
+            return Err(error.to_string());
+        }
+    };
     if let Some(record) = state.active_caps.get_mut(&process.pid) {
         record.record_applied_cap(role, baseline, false);
     }
     if !persist_or_log(state) {
-        // The cap was already applied to the process (line 518 succeeded). Undo it so the process
-        // is not left with a working-set limit that has no durable recovery record, then drop the
-        // in-memory record and report the failure.
-        if let Some(record) = state.active_caps.get(&process.pid) {
-            let _ = release_record(record);
-        }
-        state.active_caps.remove(&process.pid);
-        let _ = persist_or_log(state);
-        return Err(
-            "Cap was applied, but the backup update failed; the cap was reverted.".to_string(),
-        );
+        // The limit was already applied to the process. Undo it so the process
+        // is not left with a working-set limit that has no durable recovery
+        // record. The record only goes away once the release is confirmed (or
+        // the process is gone); a failed release keeps it for the next retry
+        // instead of stranding the limit with nothing tracking it.
+        let released = state
+            .active_caps
+            .get(&process.pid)
+            .map(|record| release_record(record));
+        return match released {
+            Some(Ok(_)) | None => {
+                state.active_caps.remove(&process.pid);
+                let _ = persist_or_log(state);
+                Err("Limit was applied, but the backup update failed; the limit was reverted."
+                    .to_string())
+            }
+            Some(Err(error)) => Err(format!(
+                "Limit was applied, but the backup update failed and the limit could not be \
+                 reverted ({}); the recovery record was kept for retry.",
+                error.message
+            )),
+        };
     }
     ensure_profile(state, process.pid, process.creation, role, now);
-    let mut trimmed = false;
-    if !state.settings.trim_to_cap && before.map(|mb| mb > baseline as f64).unwrap_or(false) {
-        trimmed = memleash::empty_working_set(process_id(process.pid, process.creation)).is_ok();
-    }
     let after = memleash::inspect(process_id(process.pid, process.creation))
         .ok()
         .map(|m| m.working_set_mb);
     log_event(
         state,
         format!(
-            "Applied automatic cap to {} PID {}: {} MB before, {} MB after{}.",
+            "Applied automatic fixed limit to {} PID {} at {baseline} MB:{} {} MB before, {} MB after.",
             role_name(role),
             process.pid,
+            fixed_limit_note(&outcome),
             before
                 .map(|v| format!("{v:.1}"))
                 .unwrap_or_else(|| "unknown".to_string()),
             after
                 .map(|v| format!("{v:.1}"))
-                .unwrap_or_else(|| "unknown".to_string()),
-            if trimmed {
-                ", one-time trim requested"
-            } else {
-                ""
-            }
+                .unwrap_or_else(|| "unknown".to_string())
         ),
         "info",
     );
@@ -602,32 +675,31 @@ pub(crate) fn apply_manual_cap(
         }
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
-    if let Err(error) = memleash::cap(process_id(process.pid, process.creation), cap_mb) {
-        if let Some(previous) = previous {
-            state.active_caps.insert(process.pid, previous);
-        } else {
-            state.active_caps.remove(&process.pid);
+    let outcome = match apply_fixed_limit(
+        process.pid,
+        process.creation,
+        cap_mb,
+        state.settings.trim_to_cap,
+        process.working_set_mb,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Some(previous) = previous {
+                state.active_caps.insert(process.pid, previous);
+            } else {
+                state.active_caps.remove(&process.pid);
+            }
+            let _ = persist_or_log(state);
+            return Err(error.to_string());
         }
-        let _ = persist_or_log(state);
-        return Err(error.to_string());
-    }
-    let trimmed = !state.settings.trim_to_cap
-        && process
-            .working_set_mb
-            .map(|working_set_mb| working_set_mb > cap_mb as f64)
-            .unwrap_or(false)
-        && memleash::empty_working_set(process_id(process.pid, process.creation)).is_ok();
+    };
     log_event(
         state,
         format!(
             "Applied manual {} limit to PID {}: {cap_mb} MB{}.",
             role_name(role),
             process.pid,
-            if trimmed {
-                "; one-time trim requested"
-            } else {
-                ""
-            }
+            fixed_limit_note(&outcome)
         ),
         "info",
     );
@@ -1258,20 +1330,26 @@ pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
         .collect();
     if !no_longer_eligible.is_empty() {
         for record in no_longer_eligible {
-            if let Err(error) = release_record(&record) {
-                log_event(
-                    state,
-                    format!(
-                        "Dropped no-longer-eligible PID {}: {}",
-                        record.pid, error.message
-                    ),
-                    "warn",
-                );
+            // The record only goes away once the release is confirmed, or the
+            // process is gone / its PID was reused (release_record reports
+            // both as success). A failed release keeps the record so a later
+            // pass retries instead of stranding the limit untracked.
+            match release_record(&record) {
+                Ok(_) => {
+                    state.active_caps.remove(&record.pid);
+                    state.profiles.remove(&record.pid);
+                }
+                Err(error) => {
+                    log_event(
+                        state,
+                        format!(
+                            "Could not release no-longer-eligible PID {}; recovery was preserved: {}",
+                            record.pid, error.message
+                        ),
+                        "warn",
+                    );
+                }
             }
-            // A record outside the live target set can never be acted on again; remove it so it is
-            // not retried every poll (a dead/PID-reused process cannot have its limits restored).
-            state.active_caps.remove(&record.pid);
-            state.profiles.remove(&record.pid);
         }
         let _ = persist_or_log(state);
     }
@@ -1587,4 +1665,9 @@ pub fn launch_monitor() -> Result<(), String> {
     } else {
         Err(format!("Memory Sentry failed to become ready after 5 seconds: {last_error}. Startup log: {startup_tail}"))
     }
+}
+
+#[cfg(test)]
+mod tests {
+
 }

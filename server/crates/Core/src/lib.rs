@@ -536,6 +536,72 @@ pub fn decide_adjustment(sample: PolicySample) -> Option<Adjustment> {
     None
 }
 
+/// What the optional trim step of a fixed-limit application did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FixedLimitTrim {
+    /// No trim was requested, so none ran.
+    NotRequested,
+    /// The working set was emptied before the limit was applied.
+    Trimmed,
+    /// The trim was requested but failed; the limit is still applied.
+    TrimFailed,
+}
+
+/// Outcome of applying a fixed working-set limit through
+/// [`apply_fixed_limit_sequence`].
+#[derive(Debug)]
+pub struct FixedLimitOutcome<E> {
+    pub trim: FixedLimitTrim,
+    /// `true` when the hard floor and ceiling were pinned at the chosen
+    /// value; `false` when pinning was refused and only the ceiling-only
+    /// fallback limit is in effect.
+    pub pinned: bool,
+    /// Why pinning was refused, when the fallback had to be used.
+    pub pin_error: Option<E>,
+}
+
+/// Apply a fixed working-set limit through injected operations, in order:
+/// optional trim, then pin, then the ceiling-only fallback if pinning is
+/// refused.
+///
+/// The order is load-bearing. Emptying a working set ignores a hard floor,
+/// so trimming after pinning would empty the process anyway; trimming first
+/// releases the pages and the pinned limits then bound how far the working
+/// set grows back. Windows can also refuse the hard-floor reservation
+/// itself, in which case the fallback keeps the process limited by the
+/// ceiling alone instead of leaving it unlimited. A fallback failure is
+/// returned as the error; a trim failure is not, matching the best-effort
+/// trim the callers have always done.
+pub fn apply_fixed_limit_sequence<E>(
+    trim_first: bool,
+    trim: impl FnOnce() -> Result<(), E>,
+    pin: impl FnOnce() -> Result<(), E>,
+    ceiling_fallback: impl FnOnce() -> Result<(), E>,
+) -> Result<FixedLimitOutcome<E>, E> {
+    let trim = if !trim_first {
+        FixedLimitTrim::NotRequested
+    } else if trim().is_ok() {
+        FixedLimitTrim::Trimmed
+    } else {
+        FixedLimitTrim::TrimFailed
+    };
+    match pin() {
+        Ok(()) => Ok(FixedLimitOutcome {
+            trim,
+            pinned: true,
+            pin_error: None,
+        }),
+        Err(pin_error) => {
+            ceiling_fallback()?;
+            Ok(FixedLimitOutcome {
+                trim,
+                pinned: false,
+                pin_error: Some(pin_error),
+            })
+        }
+    }
+}
+
 /// Maps the OS memory-load estimate + the free-RAM fraction to a coarse pressure level that drives
 /// the adaptive engine (Windows has no PSI; dwMemoryLoad is the closest built-in signal, tempered by
 /// available/total). Order of severity: critical > medium > low > none.
@@ -905,4 +971,8 @@ mod tests {
         assert!(!ProcessRole::is_known_label("Browser"));
         assert!(!ProcessRole::is_known_label(""));
     }
+
+
+
+
 }
