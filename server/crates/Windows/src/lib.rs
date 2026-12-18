@@ -1,8 +1,7 @@
-//! Win32 discovery and installation primitives the server still owns: process enumeration with
-//! command lines read from the remote PEB, per-process memory counters (including the private
-//! working set), window-state classification, and setup helpers. Working-set mutation, window
-//! enumeration, foreground and audio detection live in the MemLeash library; nothing here
-//! changes another process's limits.
+//! Win32 discovery and installation primitives the server still owns: process enumeration,
+//! per-process memory counters (including the private working set), window-state classification,
+//! and setup helpers. Working-set mutation, command lines, window enumeration, foreground and
+//! audio detection live in the MemLeash library; nothing here changes another process's limits.
 
 // The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows). Off
 // Windows it compiles to an empty crate, mirroring the previous `#[cfg(windows)] mod platform`.
@@ -13,30 +12,10 @@ use std::path::Path;
 use std::process::Command;
 
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 const PROCESS_TERMINATE: u32 = 0x0001;
 const ERROR_NO_MORE_FILES: u32 = 18;
-// QUERY_LIMITED_INFORMATION is enough to open a foreign process for metadata + memory reads and,
-// unlike QUERY_INFORMATION, succeeds even on many protected processes without elevation.
-const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-// ReadProcessMemory additionally requires VM_READ on the process handle.
-const PROCESS_VM_READ: u32 = 0x0010;
-// NtQueryInformationProcess information class 0 == ProcessBasicInformation.
-const PROCESS_BASIC_INFORMATION_CLASS: u32 = 0;
-// PEB offsets for reading a remote command line. There is no public API for a foreign process's
-// full command line, so we walk PEB -> ProcessParameters -> CommandLine. Offsets are ABI-specific:
-// the x64 values below are well-known and verified on x64 hardware; the aarch64 values are the
-// documented Windows ARM64 layout but MUST be verified on real ARM64 hardware before this path is
-// trusted in production (no aarch64 target is installed in this build environment).
-#[cfg(target_arch = "x86_64")]
-const PEB_PROCESS_PARAMETERS_OFFSET: usize = 0x20;
-#[cfg(target_arch = "aarch64")]
-const PEB_PROCESS_PARAMETERS_OFFSET: usize = 0x20;
-
-#[cfg(target_arch = "x86_64")]
-const RTL_USER_PROCESS_PARAMETERS_COMMAND_LINE_OFFSET: usize = 0x70;
-#[cfg(target_arch = "aarch64")]
-const RTL_USER_PROCESS_PARAMETERS_COMMAND_LINE_OFFSET: usize = 0xD0;
 
 type Handle = *mut c_void;
 
@@ -137,13 +116,6 @@ extern "system" {
     fn GetStdHandle(which: i32) -> Handle;
     fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     fn GetNativeSystemInfo(info: *mut SystemInfo);
-    fn ReadProcessMemory(
-        process: Handle,
-        base_address: *const c_void,
-        buffer: *mut c_void,
-        size: usize,
-        bytes_read: *mut usize,
-    ) -> i32;
 }
 
 #[link(name = "psapi")]
@@ -159,13 +131,6 @@ extern "system" {
 #[link(name = "ntdll")]
 extern "system" {
     fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
-    fn NtQueryInformationProcess(
-        process: Handle,
-        process_information_class: u32,
-        process_information: *mut c_void,
-        process_information_length: u32,
-        return_length: *mut u32,
-    ) -> i32;
 }
 
 #[repr(C)]
@@ -187,32 +152,6 @@ struct ProcessEntry32W {
 // so an incorrect layout silently enumerates zero processes and the forced stop becomes a no-op.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ProcessEntry32W>() == 568);
-
-// PROCESS_BASIC_INFORMATION (NTSTATUS exit status is not exposed here; the fields we rely on are the
-// PEB pointer and the pid lineage). x64 layout is six pointer-sized slots = 48 bytes.
-#[repr(C)]
-struct ProcessBasicInformation {
-    reserved1: *mut c_void,
-    peb_base_address: *mut c_void,
-    reserved2_0: *mut c_void,
-    reserved2_1: *mut c_void,
-    unique_process_id: usize,
-    inherited_from_unique_process_id: usize,
-}
-
-// UNICODE_STRING as laid out in a remote PEB: two u16 lengths then, after alignment padding, the
-// pointer to a UTF-16 buffer. repr(C) places `buffer` at offset 8 on x64.
-#[repr(C)]
-struct UnicodeString {
-    length: u16,
-    maximum_length: u16,
-    buffer: *mut c_void,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ProcessBasicInformation>() == 48);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<UnicodeString>() == 16);
 
 #[derive(Clone, Debug)]
 pub struct ProcessRow {
@@ -452,93 +391,6 @@ pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
     } else {
         Ok(("Windows 10", info.build))
     }
-}
-
-// Read `len` raw bytes from a remote process. Bounded so a corrupt length can never drive a huge
-// allocation, and any partial read is treated as failure rather than trusting a short buffer.
-fn read_memory_bytes(handle: Handle, address: usize, len: usize) -> Option<Vec<u8>> {
-    const MAX_READ: usize = 32_768;
-    if address == 0 || len == 0 || len > MAX_READ {
-        return None;
-    }
-    let mut buffer = vec![0u8; len];
-    let mut bytes_read = 0usize;
-    let ok = unsafe {
-        ReadProcessMemory(
-            handle,
-            address as *const c_void,
-            buffer.as_mut_ptr() as *mut c_void,
-            len,
-            &mut bytes_read,
-        )
-    };
-    if ok == 0 || bytes_read != len {
-        return None;
-    }
-    Some(buffer)
-}
-
-fn read_usize(handle: Handle, address: usize) -> Option<usize> {
-    let bytes = read_memory_bytes(handle, address, std::mem::size_of::<usize>())?;
-    let mut arr = [0u8; 8];
-    arr[..bytes.len()].copy_from_slice(&bytes);
-    Some(usize::from_le_bytes(arr))
-}
-
-/// Decode a remote UNICODE_STRING buffer (UTF-16LE bytes) into a String. Lossy so a stray surrogate
-/// never aborts discovery; the even-length assumption matches Windows' UTF-16 command lines.
-fn parse_command_line_utf16(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    String::from_utf16_lossy(&units)
-}
-
-// The full command line of a remote process, obtained by walking PEB -> ProcessParameters ->
-// CommandLine. There is no public Win32 API for this, so any failure (access denied, protected
-// process, a vanished handle) returns None and the caller degrades to an empty command line - the
-// same as the PowerShell path when WMI returned no CommandLine - rather than dropping the process.
-fn native_command_line(pid: u32) -> Option<String> {
-    let handle = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ).ok()?;
-    let result = (|| {
-        let mut basic = ProcessBasicInformation {
-            reserved1: std::ptr::null_mut(),
-            peb_base_address: std::ptr::null_mut(),
-            reserved2_0: std::ptr::null_mut(),
-            reserved2_1: std::ptr::null_mut(),
-            unique_process_id: 0,
-            inherited_from_unique_process_id: 0,
-        };
-        let mut returned = 0u32;
-        let status = unsafe {
-            NtQueryInformationProcess(
-                handle,
-                PROCESS_BASIC_INFORMATION_CLASS,
-                &mut basic as *mut _ as *mut c_void,
-                std::mem::size_of::<ProcessBasicInformation>() as u32,
-                &mut returned,
-            )
-        };
-        if status != 0 || basic.peb_base_address.is_null() {
-            return None;
-        }
-        let peb = basic.peb_base_address as usize;
-        let parameters = read_usize(handle, peb + PEB_PROCESS_PARAMETERS_OFFSET)?;
-        let string_addr = parameters + RTL_USER_PROCESS_PARAMETERS_COMMAND_LINE_OFFSET;
-        let raw = read_memory_bytes(handle, string_addr, std::mem::size_of::<UnicodeString>())?;
-        let length = u16::from_le_bytes([raw[0], raw[1]]) as usize;
-        let mut ptr_arr = [0u8; 8];
-        ptr_arr.copy_from_slice(&raw[8..16]);
-        let buffer = usize::from_le_bytes(ptr_arr);
-        if length == 0 {
-            return Some(String::new());
-        }
-        let chars = read_memory_bytes(handle, buffer, length)?;
-        Some(parse_command_line_utf16(&chars))
-    })();
-    unsafe { CloseHandle(handle); }
-    result
 }
 
 // PROCESSENTRY32W.sz_exe_file is the executable base name only (e.g. "Spotify.exe"), which is exactly
