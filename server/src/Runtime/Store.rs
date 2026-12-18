@@ -545,6 +545,27 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn setup_settings_keep_everything_but_an_invalid_token() {
+        let dir = unique_dir("setup-settings");
+        let path = dir.join("settings.json");
+        fs::write(&path, "{\"port\": 39001, \"token\": \"not-hex\", \"enabled\": false, \"trimToCap\": false, \"manualRoleCaps\": [\"Audio:36\"], \"usageScores\": [\"Renderer:#1:40\"], \"safeFloors\": [\"Main:20\"]}")
+            .expect("settings file");
+        let settings = settings_for_setup(&path, || Ok("a".repeat(32))).expect("settings");
+        assert_eq!(settings.port, 39001);
+        assert_eq!(settings.token, "a".repeat(32));
+        assert!(!settings.enabled);
+        assert!(!settings.trim_to_cap);
+        assert_eq!(settings.manual_role_caps.get("Audio"), Some(&36));
+        assert_eq!(settings.usage_scores.get("Renderer:#1"), Some(&40));
+        assert_eq!(settings.safe_floors.get("Main"), Some(&20));
+        // Unreadable file: defaults carrying the replacement token.
+        let missing = settings_for_setup(&dir.join("missing.json"), || Ok("b".repeat(32)))
+            .expect("defaults");
+        assert_eq!(missing.port, DEFAULT_PORT);
+        assert_eq!(missing.token, "b".repeat(32));
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn recovery_records_load_from_both_file_formats() {

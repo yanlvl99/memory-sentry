@@ -1625,7 +1625,7 @@ pub fn launch_monitor() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::trim_before_fixed_limit;
+    use super::{pin_failure, trim_before_fixed_limit, PinFailure};
 
     #[test]
     fn fixed_limit_trims_first_only_when_the_limit_is_not_the_trim() {
@@ -1641,4 +1641,15 @@ mod tests {
         assert!(!trim_before_fixed_limit(false, None, 38));
     }
 
+    #[test]
+    fn only_a_win32_pin_failure_falls_back_to_ceiling_only() {
+        assert!(PinFailure::Win32.allows_ceiling_fallback());
+        assert!(!PinFailure::Other.allows_ceiling_fallback());
+        // The Win32/OpenProcess variants carry a windows::core::Error this
+        // crate cannot name, so classification of those two is by the match
+        // in pin_failure alone; the constructible variants classify here.
+        let reused = memleash::Error::PidReused { pid: 1, expected: 2, actual: 3 };
+        assert_eq!(pin_failure(&reused), PinFailure::Other);
+        assert_eq!(pin_failure(&memleash::Error::InvalidLimit(0)), PinFailure::Other);
+    }
 }

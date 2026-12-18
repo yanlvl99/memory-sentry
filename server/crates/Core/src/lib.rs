@@ -991,4 +991,23 @@ mod tests {
         assert_eq!(error, "fallback failed");
     }
 
+    #[test]
+    fn fixed_limit_sequence_skips_the_fallback_when_it_would_fail_identically() {
+        // A pin error the predicate rejects (gone process, invalid limit)
+        // surfaces as itself; the fallback never runs.
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = apply_fixed_limit_sequence(
+            false,
+            || Ok::<(), &str>(()),
+            || Err("process gone"),
+            |_| false,
+            || {
+                calls.borrow_mut().push("fallback");
+                Ok::<(), &str>(())
+            },
+        )
+        .expect_err("pin error surfaces directly");
+        assert_eq!(error, "process gone");
+        assert!(calls.borrow().is_empty());
+    }
 }

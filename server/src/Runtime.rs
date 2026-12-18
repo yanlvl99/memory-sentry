@@ -376,7 +376,52 @@ mod tests {
         assert!(!spotify_process_is_foreground(None, spotify_pids));
     }
 
+    #[test]
+    fn renderer_and_utility_sub_labels_disambiguate_same_role_processes() {
+        let renderer_a = "spotify.exe --type=renderer --renderer-client-id=7";
+        let renderer_b = "spotify.exe --type=renderer --renderer-client-id=3";
+        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Renderer).1.as_deref(), Some("#7"));
+        assert_eq!(identity_and_sub_label(renderer_b, ProcessRole::Renderer).1.as_deref(), Some("#3"));
+        let utility = "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService";
+        assert_eq!(identity_and_sub_label(utility, ProcessRole::Utility).1.as_deref(), Some("network"));
+        assert_eq!(identity_and_sub_label("spotify.exe --type=renderer --extension-process", ProcessRole::Renderer).1.as_deref(), Some("ext"));
+        assert_eq!(identity_and_sub_label("spotify.exe --type=renderer", ProcessRole::Renderer).1, None);
+        assert_eq!(identity_and_sub_label("spotify.exe", ProcessRole::Main).1, None);
+        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Renderer).0, "Renderer:#7");
+        assert_eq!(identity_and_sub_label(utility, ProcessRole::Utility).0, "Utility:network");
+        assert_eq!(identity_and_sub_label("spotify.exe", ProcessRole::Main).0, "Main");
+        // A role from the audio session carries no token sub-label.
+        assert_eq!(identity_and_sub_label(renderer_a, ProcessRole::Audio), ("Audio".to_string(), None));
+    }
 
+    #[test]
+    fn roles_follow_the_chromium_command_line_tokens() {
+        let role = |cmd: &str, pid: u32, root: Option<u32>, audio: &BTreeSet<u32>| {
+            process_role(&process_row(pid, cmd), root, audio)
+        };
+        let none = BTreeSet::new();
+        assert_eq!(role("spotify.exe", 1, Some(1), &none), ProcessRole::Main);
+        assert_eq!(role("spotify.exe --type=renderer --renderer-client-id=7", 2, Some(1), &none), ProcessRole::Renderer);
+        assert_eq!(role("spotify.exe --type = renderer", 2, Some(1), &none), ProcessRole::Renderer);
+        assert_eq!(role("spotify.exe --type=gpu-process", 3, Some(1), &none), ProcessRole::Gpu);
+        assert_eq!(role("spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService", 4, Some(1), &none), ProcessRole::Utility);
+        assert_eq!(
+            role("spotify.exe --type=renderer --crashpad-handler", 5, Some(1), &none),
+            ProcessRole::Renderer,
+            "the renderer type token wins over a stray crashpad substring"
+        );
+        assert_eq!(role("spotify.exe --crashpad-handler", 6, Some(1), &none), ProcessRole::Crashpad);
+        assert_eq!(role("spotify.exe --no-capture-audio", 7, Some(1), &none), ProcessRole::Helper);
+        assert_eq!(role("spotify.exe --utility-sub-type=audio.mojom.AudioService", 8, Some(1), &none), ProcessRole::Audio);
+        assert_eq!(role("spotify.exe --type=utility --utility-sub-type=audio", 8, Some(1), &none), ProcessRole::Audio);
+        // An audio-session PID overrides every token, even on the root.
+        let audio = BTreeSet::from([9]);
+        assert_eq!(role("spotify.exe --type=renderer", 9, Some(9), &audio), ProcessRole::Audio);
+        assert!(is_child_process_command("spotify.exe --type=renderer"));
+        assert!(is_child_process_command("Spotify.exe --type = gpu-process"));
+        assert!(!is_child_process_command("spotify.exe"));
+        assert_eq!(spotify_profile().exe_name(), "Spotify.exe");
+    }
 
     #[test]
     fn caps_are_keyed_by_identity_with_role_default_fallback() {
