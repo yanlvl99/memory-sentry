@@ -212,17 +212,40 @@ test("cached updates are revalidated before use", () => {
     downloadUrl: `${REPO}/releases/download/v1.0.0/app-x64.msi`,
     publishedAt: "",
   };
-  assert.equal(validCachedUpdate(good, "0.9.0")?.version, "1.0.0");
-  assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0"), null);
-  assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0"), null);
-  assert.equal(validCachedUpdate(good, "1.0.0"), null);
-  assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0"), null);
-  assert.equal(validCachedUpdate({ ...good, architecture: "unknown" }, "0.9.0"), null);
-  assert.equal(validCachedUpdate({ ...good, url: `${REPO}/../../evil` }, "0.9.0"), null);
+  assert.equal(validCachedUpdate(good, "0.9.0", "x64")?.version, "1.0.0");
+  assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate(good, "1.0.0", "x64"), null);
+  assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate({ ...good, architecture: "unknown" }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate({ ...good, url: `${REPO}/../../evil` }, "0.9.0", "x64"), null);
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/%2e%2e/%2e%2e/evil-x64.msi` }, "0.9.0"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/%2e%2e/%2e%2e/evil-x64.msi` }, "0.9.0", "x64"),
     null,
   );
+  // Links must name the cached version and the installed architecture.
+  assert.equal(validCachedUpdate(good, "0.9.0", "arm64"), null);
+  assert.equal(
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v9.9.9/app-x64.msi` }, "0.9.0", "x64"),
+    null,
+  );
+  assert.equal(
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app-arm64.msi` }, "0.9.0", "x64"),
+    null,
+  );
+  assert.equal(
+    validCachedUpdate({ ...good, url: `${REPO}/releases/tag/v9.9.9` }, "0.9.0", "x64"),
+    null,
+  );
+  assert.equal(
+    validCachedUpdate({ ...good, url: "https://user@github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0" }, "0.9.0", "x64"),
+    null,
+  );
+  // Release-page fallback, including an unknown installed architecture.
+  assert.equal(validCachedUpdate({ ...good, downloadUrl: good.url }, "0.9.0", "x64")?.downloadUrl, good.url);
+  const unknown = { ...good, architecture: "unknown", downloadUrl: good.url };
+  assert.equal(validCachedUpdate(unknown, "0.9.0", "unknown")?.version, "1.0.0");
+  assert.equal(validCachedUpdate({ ...unknown, downloadUrl: good.downloadUrl }, "0.9.0", "unknown"), null);
 });
 
 test("update URLs cannot traverse out of the repository", () => {

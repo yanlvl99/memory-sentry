@@ -496,7 +496,7 @@ export function App(): ReactElement {
     announce(ok ? success : t.copyFailed, !ok);
   }
 
-  function cachedUpdate(installed: string): { update: UpdateInfo | null; fresh: boolean } | null {
+  function cachedUpdate(installed: string, architecture: string): { update: UpdateInfo | null; fresh: boolean } | null {
     try {
       const raw = JSON.parse(stored("mss.updateCache")) as {
         at?: number;
@@ -506,7 +506,7 @@ export function App(): ReactElement {
       if (raw.installed !== installed || typeof raw.at !== "number") return null;
       const fresh = Date.now() - raw.at < 86400000;
       if (!raw.update) return { update: null, fresh };
-      const update = validCachedUpdate(raw.update, installed);
+      const update = validCachedUpdate(raw.update, installed, architecture);
       return update ? { update, fresh } : null;
     } catch {
       return null;
@@ -517,7 +517,7 @@ export function App(): ReactElement {
     if (!status || checkingUpdate) return;
     if (!manual && !autoUpdateCheck) return;
     const installed = status.helper.version;
-    const cached = cachedUpdate(installed);
+    const cached = cachedUpdate(installed, status.helper.architecture);
     if (!manual && cached?.fresh) {
       setUpdate(cached.update);
       return;
@@ -1361,6 +1361,10 @@ function UpdateScreen(props: {
     ? new Date(update.publishedAt).toLocaleDateString(locale)
     : "";
   const [notesRef, notesOverflow] = useOverflow([update.notes.length]);
+  const downloadLabel =
+    update.architecture === "unknown"
+      ? t.downloadSetup
+      : fmt(t.downloadUpdate, { arch: update.architecture });
   return h(
     "section",
     { className: "mss-update", "aria-labelledby": "mss-update-title" },
@@ -1405,9 +1409,9 @@ function UpdateScreen(props: {
         {
           className: "mss-btn mss-btn-primary",
           href: update.downloadUrl,
-          label: fmt(t.downloadUpdate, { arch: update.architecture }),
+          label: downloadLabel,
         },
-        icon("download"), fmt(t.downloadUpdate, { arch: update.architecture }),
+        icon("download"), downloadLabel,
       ),
       h(
         ExtLink,

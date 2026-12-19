@@ -65,7 +65,10 @@ function repoUrl(value: string): string | null {
   try {
     const url = new URL(value);
     const repo = new URL(REPO_URL);
-    return url.origin === repo.origin && url.pathname.startsWith(`${repo.pathname}/`)
+    return url.origin === repo.origin &&
+      !url.username &&
+      !url.password &&
+      url.pathname.startsWith(`${repo.pathname}/`)
       ? url.href
       : null;
   } catch {
@@ -143,16 +146,32 @@ export function decodeReleases(
 }
 
 /** A cached result is untrusted input: re-check version and URLs before use. */
-export function validCachedUpdate(value: unknown, currentVersion: string): UpdateInfo | null {
+export function validCachedUpdate(
+  value: unknown,
+  currentVersion: string,
+  architecture: string,
+): UpdateInfo | null {
   const update = record(value);
   if (!update) return null;
   const version = text(update["version"]);
   const url = repoUrl(text(update["url"]));
   const downloadUrl = repoUrl(text(update["downloadUrl"]));
-  const architecture = text(update["architecture"]);
   if (!version || !isNewerVersion(version, currentVersion)) return null;
-  if (architecture !== "x64" && architecture !== "arm64") return null;
+  if (text(update["architecture"]) !== architecture) return null;
   if (!url || !downloadUrl) return null;
+  // The cached links must name this version: the release page, or the
+  // matching-architecture MSI under that release (page when unknown).
+  const tag = `${REPO_URL}/releases/tag/`;
+  if (url !== `${tag}v${version}` && url !== `${tag}${version}`) return null;
+  const asset = [`v${version}`, version]
+    .map((v) => `${REPO_URL}/releases/download/${v}/`)
+    .find((prefix) => downloadUrl.startsWith(prefix));
+  const file = asset ? downloadUrl.slice(asset.length) : "";
+  const msi =
+    (architecture === "x64" || architecture === "arm64") &&
+    file.endsWith(`-${architecture}.msi`) &&
+    !/[/?#]/.test(file);
+  if (downloadUrl !== url && !msi) return null;
   if (!Array.isArray(update["notes"]) || !update["notes"].every((n) => typeof n === "string"))
     return null;
   return {
