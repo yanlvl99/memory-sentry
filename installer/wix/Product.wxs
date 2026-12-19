@@ -66,6 +66,13 @@
     <!-- Wizard with a Next flow and a location page. -->
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
 
+    <!-- Name the two long custom actions instead of a generic progress bar; ConfigureApp is
+         one step (register, start the server, spicetify apply), so its text names it whole. -->
+    <UI>
+      <ProgressText Action="ConfigureApp" Message="Installing the Memory Sentry plugin (registering with Spicetify and running spicetify apply; Spotify may restart)" />
+      <ProgressText Action="PreUninstall" Message="Releasing memory limits and removing the Memory Sentry plugin (spicetify apply; Spotify may restart)" />
+    </UI>
+
     <!-- The installer (not the product) stops the previous server before laying down files. A
          silent force-kill (taskkill /F) is used instead of CloseApplication, which pops a "please
          close these applications" prompt. QuietExec runs hidden, so no console window flashes. -->
