@@ -37,6 +37,22 @@ function Format-InvariantNumber($value) {
   return [Convert]::ToString($value,
     [Globalization.CultureInfo]::InvariantCulture)
 }
+function Get-CpuSeconds($entry, $process) {
+  # Get-Process returns a null TotalProcessorTime for the session-0
+  # Memory Compression process without elevation; accessing it does
+  # not throw, so the old preflight passed and the cell came out
+  # empty. Win32_Process kernel+user time (100 ns units) is readable
+  # for that process and is the same cumulative counter.
+  if ($null -ne $process.TotalProcessorTime) {
+    return $process.TotalProcessorTime.TotalSeconds
+  }
+  if ($null -ne $entry.KernelModeTime -and
+      $null -ne $entry.UserModeTime) {
+    return ([double]$entry.KernelModeTime +
+      [double]$entry.UserModeTime) / 10000000
+  }
+  return $null
+}
 function Resolve-SettingsPath([string]$requested) {
   if ($requested) {
     $path = $ExecutionContext.SessionState.Path.
@@ -166,12 +182,18 @@ if ($Arm -ne 'A' -and -not $server) {
 # witness rows and letting absence read as zero induced CPU.
 $compression = Get-Process -Name 'Memory Compression' -ErrorAction SilentlyContinue
 if ($compression) {
-  try { $null = $compression.TotalProcessorTime; $null = $compression.WorkingSet64 }
-  catch { throw 'Memory Compression counters unreadable; run elevated or record why not.' }
+  $compressionEntry = Get-CimInstance Win32_Process `
+    -Filter "ProcessId=$($compression.Id)" -ErrorAction SilentlyContinue
+  $compressionCpu = if ($compressionEntry) {
+    Get-CpuSeconds $compressionEntry $compression } else { $null }
+  if ($null -eq $compressionCpu -or
+      $null -eq $compression.WorkingSet64) {
+    throw 'Memory Compression CPU counters unreadable; run elevated.'
+  }
   $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
     -Filter "IDProcess=$($compression.Id)" -ErrorAction SilentlyContinue
   if (-not $perf -or $null -eq $perf.WorkingSetPrivate) {
-    throw 'Memory Compression private working set unreadable.'
+    throw 'Memory Compression private working set unreadable; run elevated.'
   }
 }
 if ((Test-Path -LiteralPath $Out) -and (Get-Item -LiteralPath $Out).Length -gt 0) {
@@ -267,6 +289,10 @@ try {
           throw 'Target private working set is unreadable.'
         }
         if (-not $creation) { throw 'Target creation time is unreadable.' }
+        $cpuSeconds = Get-CpuSeconds $target.Entry $process
+        if ($null -eq $cpuSeconds) {
+          throw 'Target CPU time is unreadable; run elevated.'
+        }
         if ($target.Entry.CreationDate -and
             [Math]::Abs($creation -
               $target.Entry.CreationDate.ToFileTimeUtc()) -gt 10) {
@@ -287,7 +313,7 @@ try {
           (Format-InvariantNumber $privateWs),
           (Format-InvariantNumber ($process.WorkingSet64 / 1MB)),
           (Format-InvariantNumber ($process.PrivateMemorySize64 / 1MB)),
-          (Format-InvariantNumber $process.TotalProcessorTime.TotalSeconds),
+          (Format-InvariantNumber $cpuSeconds),
           (Format-InvariantNumber $target.Entry.PageFaults),
           (Format-InvariantNumber $capped), '',
           (Format-InvariantNumber $memory.AvailableMBytes),
