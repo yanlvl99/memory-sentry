@@ -14,12 +14,12 @@ pub enum MemoryPressure {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProcessRole {
-    Main,
-    Gpu,
-    Renderer,
-    Utility,
     Crashpad,
     Helper,
+    Utility,
+    Gpu,
+    Renderer,
+    Main,
     Audio,
 }
 

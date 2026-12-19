@@ -565,11 +565,10 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
         settings.optimize_when_hidden,
     )
     .unwrap_or_default();
-    let mut config = episode::Config::new(
-        settings.enabled,
-        triggers,
-        (settings.hidden_delay_seconds * 1000.0) as u64,
-    );
+    let mut config = episode::Config::default();
+    config.enabled = settings.enabled;
+    config.triggers = triggers;
+    config.background_delay_ms = (settings.hidden_delay_seconds * 1000.0) as u64;
     for (label, cap_mb) in &settings.manual_role_caps {
         if let Some(role) = ProcessRole::from_label(label) {
             config = config.with_manual_cap(role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));

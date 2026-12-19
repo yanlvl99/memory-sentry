@@ -35,14 +35,6 @@ impl Triggers {
 
 
 
-    pub fn includes(self, state: WindowState) -> bool {
-        match state {
-            WindowState::VisibleBackground => self.on_unfocus,
-            WindowState::Minimized => self.on_minimize,
-            WindowState::Tray => self.on_tray,
-            WindowState::Foreground | WindowState::Unknown => false,
-        }
-    }
 }
 
 impl Default for Triggers {
@@ -75,17 +67,14 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn new(enabled: bool, triggers: Triggers, background_delay_ms: u64) -> Self {
-        Self {
-            enabled,
-            triggers,
-            background_delay_ms,
-            manual_caps_mb: [None; 7],
-        }
-    }
-
     pub fn triggered(&self, window: WindowState) -> bool {
-        self.enabled && self.triggers.includes(window)
+        self.enabled
+            && match window {
+                WindowState::VisibleBackground => self.triggers.on_unfocus,
+                WindowState::Minimized => self.triggers.on_minimize,
+                WindowState::Tray => self.triggers.on_tray,
+                WindowState::Foreground | WindowState::Unknown => false,
+            }
     }
 
     pub fn with_manual_cap(mut self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
@@ -113,18 +102,6 @@ pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
         ProcessRole::Utility | ProcessRole::Helper | ProcessRole::Crashpad => 4,
         ProcessRole::Audio => 25,
-    }
-}
-
-fn housekeeping_order(role: ProcessRole) -> usize {
-    match role {
-        ProcessRole::Crashpad => 0,
-        ProcessRole::Helper => 1,
-        ProcessRole::Utility => 2,
-        ProcessRole::Gpu => 3,
-        ProcessRole::Renderer => 4,
-        ProcessRole::Main => 5,
-        ProcessRole::Audio => 6,
     }
 }
 
@@ -212,7 +189,7 @@ impl Policy {
     }
 
     pub fn observe(&mut self, observation: Observation<'_>) -> Vec<Action> {
-        let triggered = self.config.enabled && self.config.triggers.includes(observation.window);
+        let triggered = self.config.triggered(observation.window);
         if !triggered {
             let had_caps = !self.episode.capped.is_empty();
             self.episode = Episode::default();
@@ -252,7 +229,7 @@ impl Policy {
         let visible = observation.window == WindowState::VisibleBackground;
         let mut ordered: Vec<&Process> = observation.processes.iter().collect();
         if level == MemoryPressure::Low {
-            ordered.sort_by_key(|process| housekeeping_order(process.role));
+            ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
             if process.audio_active {
@@ -1039,7 +1016,7 @@ mod tests {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &processes);
-        policy.set_config(Config::new(true, Triggers::default(), 5_000));
+        policy.set_config(Config { background_delay_ms: 5_000, ..Config::default() });
         assert!(observe(&mut policy, 2_000, WindowState::Minimized, MemoryPressure::Normal, &processes)
         .is_empty());
         assert_eq!(
@@ -1150,14 +1127,6 @@ mod tests {
     }
 
     #[test]
-    fn config_constructs_without_struct_update() {
-        let config = Config::new(false, Triggers::default(), 123);
-        assert!(!config.enabled);
-        assert_eq!(config.background_delay_ms, 123);
-        assert_eq!(config.manual_cap_mb(ProcessRole::Renderer), None);
-    }
-
-    #[test]
     fn visible_plentiful_releases() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
@@ -1172,8 +1141,12 @@ mod tests {
     }
 
     #[test]
-    fn config_new_honors_asymmetric_triggers() {
-        let config = Config::new(true, Triggers::new(false, false, true).unwrap(), 0);
+    fn config_honors_asymmetric_triggers() {
+        let config = Config {
+            triggers: Triggers::new(false, false, true).unwrap(),
+            background_delay_ms: 0,
+            ..Config::default()
+        };
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config);
         for window in [WindowState::Minimized, WindowState::VisibleBackground] {

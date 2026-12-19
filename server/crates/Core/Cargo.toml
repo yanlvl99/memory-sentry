@@ -12,5 +12,3 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
-
-[target.'cfg(windows)'.dependencies]

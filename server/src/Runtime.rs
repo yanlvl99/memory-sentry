@@ -375,7 +375,7 @@ mod tests {
         settings.manual_role_caps = caps;
         let config = episode_config(&settings);
         assert_eq!(config, {
-            let mut expected = episode::Config::new(true, episode::Triggers::default(), 2_000);
+            let mut expected = episode::Config::default();
             expected = expected.with_manual_cap(ProcessRole::Renderer, Some(40));
             expected
         });
@@ -440,12 +440,12 @@ mod tests {
             ("Helper".to_string(), 44),
             ("Unknown".to_string(), 40),
         ]);
-        let mut expected = episode::Config::new(true, episode::Triggers::default(), 2_000);
+        let mut expected = episode::Config::default();
         expected = expected.with_manual_cap(ProcessRole::Helper, Some(44));
         assert_eq!(episode_config(&settings), expected);
         settings.manual_role_caps =
             BTreeMap::from([("Renderer".to_string(), 999), ("GPU".to_string(), 1)]);
-        let mut expected = episode::Config::new(true, episode::Triggers::default(), 2_000);
+        let mut expected = episode::Config::default();
         expected = expected.with_manual_cap(ProcessRole::Renderer, Some(MAX_CAP_MB));
         expected = expected.with_manual_cap(ProcessRole::Gpu, Some(MIN_CAP_MB));
         assert_eq!(episode_config(&settings), expected);
