@@ -21,18 +21,6 @@ type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
-// Neutral lightness scale, not a rainbow: adjacent segments differ in
-// lightness, the text label carries the meaning, and the only saturated
-// colour on the page is the system accent.
-const ROLE_COLORS: Record<Role, string> = {
-  Main: "#9aa39d",
-  Audio: "#767e78",
-  Renderer: "#8b9296",
-  GPU: "#6e7479",
-  Utility: "#5f656a",
-  Helper: "#52585d",
-  Crashpad: "#454a4e",
-};
 
 function formatMB(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
@@ -48,13 +36,13 @@ function residentMB(status: Status, target: Target): number {
 function tagFor(target: Target, resident: number): { text: string; tone: string } {
   if (target.capped && target.limitMB !== null && resident > target.limitMB)
     return { text: t.overLimit, tone: "over" };
-  return target.capped ? { text: t.capped, tone: "on" } : { text: t.notApplied, tone: "" };
+  return target.capped ? { text: "—", tone: "" } : { text: t.notApplied, tone: "" };
 }
 function groupTag(status: Status, processes: Target[]): { text: string; tone: string } {
   if (processes.some((p) => tagFor(p, residentMB(status, p)).tone === "over"))
     return { text: t.overLimit, tone: "over" };
   const capped = processes.filter((p) => p.capped).length;
-  if (capped === processes.length) return { text: t.capped, tone: "on" };
+  if (capped === processes.length) return { text: "—", tone: "" };
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
@@ -412,47 +400,38 @@ export function App(): ReactElement {
       h(
         "div",
         { className: "mss-summary-main" },
-        h("div", { id: "mss-total-label", className: "mss-eyebrow" }, t.totalResident),
         h(
           "div",
-          { className: "mss-total" },
-          targets.length ? `${formatMB(totalMB)} MB` : "—",
+          { className: "mss-total-row" },
+          h("span", { id: "mss-total-label", className: "mss-total-label" }, t.totalResident),
+          h(
+            "span",
+            { className: "mss-total" },
+            targets.length ? `${formatMB(totalMB)} MB` : "—",
+          ),
         ),
         h(
           "div",
           { className: "mss-summary-meta" },
-          `${fmt(t.processes, { count: targets.length })} · ${fmt(t.withLimit, { count: cappedCount })} · ${windowLabel(status.spotify.windowState)} · ${t.server} ${status.helper.version}`,
-        ),
-        h(
-          "div",
-          { className: "mss-summary-note" },
-          status.memory.privateWorkingSet ? t.privateNote : t.sharedNote,
+          `${windowLabel(status.spotify.windowState)} · ${fmt(t.withLimit, { count: cappedCount })}`,
         ),
       ),
       h(
         "div",
-        { className: "mss-mode", role: "group", "aria-label": t.modeLabel },
+        { className: "mss-switch-row" },
+        h("span", { "aria-hidden": "true" }, t.limits),
         h(
           "button",
           {
             type: "button",
-            className: `mss-seg-btn${config.enabled ? " mss-on" : ""}`,
-            "aria-pressed": config.enabled,
+            className: "mss-switch",
+            role: "switch",
+            "aria-checked": config.enabled,
+            "aria-label": t.modeLabel,
             disabled: saving || connection !== "online",
-            onClick: () => void setMode(true),
+            onClick: () => void setMode(!config.enabled),
           },
-          t.enabled,
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            className: `mss-seg-btn${!config.enabled ? " mss-on" : ""}`,
-            "aria-pressed": !config.enabled,
-            disabled: saving || connection !== "online",
-            onClick: () => void setMode(false),
-          },
-          t.disabled,
+          h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
         ),
       ),
     ),
@@ -465,41 +444,6 @@ export function App(): ReactElement {
             : t.disabledNote,
         )
       : null,
-    targets.length && totalMB > 0
-      ? h(
-          "div",
-          { className: "mss-composition-wrap" },
-          h(
-            "div",
-            { className: "mss-composition", role: "group", "aria-label": t.composition },
-            [...targets]
-              .sort(
-                (a, b) =>
-                  ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) ||
-                  residentMB(status, b) - residentMB(status, a),
-              )
-              .map((target) => {
-                const mb = residentMB(status, target);
-                const pct = Math.round((mb / totalMB) * 100);
-                return h("button", {
-                  type: "button",
-                  key: `${target.pid}:${target.creation}`,
-                  className: `mss-seg${expandedRole === target.role ? " mss-seg-active" : ""}`,
-                  style: {
-                    width: `${Math.max(1.5, (mb / totalMB) * 100)}%`,
-                    background: ROLE_COLORS[target.role],
-                  },
-                  "aria-expanded": expandedRole === target.role,
-                  "aria-label": `${roleLabel(target.role)} · ${target.pid} · ${formatMB(mb)} MB · ${pct}%`,
-                  title: `${roleLabel(target.role)} · ${formatMB(mb)} MB`,
-                  onClick: () =>
-                    setExpandedRole(expandedRole === target.role ? null : target.role),
-                });
-              }),
-          ),
-          h("div", { className: "mss-hint" }, t.compositionHint),
-        )
-      : null,
     targets.length === 0
       ? h("p", { className: "mss-empty", role: "status" }, t.noProcesses)
       : h(
@@ -510,7 +454,6 @@ export function App(): ReactElement {
             { className: "mss-role-head", "aria-hidden": "true" },
             h("span", null, t.roleColumn),
             h("span", { className: "mss-num" }, t.memoryColumn),
-            h("span", null, t.stateColumn),
             h("span", null, t.limitColumn),
             h("span", null, ""),
           ),
@@ -617,7 +560,6 @@ function Header(props: { connection: Connection; onCopyDiagnostic: () => void })
       "div",
       { className: "mss-brand" },
       h("h1", { className: "mss-title" }, t.title),
-      h("div", { className: "mss-subtitle" }, t.subtitle),
     ),
     h(
       "div",
@@ -649,8 +591,7 @@ function Header(props: { connection: Connection; onCopyDiagnostic: () => void })
 }
 
 function Footer(): ReactElement {
-  // Contact lives in the header, always visible; not repeated here.
-  return h("footer", { className: "mss-footer" }, h("span", null, t.footer));
+  return h(Fragment, null);
 }
 
 function NoticePanel(props: { title: string; body: string; detail: string }): ReactElement {
@@ -750,7 +691,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
   const pinned = first.manualCapMB !== null;
   const tag = groupTag(props.status, props.processes);
   const inputId = `mss-limit-${props.role}`;
-  const limitText = `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
+  const limitText = `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB}`;
   return h(
     "div",
     { className: "mss-role" },
@@ -765,19 +706,20 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
       h(
         "span",
         { className: "mss-role-name" },
-        h("span", {
-          className: "mss-role-dot",
-          "aria-hidden": "true",
-          style: { background: ROLE_COLORS[props.role] },
-        }),
         h("span", null, roleLabel(props.role)),
         props.processes.length > 1
           ? h("span", { className: "mss-muted" }, fmt(t.processCount, { count: props.processes.length }))
           : null,
       ),
-      h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-tag mss-tag-${tag.tone} mss-role-state` }, tag.text),
-      h("span", { className: "mss-num mss-role-limit-text" }, limitText),
+      h("span", { className: "mss-num mss-strong mss-role-resident" }, formatMB(total)),
+      h(
+        "span",
+        { className: "mss-num mss-role-limit-text" },
+        limitText,
+        tag.text !== "—"
+          ? h("span", { className: `mss-tag mss-tag-${tag.tone}` }, ` · ${tag.text}`)
+          : null,
+      ),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
     props.expanded
@@ -788,7 +730,6 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
             ? h(
                 "div",
                 { className: "mss-limit-controls" },
-                h("span", { className: "mss-limit-label" }, t.limitColumn),
                 h(
                   "span",
                   { className: "mss-mode mss-mode-sm", role: "group", "aria-label": `${t.limitColumn}: ${roleLabel(props.role)}` },
@@ -834,29 +775,14 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
                         step: 1,
                         value: props.inputValue,
                         disabled: props.busy,
-                        "aria-describedby": `${inputId}-range`,
                         onChange: (event: { target: { value: string } }) =>
                           props.onInput(event.target.value),
                       }),
                       h("span", { className: "mss-muted" }, "MB"),
-                      h(
-                        "span",
-                        { id: `${inputId}-range`, className: "mss-hint mss-num" },
-                        fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB }),
-                      ),
                     )
                   : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
               )
             : null,
-          h(
-            "div",
-            { className: "mss-process-head", "aria-hidden": "true" },
-            h("span", null, t.pidColumn),
-            h("span", { className: "mss-num" }, t.memoryColumn),
-            h("span", null, t.stateColumn),
-            h("span", { className: "mss-num" }, t.limitColumn),
-            h("span", null, ""),
-          ),
           props.processes.map((process) => {
             const mb = residentMB(props.status, process);
             const processTag = tagFor(process, mb);
@@ -875,22 +801,15 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
                       `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`,
                     )
                   : null,
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "mss-link-btn",
-                    onClick: () => copyText(String(process.pid)),
-                  },
-                  t.copyPid,
-                ),
               ),
-              h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-tag mss-tag-${processTag.tone} mss-role-state` }, processTag.text),
+              h("span", { className: "mss-num mss-role-resident" }, formatMB(mb)),
               h(
                 "span",
                 { className: "mss-num mss-role-limit-text" },
-                process.limitMB !== null ? `${formatMB(process.limitMB)} MB` : "—",
+                process.limitMB !== null ? String(Math.round(process.limitMB)) : "—",
+                processTag.text !== "—"
+                  ? h("span", { className: `mss-tag mss-tag-${processTag.tone}` }, ` · ${processTag.text}`)
+                  : null,
               ),
               h("span", null, ""),
             );
@@ -927,37 +846,32 @@ function Settings(props: {
       h(
         "span",
         { className: "mss-muted", role: "status", "aria-live": "polite" },
-        props.saving ? t.saving : `✓ ${t.savedAutomatically}`,
+        props.saving ? t.saving : "",
       ),
     ),
-    h(
-      SettingRow,
-      { label: t.optimizeWhen, description: t.optimizeWhenDesc },
+    triggers.map((trigger) =>
       h(
-        "div",
-        { className: "mss-chips", role: "group", "aria-label": t.optimizeWhen },
-        triggers.map((trigger) =>
-          h(
-            "button",
-            {
-              type: "button",
-              key: trigger.key,
-              className: `mss-chip${props.config[trigger.key] ? " mss-chip-on" : ""}`,
-              role: "checkbox",
-              "aria-checked": props.config[trigger.key],
-              disabled: props.disabled || (props.config[trigger.key] && active <= 1),
-              onClick: () => props.onTrigger(trigger.key, !props.config[trigger.key]),
-            },
-            h("span", { className: "mss-chip-dot", "aria-hidden": "true" }),
-            trigger.label,
-          ),
+        SettingRow,
+        { key: trigger.key, label: trigger.label },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "mss-switch",
+            role: "switch",
+            "aria-checked": props.config[trigger.key],
+            "aria-label": `${t.optimizeWhen} ${trigger.label.toLowerCase()}`,
+            disabled: props.disabled || (props.config[trigger.key] && active <= 1),
+            onClick: () => props.onTrigger(trigger.key, !props.config[trigger.key]),
+          },
+          h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
         ),
       ),
     ),
     h(
       SettingRow,
-      { label: t.delay, description: t.delayDesc },
-      h(Slider, {
+      { label: t.delay },
+      h(NumberField, {
         label: t.delay,
         min: 0.5,
         max: 10,
@@ -970,8 +884,8 @@ function Settings(props: {
     ),
     h(
       SettingRow,
-      { label: t.refresh, description: t.refreshDesc },
-      h(Slider, {
+      { label: t.refresh },
+      h(NumberField, {
         label: t.refresh,
         min: 250,
         max: 2000,
@@ -985,25 +899,16 @@ function Settings(props: {
   );
 }
 
-function SettingRow(props: {
-  label: string;
-  description: string;
-  children?: ReactElement;
-}): ReactElement {
+function SettingRow(props: { label: string; children?: ReactElement }): ReactElement {
   return h(
     "div",
     { className: "mss-setting" },
-    h(
-      "div",
-      { className: "mss-setting-label" },
-      h("span", null, props.label),
-      h("span", { className: "mss-hint" }, props.description),
-    ),
+    h("div", { className: "mss-setting-label" }, props.label),
     h("div", { className: "mss-setting-control" }, props.children),
   );
 }
 
-function Slider(props: {
+function NumberField(props: {
   label: string;
   min: number;
   max: number;
@@ -1013,32 +918,32 @@ function Slider(props: {
   format: (value: number) => string;
   onChange: (value: number) => void;
 }): ReactElement {
-  const [draft, setDraft] = useState(props.value);
-  useEffect(() => setDraft(props.value), [props.value]);
+  const [draft, setDraft] = useState(String(props.value));
+  useEffect(() => setDraft(String(props.value)), [props.value]);
   const commit = (): void => {
-    if (draft !== props.value) props.onChange(draft);
+    const value = Math.min(props.max, Math.max(props.min, Number(draft)));
+    if (Number.isFinite(value) && value !== props.value) props.onChange(value);
+    else setDraft(String(props.value));
   };
   return h(
-    "div",
-    { className: "mss-slider" },
-    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.min)),
+    "span",
+    { className: "mss-number-field" },
     h("input", {
-      className: "mss-range",
-      type: "range",
+      className: "mss-input",
+      type: "number",
       min: props.min,
       max: props.max,
       step: props.step,
       value: draft,
       disabled: props.disabled,
       "aria-label": props.label,
-      "aria-valuetext": props.format(draft),
-      onChange: (event: { target: { value: string } }) => setDraft(Number(event.target.value)),
-      onPointerUp: commit,
-      onKeyUp: commit,
+      onChange: (event: { target: { value: string } }) => setDraft(event.target.value),
       onBlur: commit,
+      onKeyDown: (event: { key: string }) => {
+        if (event.key === "Enter") commit();
+      },
     }),
-    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.max)),
-    h("span", { className: "mss-slider-value mss-num" }, props.format(draft)),
+    h("span", { className: "mss-muted" }, props.format(props.value).replace(/^[\d.,]+\s*/, "")),
   );
 }
 
@@ -1071,20 +976,13 @@ function Diagnostics(props: {
 
   return h(
     "section",
-    { className: "mss-section", "aria-labelledby": "mss-debug-title" },
+    { className: "mss-section", "aria-label": t.debugMode },
     h(
-      "div",
-      { className: "mss-section-head" },
-      h(
-        "div",
-        null,
-        h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
-        h("div", { className: "mss-hint" }, t.debugDesc),
-      ),
+      SettingRow,
+      { label: t.debugMode },
       h(
         "div",
         { className: "mss-switch-row" },
-        h("span", { className: "mss-muted", "aria-hidden": "true" }, props.debug ? t.on : t.off),
         h(
           "button",
           {
