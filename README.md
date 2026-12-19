@@ -1,16 +1,26 @@
+<div align="center">
+
+<img src="assets/logo.png" alt="Memory Sentry logo" width="96">
+
 # Memory Sentry
 
 ![Status](https://img.shields.io/badge/status-release%20candidate-blue)
 
 English · [Português (Brasil)](README.pt-BR.md)
 
+</div>
+
 Memory Sentry lowers Spotify Desktop's resident RAM while it runs in the background on Windows. The dashboard lives inside Spotify through Spicetify; a separate per-user Rust process does the Windows memory work.
 
 The trade-off: Spotify may take longer to respond when you bring it back to the foreground. It is an independent community project, not an official Spotify or Spicetify product, and it is still experimental (release candidate, not stable).
 
+<div align="center">
+
 ![Memory Sentry dashboard inside Spotify and the Spotify process group in Windows Task Manager.](assets/readme-banner.png)
 
 *One session, not a controlled before-and-after benchmark.*
+
+</div>
 
 ## Requirements
 
