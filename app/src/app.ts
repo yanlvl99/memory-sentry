@@ -1871,16 +1871,16 @@ function Diagnostics(props: {
         null,
         h("h2", { id: "mss-debug-title", className: "mss-setting-label" }, t.debugMode),
       ),
-      h(Switch, {
-        label: t.debugMode,
-        checked: props.debug,
-        onChange: props.onDebug,
-      }),
-    ),
-    h(
-      "div",
-      { className: "mss-actions" },
-      h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
+      h(
+        "span",
+        { className: "mss-sup" },
+        h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
+        h(Switch, {
+          label: t.debugMode,
+          checked: props.debug,
+          onChange: props.onDebug,
+        }),
+      ),
     ),
     props.debug
       ? h(
