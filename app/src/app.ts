@@ -1394,8 +1394,9 @@ function LimitEditor(props: EditorProps & {
         )
       : h(
           "span",
-          { className: "mss-muted mss-num" },
-          `${props.shownMB} MB`,
+          { className: "mss-limit-input" },
+          h("span", { className: "mss-muted mss-num mss-limit-static" }, String(props.shownMB)),
+          h("span", { className: "mss-muted" }, "MB"),
         ),
   );
 }

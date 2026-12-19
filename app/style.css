@@ -731,4 +731,4 @@
 
 .mss-about-head { display: flex; align-items: center; gap: 12px; }
 
-.mss-limit-editor > .mss-muted { min-width: 76px; text-align: right; }
+.mss-limit-static { width: 76px; padding: 4px 8px; text-align: right; }
