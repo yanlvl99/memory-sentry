@@ -187,6 +187,18 @@ impl Policy {
         self.episode.capped.get(&id).copied()
     }
 
+    /// Automatic cap to report for a process: the episode's locked pressure
+    /// level once an episode is running (it only escalates, never relaxes
+    /// mid-episode), otherwise the current pressure as a preview.
+    pub fn default_cap_mb(
+        &self,
+        role: ProcessRole,
+        audio_active: bool,
+        current: MemoryPressure,
+    ) -> u32 {
+        default_cap_mb(role, audio_active, self.episode.level.unwrap_or(current))
+    }
+
     pub fn forget_caps(&mut self) {
         self.episode.capped.clear();
     }
@@ -427,6 +439,16 @@ mod tests {
         );
         assert!(observe(&mut policy, 7_000, WindowState::Minimized, MemoryPressure::High, &processes)
         .is_empty());
+        // The reported default follows the locked episode level, not the
+        // recovered instantaneous pressure.
+        assert_eq!(
+            policy.default_cap_mb(ProcessRole::Renderer, false, MemoryPressure::High),
+            8
+        );
+        assert_eq!(
+            policy.default_cap_mb(ProcessRole::Renderer, true, MemoryPressure::Normal),
+            36
+        );
         assert!(observe(&mut policy, 8_000, WindowState::Minimized, MemoryPressure::Low, &processes)
         .is_empty());
     }

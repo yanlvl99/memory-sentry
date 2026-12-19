@@ -15,7 +15,9 @@ Process discovery, classification, command lines, memory counters and the workin
   everything, and startup releases whatever a previous run left.
 - A process with an active audio session caps at the audio floor (46 MB, or 36 MB under scarcity)
   whatever its role label; no automatic cap passes 46 MB. The status payload reports that same
-  value as the process's `defaultCapMB`.
+  value as the process's `defaultCapMB`: while an episode runs it follows the episode's locked
+  pressure level (scarcity only escalates within an episode, never relaxes), and with no episode
+  running it previews the current pressure. `pressureLevel` stays the instantaneous reading.
 - A manual limit is 4-256 MB, per role or per tag (the process sub-label, such as `#7` or
   `network`). A tag limit wins over the role limit, and a manual limit wins over the role, audio
   and scarcity floors; either only sets the cap value when a selected trigger applies. Clearing a

@@ -1733,10 +1733,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.processes[2].is_audio = true;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""role":"Utility""#) && payload.contains(r#""defaultCapMB":46"#), "audio utility: {payload}");
+        // Instantaneous scarcity alone does not move the reported default:
+        // the running episode locked the normal level.
         state.current_pressure = MemoryPressure::Low;
         let payload = status_payload(&state);
-        assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
+        assert!(payload.contains(r#""defaultCapMB":46"#), "locked normal audio utility: {payload}");
+        // Once an observation escalates the episode to scarce, the reported
+        // default stays at the scarce floor after pressure recovers.
+        state.snapshot_captured_at_ms = now_ms();
+        maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
         state.current_pressure = MemoryPressure::Normal;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
         state.processes[2].is_audio = false;
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
