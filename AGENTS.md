@@ -8,7 +8,7 @@ numbers, open issues and benchmark readings belong elsewhere.
 An open-source utility that lowers Spotify Desktop's resident RAM while it runs in the background.
 How it decides when to limit is in `docs/SERVER.md`; do not repeat it elsewhere. It manages the
 **resident working set** only — it does not decommit memory or reduce committed memory. The project
-is experimental.
+is still in testing.
 
 ## Architecture
 
@@ -40,7 +40,7 @@ The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships 
 Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also
 has Spicetify. An ARM64 installer is published but untested on real hardware and
 unsupported. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
-experimental and subject to revalidation.
+in testing and subject to revalidation.
 
 ## Validation commands
 

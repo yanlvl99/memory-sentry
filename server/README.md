@@ -2,7 +2,7 @@
 
 The Memory Sentry server is implemented in Rust and provides the Windows process-management layer and local API used by the Spicetify Custom App. Its responsibilities include process identity checks, working-set operations, episode policy execution, recovery persistence, and per-user lifecycle management.
 
-The release is experimental. Unit tests and successful compilation do not replace desktop validation of Spotify playback, foreground restoration, recovery, and uninstall.
+The release is still in testing. Unit tests and successful compilation do not replace desktop validation of Spotify playback, foreground restoration, recovery, and uninstall.
 
 ## Build and test
 
