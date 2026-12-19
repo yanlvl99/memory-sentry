@@ -6,7 +6,9 @@
   scenario, and records focus/track/glitch events as event rows in the same
   CSV schema (scripts/benchmark.py COLUMNS). Role/tag/capped stay empty:
   classification comes from the server status payload, joined by
-  pid + creation_time.
+  pid + creation_time. For arms B/C the collector saves that payload
+  beside the CSV at the start and end of sampling, reading the local
+  settings only to authenticate; the token is never written or printed.
 .EXAMPLE
   .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
     -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
@@ -27,12 +29,95 @@ param(
   [ValidateSet('baseline','episode','return','washout')][string]$Phase = 'episode',
   [ValidateSet('','Main','GPU','Renderer','Utility','Helper','Crashpad','Audio')][string]$SweepRole = '',
   [ValidateRange(0,256)][int]$SweepLevelMb = 0,
+  [string]$SettingsPath = '',
   [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
 function Format-InvariantNumber($value) {
   return [Convert]::ToString($value,
     [Globalization.CultureInfo]::InvariantCulture)
+}
+function Resolve-SettingsPath([string]$requested) {
+  if ($requested) {
+    $path = $ExecutionContext.SessionState.Path.
+      GetUnresolvedProviderPathFromPSPath($requested)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+      throw 'Settings file not found.'
+    }
+    return $path
+  }
+  if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is unavailable.' }
+  foreach ($name in 'MemorySentryForSpicetify', 'SpicetifyMemorySentry') {
+    $path = Join-Path $env:LOCALAPPDATA "$name\settings.json"
+    if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+  }
+  throw 'Memory Sentry settings file not found.'
+}
+function Save-StatusSnapshot([string]$settingsPath, [string]$destination) {
+  $token = $null
+  $response = $null
+  $reader = $null
+  try {
+    try {
+      $settings = Get-Content -LiteralPath $settingsPath -Raw `
+        -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch { throw 'Memory Sentry settings could not be read.' }
+    $port = $settings.port
+    $token = [string]$settings.token
+    if (($port -isnot [int] -and $port -isnot [long]) -or
+        $port -lt 1 -or $port -gt 65535 -or
+        $token -notmatch '^[0-9a-fA-F]{32,}$') {
+      throw 'Memory Sentry settings are invalid.'
+    }
+    $request = [Net.HttpWebRequest]::Create(
+      "http://127.0.0.1:$port/api/status")
+    $request.Method = 'GET'
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 5000
+    $request.ReadWriteTimeout = 5000
+    $request.Accept = 'application/json'
+    $request.Headers['Authorization'] = "Bearer $token"
+    $request.Headers['Origin'] = 'https://xpui.app.spotify.com'
+    try {
+      $response = $request.GetResponse()
+    } catch { throw 'Memory Sentry status request failed.' }
+    if ([int]$response.StatusCode -ne 200) {
+      throw 'Memory Sentry status request failed.'
+    }
+    $reader = [IO.StreamReader]::new($response.GetResponseStream(),
+      [Text.Encoding]::UTF8)
+    $payload = $reader.ReadToEnd()
+    try {
+      $status = $payload | ConvertFrom-Json -ErrorAction Stop
+    } catch { throw 'Memory Sentry status payload is invalid.' }
+    if ($payload.Contains($token) -or -not $status.memory -or
+        $status.memory.pressureLevel -notin
+          @('scarce', 'normal', 'plentiful') -or
+        $null -eq $status.memory.targets) {
+      throw 'Memory Sentry status payload is invalid.'
+    }
+    $temporary = "$destination.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+      [IO.File]::WriteAllText($temporary, $payload,
+        [Text.UTF8Encoding]::new($false))
+      if (Test-Path -LiteralPath $destination) {
+        [IO.File]::Replace($temporary, $destination, $null)
+      } else {
+        [IO.File]::Move($temporary, $destination)
+      }
+    } catch {
+      Remove-Item -LiteralPath $temporary -Force `
+        -ErrorAction SilentlyContinue
+      throw 'Memory Sentry status snapshot could not be saved.'
+    }
+  } finally {
+    if ($reader) { $reader.Dispose() }
+    if ($response) { $response.Dispose() }
+    $token = $null
+    $settings = $null
+    $request = $null
+  }
 }
 $columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,pressure,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
 
@@ -91,6 +176,19 @@ if ($compression) {
 if ((Test-Path -LiteralPath $Out) -and (Get-Item -LiteralPath $Out).Length -gt 0) {
   $header = Get-Content -LiteralPath $Out -TotalCount 1
   if ($header -ne $columns) { throw "Existing $Out has a different header." }
+}
+$statusStart = $null
+$statusEnd = $null
+$resolvedSettings = $null
+if ($Arm -ne 'A') {
+  $resolvedSettings = Resolve-SettingsPath $SettingsPath
+  $outDirectory = [IO.Path]::GetDirectoryName($Out)
+  $outBase = [IO.Path]::GetFileNameWithoutExtension($Out)
+  $statusStart = Join-Path $outDirectory `
+    "$outBase.$RunId.$Phase.status-start.json"
+  $statusEnd = Join-Path $outDirectory `
+    "$outBase.$RunId.$Phase.status-end.json"
+  Save-StatusSnapshot $resolvedSettings $statusStart
 }
 $writer = [IO.StreamWriter]::new($Out, $true, [Text.UTF8Encoding]::new($false))
 try {
@@ -218,5 +316,9 @@ try {
   }
 } finally {
   $writer.Dispose()
+}
+if ($Arm -ne 'A') {
+  Save-StatusSnapshot $resolvedSettings $statusEnd
+  Write-Host "status snapshots saved to $statusStart and $statusEnd"
 }
 Write-Host "samples appended to $Out"
