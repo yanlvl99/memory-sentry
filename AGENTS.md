@@ -63,6 +63,7 @@ Keep each document to its own purpose; do not duplicate the episode policy acros
 - `docs/TROUBLESHOOTING.md` — symptoms and safe recovery steps.
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
+- `docs/FRONTEND.md` — Custom App layout/accessibility decisions, measured scale and sources.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
 - `docs/SERVER.md` — the server: responsibilities, MemLeash boundary, safety model, installer, status.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.

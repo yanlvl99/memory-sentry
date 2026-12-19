@@ -13,6 +13,7 @@ From the repository root:
 
     cargo test --manifest-path server/Cargo.toml --workspace --locked
     cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
+    npm --prefix app ci --ignore-scripts && npm --prefix app run typecheck && npm --prefix app test && npm --prefix app run build
 
 For the resulting Windows binary, these commands do not apply working-set caps:
 
