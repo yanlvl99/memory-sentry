@@ -702,6 +702,19 @@ export function App(): ReactElement {
       h("p", null, t.intro),
       h("p", null, t.safety),
     ),
+    h(About, {
+      version: status.helper.version,
+      update,
+      checking: checkingUpdate,
+      message: updateMessage,
+      onCheck: () => void checkUpdate(true),
+      onOpenUpdate: () => setScreen("update"),
+      autoCheck: autoUpdateCheck,
+      onAutoCheck: (next: boolean) => {
+        setAutoUpdateCheck(next);
+        store("mss.updateCheck", next ? "1" : "0");
+      },
+    }),
             ),
           )
       : null,
@@ -711,19 +724,6 @@ export function App(): ReactElement {
             Fragment,
           null,
           h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string) => void copyWithFeedback(text) }),
-          h(About, {
-            version: status.helper.version,
-            update,
-            checking: checkingUpdate,
-            message: updateMessage,
-            onCheck: () => void checkUpdate(true),
-            onOpenUpdate: () => setScreen("update"),
-            autoCheck: autoUpdateCheck,
-            onAutoCheck: (next: boolean) => {
-              setAutoUpdateCheck(next);
-              store("mss.updateCheck", next ? "1" : "0");
-            },
-          }),
             ),
           )
       : null,
