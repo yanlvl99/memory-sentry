@@ -52,9 +52,20 @@ on-state of a switch, the status dot and slider fill) and dense desktop
 utilities (44 px role rows, 32 px controls, sentence-case column headers,
 tabular numbers right-aligned in fixed columns).
 
-Three screens share one header: Overview (summary, composition bar and
+Three screens share one header row: Overview (summary, composition bar and
 roles), Settings (background triggers, delay/refresh, safety, About and
 update check) and Diagnostics (measurements, process table, activity).
+The host sidebar already names the app, so the page has no title or version
+of its own: the header row carries only connection state, Copy diagnostics
+and the GitHub issues link above the tabs. Product name, mark and installed
+version appear once, in Settings > About; the update screen names only the
+new version, with the installed one as the comparison datum. Each fact has
+one visible owner per screen - identity in the host, location in the active
+tab, state in the first content line - and copy that merely explains the
+screen (hints under headings, permanent "saved automatically", a summary
+of the sections below) is deleted, not shrunk. State columns speak only for
+the exception: a capped process shows no state text. Tags are static mono
+data without a pill border; pills are controls.
 Limits are set per role or per tag: the Overview table shows each role's
 resident total next to its limit, the expanded panel edits the role limit
 and, on each tagged process row (`#7`, `network`), that tag's own limit,
@@ -66,12 +77,10 @@ pattern Spicetify's Marketplace and Stats use, and the one Marketplace
 moved to after Spotify 1.3.3 removed the topbar wrapper its tabs used to
 portal into. No second sidebar (Spotify already has one), no segmented
 pill as navigation (that is a mode switch), and switching tabs never
-refetches: state stays mounted. The header carries the product mark (its
-own composition bar in a rounded square), the installed version, the
-connection state, Copy diagnostics and the official Octicons
-mark-github glyph (20 px in a circular 32 px target, the host's icon
-button shape at Primer's control size) linking to GitHub issues. There
-is no footer.
+refetches: state stays mounted. The header carries the connection state, Copy diagnostics and the official
+Octicons mark-github glyph (20 px in a circular 32 px target, the host's
+icon button shape at Primer's control size) linking to GitHub issues; tabs
+carry no decorative icons. There is no footer.
 
 When GitHub Releases has a newer version than the installed server, an
 update bar appears under the navigation on every screen and an Update tab
@@ -196,6 +205,19 @@ no trailing cell padding.
 - GitHub Desktop update check in About:
   <https://docs.github.com/en/desktop/installing-and-authenticating-to-github-desktop/updating-github-desktop>
 - Octicons mark-github (MIT): <https://primer.style/foundations/icons>
+- Apple HIG, toolbars (never title with the app name; empty title when
+  redundant): <https://developer.apple.com/design/human-interface-guidelines/toolbars>
+- NN/g, visual hierarchy (three sizes, two large elements, proximity,
+  squint test): <https://www.nngroup.com/articles/visual-hierarchy-ux-definition/>
+- NN/g, informational microcopy (every word earns its place):
+  <https://www.nngroup.com/articles/3-cs-microcopy/>
+- Microsoft app-settings guidelines (About last in Settings, name, icon
+  and version together only there):
+  <https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings>
+- VS Code webview UX guidelines (host owns chrome; do not duplicate it):
+  <https://code.visualstudio.com/api/ux-guidelines/webviews>
+- Design slop / context leakage (copy that explains the product instead of
+  showing state): <https://www.aipatternbook.com/design-slop>
 
 Role rows carry each process tag (`subLabel` from the classification:
 Renderer `#<client-id>` or `ext`, Utility the utility sub-type head such
