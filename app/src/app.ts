@@ -1608,7 +1608,7 @@ function RoleDetail(props: RoleRowProps & {
           "aria-haspopup": "menu",
           onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            props.onMenu(rect.right - 264, rect.bottom, null);
+            props.onMenu(rect.right - 264, rect.bottom + 4, null);
           },
         },
         h(Icon, { name: "kebab-horizontal" }),
@@ -1657,7 +1657,7 @@ function RoleDetail(props: RoleRowProps & {
               "aria-expanded": props.menuPid === process.pid,
               onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
                 const rect = event.currentTarget.getBoundingClientRect();
-                props.onMenu(rect.right - 264, rect.bottom, process);
+                props.onMenu(rect.right - 264, rect.bottom + 4, process);
               },
             },
             h(Icon, { name: "kebab-horizontal" }),
