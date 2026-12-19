@@ -1910,13 +1910,14 @@ function Diagnostics(props: {
         ? t.pressurePlentiful
         : t.pressureNormal;
   const [tableRef, tableOverflow] = useOverflow([shown.length, filter]);
-  const columns: [string, boolean, (target: Target) => string][] = [
-    [t.roleColumn, false, (x) => targetName(x.role, x.subLabel)],
-    ["PID", true, (x) => String(x.pid)],
-    [t.memoryColumn, true, (x) => `${formatMB(residentMB(status, x))} MB`],
-    [t.limitColumn, true, (x) => `${configuredLimit(x)} MB`],
-    [t.cpu, true, (x) => num1(x.cpuPercent, "%")],
-    [t.faultsPerSec, true, (x) => num1(x.pageFaultsPerSec)],
+  // First column is the name; the rest are numeric.
+  const columns: [string, (target: Target) => string][] = [
+    [t.roleColumn, (x) => targetName(x.role, x.subLabel)],
+    ["PID", (x) => String(x.pid)],
+    [t.memoryColumn, (x) => `${formatMB(residentMB(status, x))} MB`],
+    [t.limitColumn, (x) => `${configuredLimit(x)} MB`],
+    [t.cpu, (x) => num1(x.cpuPercent, "%")],
+    [t.faultsPerSec, (x) => num1(x.pageFaultsPerSec)],
   ];
 
   return h(
@@ -2008,8 +2009,8 @@ function Diagnostics(props: {
                     h(
                       "tr",
                       null,
-                      columns.map(([label, num]) =>
-                        h("th", { key: label, scope: "col", className: num ? "mss-num" : undefined }, label),
+                      columns.map(([label], index) =>
+                        h("th", { key: label, scope: "col", className: index ? "mss-num" : undefined }, label),
                       ),
                     ),
                   ),
@@ -2020,8 +2021,8 @@ function Diagnostics(props: {
                       h(
                         "tr",
                         { key: `${target.pid}:${target.creation}` },
-                        columns.map(([label, num, value]) =>
-                          h("td", { key: label, className: num ? "mss-num" : undefined }, value(target)),
+                        columns.map(([label, value], index) =>
+                          h("td", { key: label, className: index ? "mss-num" : undefined }, value(target)),
                         ),
                       ),
                     ),
