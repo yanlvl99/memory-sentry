@@ -337,14 +337,6 @@ mod tests {
     }
 
     #[test]
-    fn foreground_child_process_is_recognized_as_spotify() {
-        let spotify_pids = [42, 84, 126];
-        assert!(spotify_process_is_foreground(Some(84), spotify_pids));
-        assert!(!spotify_process_is_foreground(Some(7), spotify_pids));
-        assert!(!spotify_process_is_foreground(None, spotify_pids));
-    }
-
-    #[test]
     fn renderer_and_utility_sub_labels_disambiguate_same_role_processes() {
         let renderer_a = process_row(1, "spotify.exe --type=renderer --renderer-client-id=7");
         let renderer_b = process_row(2, "spotify.exe --type=renderer --renderer-client-id=3");

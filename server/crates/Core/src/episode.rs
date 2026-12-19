@@ -33,20 +33,8 @@ impl Triggers {
         })
     }
 
-    #[cfg(test)]
-    fn on_minimize(self) -> bool {
-        self.on_minimize
-    }
 
-    #[cfg(test)]
-    fn on_unfocus(self) -> bool {
-        self.on_unfocus
-    }
 
-    #[cfg(test)]
-    fn on_tray(self) -> bool {
-        self.on_tray
-    }
 
     pub fn includes(self, state: WindowState) -> bool {
         match state {
@@ -839,9 +827,7 @@ mod tests {
             triggers: Triggers::new(false, false, true).unwrap(),
             ..Config::default()
         };
-        assert!(!config.triggers.on_minimize());
-        assert!(!config.triggers.on_unfocus());
-        assert!(config.triggers.on_tray());
+        assert_eq!(config.triggers, Triggers::new(false, false, true).unwrap());
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config);
         for window in [WindowState::Minimized, WindowState::VisibleBackground] {

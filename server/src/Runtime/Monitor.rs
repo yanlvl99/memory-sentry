@@ -204,10 +204,8 @@ pub(crate) fn apply_snapshot_result(
 }
 
 pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
-    let is_foreground = spotify_process_is_foreground(
-        memleash::foreground_pid(),
-        state.processes.iter().map(|process| process.info.id.pid),
-    );
+    let is_foreground = memleash::foreground_pid()
+        .is_some_and(|pid| state.processes.iter().any(|process| process.info.id.pid == pid));
     let (current_window_state, label, reason) = observe_window_state(state, is_foreground);
     if current_window_state != state.window_state || label != state.window_state_label {
         let message = format!("Spotify window state: {label} ({reason})");
@@ -308,15 +306,6 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
         .map(|p| p.info.id.into())
         .collect();
     state.samples.retain(|id, _| active.contains(id));
-}
-
-pub(crate) fn spotify_process_is_foreground(
-    foreground_pid: Option<u32>,
-    spotify_process_ids: impl IntoIterator<Item = u32>,
-) -> bool {
-    foreground_pid
-        .map(|pid| spotify_process_ids.into_iter().any(|spotify_pid| spotify_pid == pid))
-        .unwrap_or(false)
 }
 
 pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, ProcessRole)> {
