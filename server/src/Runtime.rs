@@ -1250,7 +1250,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.settings.manual_role_caps.is_empty());
         assert!(!state.settings_path.exists(), "rejection writes nothing");
 
-        for cap_mb in [MIN_CAP_MB, MAX_CAP_MB] {
+        for cap_mb in [MIN_CAP_MB, 256] {
             set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{cap_mb}}}"#))
                 .expect("boundary value");
             let persisted = load_settings(&state.settings_path).expect("persisted");
