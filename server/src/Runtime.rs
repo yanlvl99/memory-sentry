@@ -644,6 +644,29 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
+    fn release_persist_failure_retries_removal() {
+        let base = std::env::temp_dir().join(format!("mss-release-persist-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).expect("base dir");
+        let mut state = build_state(base.clone(), test_settings());
+        // A directory where the backup file belongs makes removal fail.
+        fs::create_dir_all(&state.backup_path).expect("blocking directory");
+        let id = episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 };
+        let mut record = BackupRecord::new(false);
+        record.record_applied_cap(16, false);
+        state.active_caps.insert(id, record);
+        assert!(execute_action(&mut state, episode::Action::Release { id }, &[]).is_err(),
+            "persist failure after release is an error, not success");
+        assert!(state.active_caps.is_empty(), "the release itself happened");
+        assert_eq!(restore_all(&mut state, "test"), (0, 1),
+            "restore with nothing left still reports the failed removal");
+        fs::remove_dir(&state.backup_path).expect("unblock removal");
+        fs::write(&state.backup_path, "stale\n").expect("stale backup file");
+        execute_action(&mut state, episode::Action::Release { id }, &[])
+            .expect("retry releases and persists the removal");
+        assert!(!state.backup_path.exists(), "stale recovery file is gone");
+        let _ = fs::remove_dir_all(base);
+    }
+    #[test]
     fn pass_actions_before_retries() {
         let base = std::env::temp_dir().join(format!("mss-pass-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());

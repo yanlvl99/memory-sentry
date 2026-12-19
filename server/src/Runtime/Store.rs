@@ -386,9 +386,20 @@ pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     if state.active_caps.is_empty() {
-        let _ = fs::remove_file(&state.backup_path);
-        let _ = fs::remove_file(state.backup_path.with_extension("previous"));
-        let _ = fs::remove_file(state.backup_path.with_extension("tsv.tmp"));
+        // A file left behind resurrects released records at startup.
+        for path in [
+            state.backup_path.clone(),
+            state.backup_path.with_extension("previous"),
+            state.backup_path.with_extension("tsv.tmp"),
+        ] {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!("Could not delete {}: {error}", path.display()));
+                }
+            }
+        }
         return Ok(());
     }
     let temp = state.backup_path.with_extension("tsv.tmp");

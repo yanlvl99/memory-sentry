@@ -393,8 +393,13 @@ pub(crate) fn apply_episode_cap(
         }
         Err(error) => {
             rollback(&mut state.active_caps, id, previous.clone());
-            let _ = persist_or_log(state);
-            Err(error)
+            if persist_or_log(state) {
+                Err(error)
+            } else {
+                Err(format!(
+                    "{error}; recovery data could not be updated after rollback"
+                ))
+            }
         }
     }
 }
@@ -468,10 +473,8 @@ fn restore_records(
     ids: Vec<episode::ProcessId>,
     reason: &str,
 ) -> (usize, usize) {
-    if ids.is_empty() {
-        return (0, 0);
-    }
-    // Gone/reused release as success.
+    // Gone/reused release as success. Even with no ids, persist: a retry after
+    // a failed persist still has to delete the stale file.
     let started = std::time::Instant::now();
     let mut restored_or_gone = 0usize;
     let mut failed = 0usize;
@@ -488,7 +491,10 @@ fn restore_records(
             }
         }
     }
-    let _ = persist_or_log(state);
+    if !persist_or_log(state) {
+        // Released in memory, still on disk: count it so the caller retries.
+        failed += 1;
+    }
     state.telemetry.last_restore_duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
     state.telemetry.last_restore_at = Some(iso_now());
     state.telemetry.last_restore_restored = restored_or_gone as u32;
@@ -570,8 +576,14 @@ pub(crate) fn execute_action(
             if state.active_caps.contains_key(&id) {
                 restore_one_record(state, id, "episode policy")
             } else {
-                // Release anyway: a failed persist must not strand it.
-                release_id(id).map(|_| ()).map_err(|error| error.message)
+                // Release anyway, then persist the removal: this is the retry
+                // path when the first release could not update the file.
+                release_id(id).map_err(|error| error.message)?;
+                if persist_or_log(state) {
+                    Ok(())
+                } else {
+                    Err("The cap was released, but recovery data could not be updated.".to_string())
+                }
             }
         }
         episode::Action::ReleaseAll => {
