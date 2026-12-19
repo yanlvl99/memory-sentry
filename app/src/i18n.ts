@@ -95,7 +95,7 @@ const en = {
   refreshValue: "{value} ms",
   lowLimitTitle: "Low limit warning · {role}",
   lowLimitWarning:
-    "The {capMB} MB limit is below the usual automatic limit for this role ({defaultMB} MB) and may cause slowdowns or failures.",
+    "The {capMB} MB limit is below the highest automatic limit among these processes ({defaultMB} MB) and may cause slowdowns or failures.",
   lowLimitReady: "You can apply the limit now.",
   ackLowLimit: "I understand; do not show this warning again.",
   waitBeforeApply: "Wait {seconds}s…",
@@ -268,7 +268,7 @@ const pt: Strings = {
   refreshValue: "{value} ms",
   lowLimitTitle: "Aviso de limite baixo · {role}",
   lowLimitWarning:
-    "O limite de {capMB} MB é menor que o limite automático usual deste papel ({defaultMB} MB) e pode causar lentidão ou falhas.",
+    "O limite de {capMB} MB é menor que o maior limite automático destes processos ({defaultMB} MB) e pode causar lentidão ou falhas.",
   lowLimitReady: "Você já pode aplicar o limite.",
   ackLowLimit: "Entendo; não mostrar mais este aviso.",
   waitBeforeApply: "Aguarde {seconds}s…",

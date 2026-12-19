@@ -291,3 +291,19 @@ export function decodeError(payload: unknown, status: number | null): ApiError {
 export function scopeKey(role: Role, tag?: string): string {
   return tag ? `${role}:${tag}` : role;
 }
+
+/** A role/tag scope can hold distinct automatic defaults (an active audio
+ * session raises one process to the audio floor): report them all, sorted,
+ * instead of whichever process happens to be first. */
+export function limitScope(
+  scope: Target[],
+  tag?: string,
+): { pinned: number | null; inherited: number[] } {
+  const first = scope[0]!;
+  return {
+    pinned: tag ? first.tagManualCapMB : first.roleManualCapMB,
+    inherited: tag && first.roleManualCapMB !== null
+      ? [first.roleManualCapMB]
+      : [...new Set(scope.map((target) => target.defaultCapMB))].sort((a, b) => a - b),
+  };
+}

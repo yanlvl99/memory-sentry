@@ -12,7 +12,7 @@ import {
   trimProcess,
   trimRole,
 } from "./api";
-import { ApiError, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
+import { ApiError, limitScope, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, notify, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { decodeUpdateCache, fetchLatestUpdate, type UpdateInfo } from "./update";
@@ -74,6 +74,9 @@ function shouldCap(status: Status): boolean {
 function configuredLimit(target: Target): number {
   return target.limitMB ?? target.tagManualCapMB ?? target.roleManualCapMB ?? target.defaultCapMB;
 }
+function scopeTargets(targets: Target[], role: Role, tag?: string): Target[] {
+  return targets.filter((x) => x.role === role && (!tag || x.subLabel === tag));
+}
 function targetName(role: Role, subLabel: string | null): string {
   return subLabel ? `${role} ${subLabel}` : role;
 }
@@ -83,12 +86,6 @@ function sumMB(status: Status, targets: Target[]): number {
 function anchorBelow(el: { getBoundingClientRect: () => { right: number; bottom: number; top: number } }): MenuAnchor {
   const rect = el.getBoundingClientRect();
   return { x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true };
-}
-function limitScope(target: Target, tag?: string): { pinned: number | null; inherited: number } {
-  return {
-    pinned: tag ? target.tagManualCapMB : target.roleManualCapMB,
-    inherited: tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB,
-  };
 }
 
 function ExtLink(props: {
@@ -646,7 +643,8 @@ export function App(): ReactElement {
     );
   }
 
-  function commitManual(first: Target, value: string, tag?: string): boolean {
+  function commitManual(scope: Target[], value: string, tag?: string): boolean {
+    const first = scope[0]!;
     const role = first.role;
     const key = scopeKey(role, tag);
     const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
@@ -667,8 +665,11 @@ export function App(): ReactElement {
     setInvalid(key, false);
     setMessage(null);
     if (capMB === currentCap) return true;
-    if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
-      setWarning({ role, tag, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
+    // The warning compares against the scope's highest automatic floor,
+    // so it does not depend on which process opened the menu.
+    const defaultMB = Math.max(...scope.map((x) => x.defaultCapMB));
+    if (capMB < defaultMB && stored("mss.skipLowLimit") !== "1") {
+      setWarning({ role, tag, capMB, defaultMB, previousValue: origin, readyAt: performance.now() + 5000 });
       return true;
     }
     void applyManual(role, capMB, tag);
@@ -794,10 +795,11 @@ export function App(): ReactElement {
           },
           onLimitMenu: (anchor: MenuAnchor, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
-            const { pinned, inherited } = limitScope(target, tag);
+            const { pinned, inherited } = limitScope(
+              scopeTargets(targets, detailEntry.role, tag), tag);
             const key = scopeKey(detailEntry.role, tag);
             origins.current.delete(key);
-            setInput(key, String(pinned ?? inherited));
+            setInput(key, String(pinned ?? Math.max(...inherited)));
             setInvalid(key, false);
             setLimitMenu({
               anchor,
@@ -983,11 +985,12 @@ export function App(): ReactElement {
           if (!target) return null;
           const tag = limitMenu.tag;
           const key = scopeKey(limitMenu.role, tag);
-          const { pinned, inherited } = limitScope(target, tag);
+          const scopeList = scopeTargets(targets, limitMenu.role, tag);
+          const { pinned, inherited } = limitScope(scopeList, tag);
           const inheritedLabel = tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
           const scope = tag ?? t.allRoleProcesses;
           const invalid = manualInvalid[key] ?? false;
-          const value = manualInputs[key] ?? (pinned !== null ? String(pinned) : String(inherited));
+          const value = manualInputs[key] ?? String(pinned ?? Math.max(...inherited));
           const choice = (checked: boolean, label: string, onClick: () => void, extra?: ReactElement): ReactElement =>
             h(
               "button",
@@ -1006,7 +1009,7 @@ export function App(): ReactElement {
               setInvalid(key, true);
               return;
             }
-            if (commitManual(target, value, tag)) closeMenu();
+            if (commitManual(scopeList, value, tag)) closeMenu();
           };
           return h(
             MenuShell,
@@ -1022,7 +1025,7 @@ export function App(): ReactElement {
                 choice(pinned === null && !limitMenu.custom, inheritedLabel, () => {
                   if (pinned !== null) void clearManual(limitMenu.role, tag);
                   closeMenu();
-                }, h("span", { className: "mss-num mss-muted" }, `${inherited} MB`)),
+                }, h("span", { className: "mss-num mss-muted" }, `${inherited.join(" / ")} MB`)),
                 choice(pinned !== null || limitMenu.custom, t.customLimit,
                   () => setLimitMenu({ ...limitMenu, custom: true })),
               ),
@@ -1648,8 +1651,8 @@ function RoleDetail(props: RoleRowProps & {
       props.onMenu({ x: event.clientX, y: event.clientY }, target);
     };
   const limitButton = (target: Target, tag?: string): ReactElement => {
-    const { pinned, inherited } = limitScope(target, tag);
-    const valueMB = pinned ?? inherited;
+    const { pinned, inherited } = limitScope(scopeTargets(props.processes, props.role, tag), tag);
+    const valueMB = pinned !== null ? String(pinned) : inherited.join(" / ");
     const sourceText = pinned !== null ? t.manual : tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
     const label = tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role });
     return h(

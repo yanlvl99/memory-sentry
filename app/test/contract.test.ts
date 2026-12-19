@@ -12,6 +12,7 @@ import {
   decodeConfigResponse,
   decodeError,
   decodeStatus,
+  limitScope,
 } from "../src/contract";
 import { notify } from "../src/react";
 import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
@@ -429,4 +430,19 @@ test("a future or infinite cache timestamp is rejected, not fresh forever", () =
   );
   assert.equal(decodeUpdateCache(cache(now), "1.0.0", "x64", now), null);
   assert.equal(decodeUpdateCache(null, "0.9.0", "x64", now), null);
+});
+
+test("a scope aggregates its distinct automatic defaults", () => {
+  const status = decodeStatus(fixture("status.json"));
+  const renderer = status.memory.targets[2]!;
+  // Same role, one process on the audio floor: both defaults, sorted,
+  // whichever process comes first.
+  const audio = { ...renderer, pid: 9999, defaultCapMB: 46 };
+  const plain = { ...renderer, pid: 8888, tagManualCapMB: null, roleManualCapMB: null };
+  assert.deepEqual(limitScope([plain, audio]), { pinned: null, inherited: [32, 46] });
+  assert.deepEqual(limitScope([audio, plain]), { pinned: null, inherited: [32, 46] });
+  // A tag scope inherits the role limit when one is set, else the defaults.
+  const rolePinned = { ...plain, roleManualCapMB: 40 };
+  assert.deepEqual(limitScope([rolePinned, audio], "#7"), { pinned: null, inherited: [40] });
+  assert.deepEqual(limitScope([renderer], "#7"), { pinned: 40, inherited: [32] });
 });

@@ -45,6 +45,9 @@ Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says
 Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
 limit) first, then the processes by tag. Each limit button names its source ("Automatic", "From
 role", or "Manual" plus the MB) and opens a menu with the inherited choice and "Custom limit".
+A scope whose processes carry distinct automatic defaults (an active audio session raises one
+to the audio floor) shows them all, joined with " / "; the low-limit warning compares against
+the highest automatic floor in the scope, whichever process opened the menu.
 Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
 in the right-click / ⋯ menu. Hovering or focusing a segment shows that process in a tooltip;
 right-clicking it, or pressing ContextMenu / Shift+F10, opens the process menu. Tooltip and menu
