@@ -393,6 +393,18 @@
 .mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-state-on { color: color-mix(in srgb, #ffffff 82%, transparent); }
 .mss-state-warn { color: var(--mss-warn); }
+/* Process tag (subLabel: network, #7, ext): 12/16 type on the 4px scale,
+   pill radius like the other small controls. */
+.mss-subtag {
+  padding: 2px 8px;
+  border: 1px solid var(--mss-border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--mss-muted);
+  white-space: nowrap;
+}
 .mss-process { min-height: 36px; padding: 2px 0; font-size: 14px; line-height: 20px; }
 .mss-process-pid {
   grid-area: name;

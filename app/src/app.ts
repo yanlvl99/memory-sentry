@@ -1298,6 +1298,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const pinned = first.manualCapMB !== null;
   const state = roleState(props.processes);
+  const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const inputId = `mss-limit-${props.role}`;
   const controlsDisabled = !props.editable || props.busy;
   // The limit column shows the cap actually in force (scarce floor, audio
@@ -1326,6 +1327,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
           style: { background: ROLE_COLORS[props.role] },
         }),
         h("span", null, roleLabel(props.role)),
+        tags.map((tag) => h("span", { className: "mss-subtag", key: tag }, tag)),
         props.processes.length > 1
           ? h("span", { className: "mss-muted" }, fmt(t.processCount, { count: props.processes.length }))
           : null,
@@ -1432,7 +1434,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                 "span",
                 { className: "mss-process-pid" },
                 h("span", { className: "mss-num" }, String(process.pid)),
-                process.subLabel ? h("span", { className: "mss-muted" }, process.subLabel) : null,
+                process.subLabel ? h("span", { className: "mss-subtag" }, process.subLabel) : null,
                 props.debug && process.cpuPercent !== null
                   ? h(
                       "span",
