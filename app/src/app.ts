@@ -322,6 +322,12 @@ export function App(): ReactElement {
     if (expandedRole) document.getElementById("mss-detail-back")?.focus();
   }, [expandedRole]);
 
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const config: Config | null = status?.config ?? null;
 
   useEffect(() => {
@@ -490,9 +496,9 @@ export function App(): ReactElement {
       const updated = await action();
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      setMessage({ text: done(updated), error: false });
+      setNotice({ text: done(updated), error: false });
     } catch (err) {
-      setMessage({ text: errorText(err), error: true });
+      setNotice({ text: errorText(err), error: true });
     } finally {
       setBusy(false);
     }
@@ -566,11 +572,22 @@ export function App(): ReactElement {
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
     connection,
+    enabled: status?.config.enabled,
     screen: effectiveScreen,
     updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
   });
-  const noticeBanner = notice ? banner(notice.text, notice.error ? "error" : "") : null;
+  const noticeBanner = notice
+    ? h("div", {
+        className: `mss-toast${notice.error ? " mss-toast-error" : ""}`,
+        role: notice.error ? "alert" : "status",
+      },
+        h("span", { className: "mss-toast-icon", "aria-hidden": "true" },
+          notice.error ? "!" : h(Icon, { name: "check" })),
+        h("span", { className: "mss-toast-text" }, notice.text),
+        h("button", { type: "button", className: "mss-toast-close", "aria-label": t.dismiss,
+          onClick: () => setNotice(null) }, "×"))
+    : null;
   const panel = (...content: ReactNode[]): ReactElement =>
     h(
       "div",
@@ -716,11 +733,9 @@ export function App(): ReactElement {
         onChange: (value: string) => void setMode(value === "enabled"),
       }),
     ) : null,
-    !detailEntry && !config.enabled
-      ? banner(
-          cappedCount === 1 ? t.disabledRestoringOne : cappedCount ? fmt(t.disabledRestoring, { count: cappedCount }) : t.disabledNote,
-          "warn",
-        )
+    !detailEntry && !config.enabled && cappedCount
+      ? h("p", { className: "mss-disabled-note", role: "status" },
+          cappedCount === 1 ? t.disabledRestoringOne : fmt(t.disabledRestoring, { count: cappedCount }))
       : null,
     !detailEntry && targets.length && totalMB > 0
       ? h(
@@ -1118,6 +1133,7 @@ const NAV: { screen: Screen; label: string }[] = [
 
 function Header(props: {
   connection: Connection;
+  enabled?: boolean | undefined;
   screen: Screen;
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
@@ -1136,8 +1152,10 @@ function Header(props: {
     addEventListener("resize", checkNav);
     return () => removeEventListener("resize", checkNav);
   }, [props.screen, props.updateAvailable]);
-  const label = { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
-  const tone = props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
+  const label = props.connection === "online" && props.enabled === false
+    ? t.disabled
+    : { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
+  const tone = label === t.disabled ? "disabled" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
     "header",
     { className: "mss-header" },

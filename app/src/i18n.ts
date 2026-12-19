@@ -36,8 +36,7 @@ const en = {
   modeLabel: "Memory mode",
   enabled: "Enabled",
   disabled: "Disabled",
-  disabledNote:
-    "Memory Sentry is off; limits are released and none will be applied.",
+  dismiss: "Dismiss",
   disabledRestoringOne:
     "Memory Sentry is off and still releasing the limit on 1 process; no new limits will be applied.",
   disabledRestoring:
@@ -205,8 +204,7 @@ const pt: Strings = {
   modeLabel: "Modo de memória",
   enabled: "Ativado",
   disabled: "Desativado",
-  disabledNote:
-    "O Memory Sentry está desativado; os limites foram liberados e nenhum novo limite será aplicado.",
+  dismiss: "Fechar",
   disabledRestoringOne:
     "O Memory Sentry está desativado e ainda liberando o limite de 1 processo; nenhum novo limite será aplicado.",
   disabledRestoring:
