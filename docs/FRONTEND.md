@@ -133,7 +133,7 @@ segmented mode or green-tinted chips (white selected, like the host;
 unselected trigger chips are the host's filter-chip surface - white text
 on `#2a2a2a`, 14.4:1 - because muted text on the page background read as
 disabled, and the last active trigger is never dimmed; the three toggles
-are content-sized Material 3 filter chips - 32 px tall, 16 px side padding,
+are equal filter chips - 32 px tall, 12 px side padding,
 8 px gap, label centred, no check glyph, fill alone carrying the state -
 because filling the control column made each chip 213.3 px wide for a
 ~84 px label), no
@@ -157,7 +157,7 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Type | 12/16, 14/20, 20/28, 24/32, 28/36 total | Fluent 2 type ramp (caption/body/title/large title); Spotify text sits at 14, titles 20-24. No 13 px anywhere |
 | Page | 920 px content, 968 px max-width incl. 24 px inline padding | Spotify content inset; settings column |
 | Controls | 32 px fields/chips/segmented, 36 px buttons | Fluent/Primer/Carbon default field height; Spotify pill button |
-| Table rows | 44 px role, 36 px process, header 32 px, About 44 px | Desktop data-table density (44-48 px rows) |
+| Table rows | 45 px role pitch, 49 px detail pitch, header 32 px, About 44 px | Desktop data-table density (44-48 px rows) |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch, 50% icon/dot | Fluent radius ramp; Spotify pill buttons, 8 px cards |
 | Slider | 76 px end labels, 88 px value, shared track | Longest value "60 segundos" measures 85.6 px at 600 14px, so 88 is the next 4 px step; end labels fit 76 at 12px; tracks align |
@@ -169,7 +169,6 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Limit value / submenu | 220x36 px value button filling the 220 px limit column; 264 px menu, 40 px choices, 16 px check slot, 76 px field | Primer action-menu geometry (16 px leading visual, check for selection); field width from the existing input; menu fits "Limite personalizado…" plus value at 14/20 |
 | Detail rows | 49 px pitch (48 content + 1 hairline), breadcrumb 32 px, title 24/32 | Carbon list density raised one step; the 36 px button centres at (48-36)/2 = 6 px, on integer pixels |
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Spotify topbar icon shape; Octicons mark-github |
-| Update bar | 48 px min-height, 8/16 px padding, 8 px radius, 8 px dot | WinUI InfoBar geometry; Spotify panel radius; update dot as in Spotify/VS Code/PowerToys |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
 
 ### Grid arithmetic
@@ -181,9 +180,12 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   is 16, so content = viewport - 32 (448 at 480, 288 at 320).
 - Header: 16 top padding + 40 tab = 56, hairline under the tab underline.
   Tab text inset 12, gap 8; at or below 560 px inset 4 and gap 2, because
-  the pt-BR strip with the Update tab is wider than 448 at full padding
-  and tabs scroll rather than wrap. GitHub button 32x32 at the right edge,
-  centre on the same x as the 32 px chevron/kebab column below it.
+  the pt-BR strip with the Update tab is wider than 448 at full padding.
+  The strip is flex 1 with min-width 0 so it scrolls instead of pushing
+  the GitHub button to a second line at 320, and the active tab is
+  scrolled into view. GitHub button 32x32 at the right edge, centre on
+  the same x as the 32 px chevron/kebab column below it, centre y 36 =
+  tab centre (actions margined 4: 16 + 4 + 16).
 - Summary: 24 top + label 20 + 4 + total 36 + 8 + meta 20 + 16 bottom =
   128. The mode switch is 36 tall (32 segment + 2*2 padding) in two equal
   1fr segments; its top margin is 24 so its centre, 24 + 18 = 42, equals
@@ -204,17 +206,20 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   Slider track = 656 - 76 - 76 - 88 - 3*8 = 392; narrow track =
   content - 88 - 8 (352 at 480, 192 at 320).
 - Switch 40x24, knob 18, inset 3: travel = 40 - 18 - 2*3 = 16.
-- About rows pitch 45 = 44 + 1; content at most 32, padding 4, so
-  32 + 8 + 1 = 41 < 44 and single-line rows are all exactly 44.
+- About rows are 44 with the hairline as the top border of the next row
+  (pitch 44); content at most 32, padding 4, so 32 + 8 + 1 = 41 < 44 and
+  single-line rows are all exactly 44. One axis 20 from the row top:
+  label/text padded 6, 32 controls flush, 24 switch margined 4.
 - Diagnostics fields: 4 columns, (920 - 3*24)/4 = 212 each, pitch 236;
   field height 16 + 4 + 20 = 40. Table pitch 33 = 32 + 1, cell padding
   8 vertical, 16 right except last column 0; column shares sum to 100%.
   Filter 352 wide (224 basis) on the 4 px grid; the empty status span is
   display:none so it cannot eat the 16 gap and shorten the filter.
 - Menus 264 wide, anchored right edge to the trigger's right edge, 4 below
-  it. Inside: 8 menu padding + 8 item padding + 16 check slot + 8 gap =
-  40, the text column every head, choice, custom field and hint starts on.
-  Choice pitch 40, item pitch 32.
+  it, closing on resize. Limit submenu text column: 1 border + 8 menu
+  padding + 8 item padding + 16 check slot + 8 gap = 41 from the menu
+  edge, where head, choice, custom field and hint all start. Process
+  menu text column: 1 + 4 + 12 = 17. Choice pitch 40, item pitch 32.
 - Update notes viewport 264 = 32 padding + 9*24 lines + 16 of the tenth
   line showing as the scroll affordance. Dialog 440 max, 24 padding,
   content 392; checkbox 18 centred on the 20 line by (20-18)/2 = 1 margin.
@@ -223,20 +228,27 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   would fall under ~300 beside the fixed 388 of resident/limit/chevron/
   gaps), settings stack at 699 (control column under ~400 starves the
   slider track), compact header at 560 (pt-BR tab strip wider than the
-  content column at full padding).
+  content column at full padding), mode switch margin drops at 400
+  (summary wraps: mode 184 + label block + 24 gap no longer fits).
+  Diagnostics table drops CPU/Faults columns at 767 so the remaining
+  four fit 288 with wrapping headers. Hairlines are 1 px borders inside
+  the pitches above (role 45 = 44 + 1, detail 49 = 48 + 1, settings
+  row 79 = 78 + 1, table 33 = 32 + 1); role rows bleed 8 px each side
+  for the hover surface and pad 8 back onto the grid, the back button
+  bleeds 4 and the About link button 8 the same way.
 
 
 Alignment is measured on the rendered mock, not eyeballed: page content
 fills the 920 px column, header, summary, bar, table and settings sharing
-the same left and right edges, Resident/State/Limit columns at the same x
-in header, role rows and expanded process rows (the expanded panel bleeds
-16 px each side and pads 16 px back onto the grid), 44 px role and About
-rows, 36 px process rows and buttons, 24 px composition bar, 32 px
-chips/inputs/segmented controls and 40x24 switches. The diagnostics table
-is a labelled scroll region with edge shadows, a caption, numeric PID and
-no trailing cell padding.
+the same left and right edges, Resident/Limit columns at the same x in
+header, role rows and detail rows, 45 px role pitch, 49 px detail pitch,
+36 px buttons, 24 px composition bar, 32 px chips/inputs and 40x24
+switches. The diagnostics table is a labelled scroll region with edge
+shadows, a caption, numeric PID and no trailing cell padding.
 
-- Targets are at least 32 px tall, focus is a visible 2 px outline (never
+- Targets are at least 32 px tall except the switch and composition
+  segments at 24 (the switch label row and the role row beside the bar
+  carry the larger target), focus is a visible 2 px outline (never
   clipped by the composition bar), sliders and inputs carry labels and
   `aria-describedby` descriptions, and `prefers-reduced-motion` disables
   the spinner and transitions (WCAG 2.2 AA target size, focus visible and
