@@ -1,6 +1,7 @@
 {
   "name": "memory-sentry-custom-app",
   "private": true,
+  "license": "MPL-2.0",
   "version": "0.0.0",
   "description": "Memory Sentry Spicetify Custom App (TypeScript source, bundled to index.js)",
   "scripts": {

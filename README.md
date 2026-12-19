@@ -121,4 +121,4 @@ See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testi
 
 ## License
 
-Memory Sentry is licensed under [GPL-3.0](LICENSE).
+Memory Sentry is licensed under [MPL-2.0](LICENSE). Releases published before this change remain under the license they shipped with.

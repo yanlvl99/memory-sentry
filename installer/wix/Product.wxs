@@ -28,10 +28,10 @@
 
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- Show the real GPL-3.0 license (generated from LICENSE) in the setup End-User License
+    <!-- Show the real MPL-2.0 license (generated from LICENSE) in the setup End-User License
          Agreement dialog. Without WixUILicenseRtf the WiX UI falls back to a placeholder
          "Lorem ipsum" text, which is not our license. -->
-    <WixVariable Id="WixUILicenseRtf" Value="license-gpl3.rtf" />
+    <WixVariable Id="WixUILicenseRtf" Value="license-mpl2.rtf" />
 
     <!-- Program files: %LOCALAPPDATA%\Programs\MemorySentryForSpicetify -->
     <StandardDirectory Id="LocalAppDataFolder">
