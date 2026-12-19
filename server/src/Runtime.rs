@@ -1631,7 +1631,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let before = memleash::inspect(me).expect("inspect").working_set_mb;
         assert!(trim_manual(&mut state, TrimTarget::Process(episode_id(me))).is_ok());
         let after = memleash::inspect(me).expect("inspect").working_set_mb;
-        assert!(after < before - 16.0, "trim freed pages: {before} -> {after}");
+        assert!(after < before - 16.0, "trim lowered resident pages: {before} -> {after}");
         assert_eq!(blob[0], 1);
         assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
         // Role trim reaches the same descendant (fake renderer removed first).
