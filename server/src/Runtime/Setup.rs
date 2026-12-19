@@ -499,8 +499,8 @@ pub fn prepare_upgrade() -> Result<(), String> {
     let backup_path = data.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
     let mut failures = Vec::new();
-    for record in &records {
-        if let Err(error) = release_record(record) {
+    for id in records.keys() {
+        if let Err(error) = release_id(*id) {
             failures.push(error.message);
         }
     }
@@ -677,11 +677,11 @@ pub fn restore_limits_command() -> Result<(), String> {
     let backup_path = base.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
     let mut failed = Vec::new();
-    for record in &records {
-        match release_record(record) {
-            Ok(ReleaseOutcome::Released) => println!("Released PID {}", record.pid),
+    for id in records.keys() {
+        match release_id(*id) {
+            Ok(ReleaseOutcome::Released) => println!("Released PID {}", id.pid),
             Ok(ReleaseOutcome::ProcessGone | ReleaseOutcome::PidReused) => {
-                println!("Skipped exited/reused PID {}", record.pid)
+                println!("Skipped exited/reused PID {}", id.pid)
             }
             Err(error) => failed.push(error.message),
         }

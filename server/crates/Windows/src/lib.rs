@@ -64,10 +64,6 @@ extern "system" {
     fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
 }
 
-fn last_error() -> u32 {
-    unsafe { GetLastError() }
-}
-
 /// Detached children must not inherit installer pipes.
 pub fn detach_stdio_from_children() {
     const STD_OUTPUT_HANDLE: i32 = -11;
@@ -218,9 +214,9 @@ pub fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
     unsafe { SetLastError(0); }
     let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
     if handle.is_null() {
-        return Err(format!("Could not create single-instance mutex (Win32 error {}).", last_error()));
+        return Err(format!("Could not create single-instance mutex (Win32 error {}).", unsafe { GetLastError() }));
     }
-    if last_error() == 183 {
+    if unsafe { GetLastError() } == 183 {
         unsafe { CloseHandle(handle); }
         return Err("Memory Sentry is already running for this Windows session.".to_string());
     }

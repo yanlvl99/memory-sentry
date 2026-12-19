@@ -153,15 +153,16 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
 }
 
 /// Identity pins from older files drop on load.
-pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
+pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<ProcessRole, u32> {
     parse_json_string_array(text, "manualRoleCaps")
         .unwrap_or_default()
         .into_iter()
         .filter_map(|entry| {
             let (role, raw) = entry.rsplit_once(':')?;
             let cap = raw.parse::<u32>().ok()?;
-            (ProcessRole::from_label(role).is_some() && (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
-                .then(|| (role.to_string(), cap))
+            ProcessRole::from_label(role)
+                .filter(|_| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
+                .map(|role| (role, cap))
         })
         .collect()
 }
@@ -233,7 +234,7 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
     let manual_role_caps = settings
         .manual_role_caps
         .iter()
-        .map(|(role, value)| json_quote(&format!("{role}:{value}")))
+        .map(|(role, value)| json_quote(&format!("{}:{value}", role.label())))
         .collect::<Vec<_>>()
         .join(", ");
     let contents = format!(
@@ -338,13 +339,13 @@ pub(crate) fn rotate_log_if_large(path: &Path) {
     }
 }
 
-pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
+pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, BackupRecord> {
     let candidates = [
         path.to_path_buf(),
         path.with_extension("previous"),
         path.with_extension("tsv.tmp"),
     ];
-    let mut records = BTreeMap::<(u32, u64), BackupRecord>::new();
+    let mut records = BTreeMap::new();
     for candidate in candidates {
         let Ok(raw) = fs::read_to_string(&candidate) else {
             continue;
@@ -368,16 +369,16 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
             if pid == 0 || creation == 0 {
                 continue;
             }
-            let record = BackupRecord {
-                pid,
-                creation,
-                applied_maximum_mb: applied.parse::<u32>().ok(),
-                manual: manual == "manual",
-            };
-            records.insert((pid, creation), record);
+            records.insert(
+                episode::ProcessId { pid, creation_time: creation },
+                BackupRecord {
+                    applied_maximum_mb: applied.parse::<u32>().ok(),
+                    manual: manual == "manual",
+                },
+            );
         }
     }
-    records.into_values().collect()
+    records
 }
 
 pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
@@ -392,12 +393,12 @@ pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
     }
     let temp = state.backup_path.with_extension("tsv.tmp");
     let mut contents = format!("{RECOVERY_HEADER}\n");
-    for r in state.active_caps.values() {
+    for (id, r) in &state.active_caps {
         // Empty role/time columns keep the v2 shape readable by older builds.
         contents.push_str(&format!(
             "{}\t{}\t\t{}\t\t{}\n",
-            r.pid,
-            r.creation,
+            id.pid,
+            id.creation_time,
             r.applied_maximum_mb
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
@@ -455,7 +456,7 @@ mod tests {
         assert_eq!(settings.port, 39001);
         assert_eq!(settings.token, "a".repeat(32));
         assert!(!settings.enabled);
-        assert_eq!(settings.manual_role_caps.get("Audio"), Some(&36));
+        assert_eq!(settings.manual_role_caps.get(&ProcessRole::Audio), Some(&36));
         // Unreadable file: defaults carrying the replacement token.
         let missing = settings_for_setup(&dir.join("missing.json"), || Ok("b".repeat(32)))
             .expect("defaults");
@@ -476,9 +477,9 @@ mod tests {
         .expect("v1 file");
         let records = load_backup_file(&v1);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].pid, 42);
-        assert_eq!(records[0].applied_maximum_mb, Some(36));
-        assert!(records[0].manual);
+        let record = &records[&episode::ProcessId { pid: 42, creation_time: 100 }];
+        assert_eq!(record.applied_maximum_mb, Some(36));
+        assert!(record.manual);
 
         // v2: the original-limit columns are gone.
         let v2 = dir.join("v2.tsv");
@@ -489,9 +490,9 @@ mod tests {
         .expect("v2 file");
         let records = load_backup_file(&v2);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].pid, 43);
-        assert_eq!(records[0].applied_maximum_mb, Some(28));
-        assert!(!records[0].manual);
+        let record = &records[&episode::ProcessId { pid: 43, creation_time: 200 }];
+        assert_eq!(record.applied_maximum_mb, Some(28));
+        assert!(!record.manual);
 
         let _ = fs::remove_dir_all(dir);
     }

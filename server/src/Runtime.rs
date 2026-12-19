@@ -56,20 +56,18 @@ pub(crate) struct Settings {
     optimize_when_background: bool,
     optimize_when_minimized: bool,
     optimize_when_hidden: bool,
-    manual_role_caps: BTreeMap<String, u32>,
+    manual_role_caps: BTreeMap<ProcessRole, u32>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct BackupRecord {
-    pid: u32,
-    creation: u64,
     applied_maximum_mb: Option<u32>,
     manual: bool,
 }
 
 impl BackupRecord {
-    fn new(pid: u32, creation: u64, manual: bool) -> Self {
-        Self { pid, creation, applied_maximum_mb: None, manual }
+    fn new(manual: bool) -> Self {
+        Self { applied_maximum_mb: None, manual }
     }
 
     fn record_applied_cap(&mut self, cap_mb: u32, manual: bool) {
@@ -91,22 +89,30 @@ pub(crate) struct ReleaseError {
 }
 
 // Identity conversion lives here; Core stays MemLeash-free.
-pub(crate) fn episode_id(pid: u32, creation_time: u64) -> episode::ProcessId {
-    episode::ProcessId { pid, creation_time }
+pub(crate) fn episode_id(id: memleash::ProcessId) -> episode::ProcessId {
+    episode::ProcessId { pid: id.pid, creation_time: id.creation_time }
+}
+
+/// Restore a map entry after a failed write or apply.
+pub(crate) fn rollback<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, previous: Option<V>) {
+    match previous {
+        Some(previous) => { map.insert(key, previous); }
+        None => { map.remove(&key); }
+    }
 }
 
 pub(crate) fn memleash_id(id: episode::ProcessId) -> memleash::ProcessId {
     memleash::ProcessId { pid: id.pid, creation_time: id.creation_time }
 }
 
-pub(crate) fn release_record(record: &BackupRecord) -> Result<ReleaseOutcome, ReleaseError> {
-    match memleash::release(memleash_id(episode_id(record.pid, record.creation))) {
+pub(crate) fn release_id(id: episode::ProcessId) -> Result<ReleaseOutcome, ReleaseError> {
+    match memleash::release(memleash_id(id)) {
         Ok(()) => Ok(ReleaseOutcome::Released),
         Err(memleash::Error::ProcessGone { .. }) => Ok(ReleaseOutcome::ProcessGone),
         Err(memleash::Error::PidReused { .. }) => Ok(ReleaseOutcome::PidReused),
         Err(error) => Err(ReleaseError {
             access_denied: error.is_access_denied(),
-            message: format!("Could not release PID {}: {error}", record.pid),
+            message: format!("Could not release PID {}: {error}", id.pid),
         }),
     }
 }
@@ -157,15 +163,13 @@ pub(crate) struct AppState {
     snapshot_ok: bool,
     root_pid: Option<u32>,
     window_state: episode::WindowState,
-    /// API/log label for `window_state`; the string lives only at that edge.
-    window_state_label: &'static str,
     window_state_reason: String,
     hidden_since_ms: u64,
     client_foreground: bool,
     client_state_at_ms: u64,
     last_memory_sample_at_ms: u64,
     last_status_request_ms: u64,
-    active_caps: BTreeMap<u32, BackupRecord>,
+    active_caps: BTreeMap<episode::ProcessId, BackupRecord>,
     policy: episode::Policy,
     pending_actions: Vec<(episode::Action, u64)>,
     samples: BTreeMap<episode::ProcessId, Sample>,
@@ -281,7 +285,6 @@ mod tests {
     fn capped_episode_state(base: &std::path::Path) -> AppState {
         let mut state = build_state(base.to_path_buf(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.window_state_label = "minimized";
         state.root_pid = Some(1);
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
@@ -294,9 +297,9 @@ mod tests {
             maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         }
         for pid in [1, 2] {
-            let mut record = BackupRecord::new(pid, 100, false);
+            let mut record = BackupRecord::new(false);
             record.record_applied_cap(16, false);
-            state.active_caps.insert(pid, record);
+            state.active_caps.insert(episode::ProcessId { pid, creation_time: 100 }, record);
         }
         state.snapshot_captured_at_ms = now_ms();
         state
@@ -374,7 +377,7 @@ mod tests {
             r#"{"manualRoleCaps":["Renderer:40","Renderer:#7:80","Audio:512","Main:3","Unknown:40"]}"#,
         );
         assert_eq!(caps.len(), 1);
-        assert_eq!(caps.get("Renderer"), Some(&40));
+        assert_eq!(caps.get(&ProcessRole::Renderer), Some(&40));
         let mut settings = test_settings();
         settings.manual_role_caps = caps;
         let config = episode_config(&settings);
@@ -404,14 +407,11 @@ mod tests {
 
     #[test]
     fn updating_caps_keeps_the_record_identity() {
-        let mut record = BackupRecord::new(42, 100, false);
-
+        let mut record = BackupRecord::new(false);
         record.record_applied_cap(36, false);
-        record.record_applied_cap(64, false);
-
-        assert_eq!(record.pid, 42);
-        assert_eq!(record.creation, 100);
+        record.record_applied_cap(64, true);
         assert_eq!(record.applied_maximum_mb, Some(64));
+        assert!(record.manual);
     }
 
     #[test]
@@ -440,15 +440,12 @@ mod tests {
     #[test]
     fn episode_config_manual_caps() {
         let mut settings = test_settings();
-        settings.manual_role_caps = BTreeMap::from([
-            ("Helper".to_string(), 44),
-            ("Unknown".to_string(), 40),
-        ]);
+        settings.manual_role_caps = BTreeMap::from([(ProcessRole::Helper, 44)]);
         let mut expected = episode::Config::default();
         expected = expected.with_manual_cap(ProcessRole::Helper, Some(44));
         assert_eq!(episode_config(&settings), expected);
         settings.manual_role_caps =
-            BTreeMap::from([("Renderer".to_string(), 999), ("GPU".to_string(), 1)]);
+            BTreeMap::from([(ProcessRole::Renderer, 999), (ProcessRole::Gpu, 1)]);
         let mut expected = episode::Config::default();
         expected = expected.with_manual_cap(ProcessRole::Renderer, Some(MAX_CAP_MB));
         expected = expected.with_manual_cap(ProcessRole::Gpu, Some(MIN_CAP_MB));
@@ -592,7 +589,7 @@ mod tests {
         execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
-        assert_eq!(state.active_caps[&me.pid].applied_maximum_mb, Some(64));
+        assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
         assert!(!state.recent_events.back().unwrap().message.contains("one-time trim"));
         execute_action(&mut state, episode::Action::TrimAndCap { id, cap_mb: 64 }, &targets)
             .expect("trim then cap");
@@ -629,12 +626,12 @@ mod tests {
         }
         assert_eq!(state.policy.desired_cap(renderer.id), Some(16));
         for pid in [4, u32::MAX - 3] {
-            let mut record = BackupRecord::new(pid, 100, false);
+            let mut record = BackupRecord::new(false);
             record.record_applied_cap(16, false);
-            state.active_caps.insert(pid, record);
+            state.active_caps.insert(episode::ProcessId { pid, creation_time: 100 }, record);
         }
         assert_eq!(restore_undesired(&mut state, "test"), (1, 0));
-        assert!(state.active_caps.contains_key(&4), "desired record stands");
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }), "desired record stands");
         assert_eq!(state.active_caps.len(), 1, "released record is removed");
         state.policy.observe(episode::Observation {
             now_ms: 20_000,
@@ -643,7 +640,7 @@ mod tests {
             processes: &[renderer],
         });
         assert_eq!(restore_undesired(&mut state, "test"), (0, 1));
-        assert!(state.active_caps.contains_key(&4), "failed release keeps its record");
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }), "failed release keeps its record");
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -662,9 +659,9 @@ mod tests {
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         assert!(state.pending_actions.is_empty());
         assert!(state.last_action.is_none());
-        let mut denied = BackupRecord::new(4, 100, false);
+        let mut denied = BackupRecord::new(false);
         denied.record_applied_cap(16, false);
-        state.active_caps.insert(4, denied);
+        state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         state.pending_actions.push((episode::Action::ReleaseAll, 20_000));
         state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
@@ -751,9 +748,9 @@ mod tests {
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
 
         for pid in [u32::MAX - 3, 4] {
-            let mut record = BackupRecord::new(pid, 100, false);
+            let mut record = BackupRecord::new(false);
             record.record_applied_cap(16, false);
-            state.active_caps.insert(pid, record);
+            state.active_caps.insert(episode::ProcessId { pid, creation_time: 100 }, record);
         }
         let (status, _, _) = api_action(&mut state, r#"{"action":"shutdown"}"#);
         assert_eq!(status, 409);
@@ -770,7 +767,7 @@ mod tests {
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
-        state.settings.manual_role_caps.insert("Renderer".to_string(), 40);
+        state.settings.manual_role_caps.insert(ProcessRole::Renderer, 40);
         state.snapshot_captured_at_ms = 21_500;
         maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
         let failures = &state.last_action.as_ref().expect("manual pass").failures;
@@ -908,26 +905,26 @@ mod tests {
         let targets: Vec<episode::Process> = Vec::new();
         let run = |state: &mut AppState, action| execute_action(state, action, &targets);
         let denied_id = episode::ProcessId { pid: 4, creation_time: 100 };
-        let mut denied = BackupRecord::new(4, 100, false);
+        let mut denied = BackupRecord::new(false);
         denied.record_applied_cap(16, false);
-        state.active_caps.insert(4, denied);
+        state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         assert!(run(&mut state, episode::Action::Release { id: denied_id }).is_err());
-        assert!(state.active_caps.contains_key(&4));
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }));
         let error = run(&mut state, episode::Action::ReleaseAll)
             .expect_err("failed release-all is an error, so it is retried");
         assert!(error.contains("could not be released"), "{error}");
-        assert!(state.active_caps.contains_key(&4));
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }));
         state.active_caps.clear();
         let gone_id = episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 };
-        let mut gone = BackupRecord::new(gone_id.pid, 100, false);
+        let mut gone = BackupRecord::new(false);
         gone.record_applied_cap(16, false);
-        state.active_caps.insert(gone_id.pid, gone);
+        state.active_caps.insert(gone_id, gone);
         run(&mut state, episode::Action::ReleaseAll).expect("gone releases");
         assert!(state.active_caps.is_empty());
         run(&mut state, episode::Action::Release { id: gone_id }).expect("no-record gone");
-        let mut other = BackupRecord::new(std::process::id(), 999, false);
+        let mut other = BackupRecord::new(false);
         other.record_applied_cap(16, false);
-        state.active_caps.insert(std::process::id(), other);
+        state.active_caps.insert(episode::ProcessId { pid: std::process::id(), creation_time: 999 }, other);
         run(
             &mut state,
             episode::Action::Release {
@@ -935,18 +932,18 @@ mod tests {
             },
         )
         .expect("reused pid is success");
-        assert!(state.active_caps.contains_key(&std::process::id()));
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: std::process::id(), creation_time: 999 }));
         let _ = fs::remove_dir_all(base);
     }
 
     #[test]
-    fn release_record_outcomes() {
-        let gone = BackupRecord::new(u32::MAX - 3, 100, false);
-        assert_eq!(release_record(&gone).ok(), Some(ReleaseOutcome::ProcessGone));
-        let reused = BackupRecord::new(std::process::id(), 1, false);
-        assert_eq!(release_record(&reused).ok(), Some(ReleaseOutcome::PidReused));
-        let denied = BackupRecord::new(4, 100, false);
-        let error = release_record(&denied).err().expect("system process denies release");
+    fn release_id_outcomes() {
+        let gone = episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 };
+        assert_eq!(release_id(gone).ok(), Some(ReleaseOutcome::ProcessGone));
+        let reused = episode::ProcessId { pid: std::process::id(), creation_time: 1 };
+        assert_eq!(release_id(reused).ok(), Some(ReleaseOutcome::PidReused));
+        let denied = episode::ProcessId { pid: 4, creation_time: 100 };
+        let error = release_id(denied).err().expect("system process denies release");
         assert!(error.access_denied, "{}", error.message);
     }
 
@@ -955,28 +952,24 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-pin-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
-        let mut previous = BackupRecord::new(7, 100, false);
+        let mut previous = BackupRecord::new(false);
         previous.record_applied_cap(16, false);
-        state.active_caps.insert(7, previous);
+        state.active_caps.insert(fake, previous);
         assert!(persist_or_log(&mut state));
         assert!(apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 8, true).is_err());
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
-        assert_eq!(load_backup_file(&state.backup_path)[0].applied_maximum_mb, Some(16));
+        assert_eq!(state.active_caps[&fake].applied_maximum_mb, Some(16));
+        assert_eq!(load_backup_file(&state.backup_path)[&fake].applied_maximum_mb, Some(16));
 
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
         let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
-        let mut stale = BackupRecord::new(me.pid, 999, false);
+        let mut stale = BackupRecord::new(false);
         stale.record_applied_cap(16, false);
-        state.active_caps.insert(me.pid, stale);
+        state.active_caps.insert(episode::ProcessId { pid: me.pid, creation_time: 999 }, stale);
         apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, true).expect("trim and cap");
-        assert_eq!(state.active_caps[&me.pid].creation, me.creation_time);
-        assert_eq!(state.active_caps[&me.pid].applied_maximum_mb, Some(64));
-        assert!(load_backup_file(&state.backup_path)
-            .iter()
-            .any(|record| record.pid == me.pid && record.applied_maximum_mb == Some(64)));
+        assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
+        assert_eq!(load_backup_file(&state.backup_path)[&id].applied_maximum_mb, Some(64));
         apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, false).expect("cap only");
-        let own = state.active_caps[&me.pid].clone();
-        restore_one_record(&mut state, &own, "test cleanup").expect("own cap releases again");
+        restore_one_record(&mut state, id, "test cleanup").expect("own cap releases again");
 
         let blocker = base.join("blocker");
         fs::write(&blocker, "file").expect("blocker file");
@@ -984,7 +977,7 @@ mod tests {
         let error = apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 20, false)
             .expect_err("persist failure stops before the pin");
         assert!(error.contains("could not be saved"), "{error}");
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
+        assert_eq!(state.active_caps[&fake].applied_maximum_mb, Some(16));
 
         let _ = fs::remove_dir_all(base);
     }
@@ -1073,9 +1066,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         ));
         let settings = test_settings();
         let mut state = build_state(base.clone(), settings);
-        let mut denied = BackupRecord::new(4, 100, false);
+        let mut denied = BackupRecord::new(false);
         denied.record_applied_cap(16, false);
-        state.active_caps.insert(4, denied);
+        state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         update_config(&mut state, r#"{"enabled":false}"#)
             .expect("plugin should disable");
         assert!(
@@ -1086,7 +1079,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             "disable queues a release retry for the failed record: {:?}",
             state.pending_actions
         );
-        assert!(state.active_caps.contains_key(&4));
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }));
         update_config(&mut state, r#"{"enabled":false}"#)
             .expect("already disabled stays disabled");
         assert_eq!(state.pending_actions.len(), 1);
@@ -1110,10 +1103,10 @@ accept_snapshot(&mut state, Vec::new(), now);
         ));
         let mut settings = test_settings();
         settings.enabled = false;
-        settings.manual_role_caps.insert("Renderer".to_string(), 52);
+        settings.manual_role_caps.insert(ProcessRole::Renderer, 52);
         write_settings(&path, &settings).expect("settings should be written");
         let loaded = load_settings(&path).expect("settings should load");
-        assert_eq!(loaded.manual_role_caps.get("Renderer"), Some(&52));
+        assert_eq!(loaded.manual_role_caps.get(&ProcessRole::Renderer), Some(&52));
         assert!(!loaded.enabled);
         let _ = fs::remove_file(path);
     }
@@ -1161,13 +1154,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut dead = scanned(u32::MAX - 3, Some("spotify.exe"));
         dead.info.id.creation_time = 5;
         dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
-        state.samples.insert(episode_id(u32::MAX - 3, 5), Sample { cpu_percent: Some(9.0), page_faults_delta: Some(3), page_faults_per_sec: Some(1.5), ..Sample::default() });
+        state.samples.insert(episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }, Sample { cpu_percent: Some(9.0), page_faults_delta: Some(3), page_faults_per_sec: Some(1.5), ..Sample::default() });
         state.processes = vec![dead];
         state.root_pid = Some(u32::MAX - 3);
         state.last_status_request_ms = now + 4_000;
         monitor_pass(&mut state, now + 4_000);
         assert!(state.processes[0].metrics.is_none(), "inspect error clears metrics");
-        let sample = state.samples[&episode_id(u32::MAX - 3, 5)];
+        let sample = state.samples[&episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }];
         assert_eq!((sample.cpu_percent, sample.page_faults_delta, sample.page_faults_per_sec), (None, None, None));
     }
     #[test]
@@ -1265,7 +1258,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{cap_mb}}}"#))
                 .expect("boundary value");
             let persisted = load_settings(&state.settings_path).expect("persisted");
-            assert_eq!(persisted.manual_role_caps.get("Renderer"), Some(&cap_mb));
+            assert_eq!(persisted.manual_role_caps.get(&ProcessRole::Renderer), Some(&cap_mb));
         }
 
         let _ = fs::remove_dir_all(base);
@@ -1282,9 +1275,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         let good_path = state.settings_path.clone();
         state.settings_path = blocker.join("settings.json");
         assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":40}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&MAX_CAP_MB));
+        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&MAX_CAP_MB));
         assert!(set_manual_cap(&mut state, r#"{"role":"GPU","capMB":40}"#).is_err());
-        assert!(!state.settings.manual_role_caps.contains_key("GPU"));
+        assert!(!state.settings.manual_role_caps.contains_key(&ProcessRole::Gpu));
         state.settings_path = good_path;
 
         let before = fs::read_to_string(&state.settings_path).expect("settings file");
@@ -1292,18 +1285,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(fs::read_to_string(&state.settings_path).unwrap(), before);
         state.settings_path = blocker.join("settings.json");
         assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&MAX_CAP_MB));
+        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&MAX_CAP_MB));
         state.settings_path = base.join("settings.json");
         clear_manual_cap(&mut state, r#"{"identity":"Renderer"}"#).expect("clearing a set role");
         assert!(state.settings.manual_role_caps.is_empty());
         let persisted = load_settings(&state.settings_path).expect("persisted");
         assert!(persisted.manual_role_caps.is_empty());
 
-        state.settings.manual_role_caps.insert("Renderer".to_string(), 40);
+        state.settings.manual_role_caps.insert(ProcessRole::Renderer, 40);
         state.settings.enabled = false;
         assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":52}"#).is_err());
         assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&40));
+        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1315,9 +1308,9 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#,
         );
         assert_eq!(status, 200);
-        assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&40));
+        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
         let persisted = load_settings(&state.settings_path).expect("set should persist");
-        assert_eq!(persisted.manual_role_caps.get("Renderer"), Some(&40));
+        assert_eq!(persisted.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
         let (status, _, _) = api_action(
             &mut state,
             r#"{"action":"clearManualCap","role":"Renderer"}"#,
@@ -1387,15 +1380,17 @@ accept_snapshot(&mut state, Vec::new(), now);
         let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.root_pid = Some(1);
-        let (window, label, _) = observe_window_state(&mut state, false);
-        assert_eq!((window, label), (episode::WindowState::Unknown, "not-running"));
+        let (window, _) = observe_window_state(&mut state, false);
+        state.window_state = window;
+        assert_eq!((window, window_state_label(&state)), (episode::WindowState::Unknown, "not-running"));
         assert_eq!(state.root_pid, None);
         state.processes = vec![
             scanned(u32::MAX - 3, Some("spotify.exe")),
             scanned(u32::MAX - 7, Some("spotify.exe --type=utility")),
         ];
-        let (window, label, _) = observe_window_state(&mut state, false);
-        assert_eq!((window, label), (episode::WindowState::Unknown, "window-not-found"));
+        let (window, _) = observe_window_state(&mut state, false);
+        state.window_state = window;
+        assert_eq!((window, window_state_label(&state)), (episode::WindowState::Unknown, "window-not-found"));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1420,7 +1415,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.last_error.is_empty());
         assert!(!monitor_pass(&mut state, 10_000));
         assert_eq!(state.window_state, episode::WindowState::Unknown);
-        assert_eq!(state.window_state_label, "window-not-found");
+        assert_eq!(window_state_label(&state), "window-not-found");
         assert_eq!(state.last_memory_sample_at_ms, 10_000);
         state.shutdown_requested = true;
         assert!(monitor_pass(&mut state, 10_500));
@@ -1435,9 +1430,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut state = build_state(base.clone(), test_settings());
         startup_recovery(&mut state, 1_000);
         assert!(state.pending_actions.is_empty());
-        let mut denied = BackupRecord::new(4, 100, false);
+        let mut denied = BackupRecord::new(false);
         denied.record_applied_cap(16, false);
-        state.active_caps.insert(4, denied);
+        state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         startup_recovery(&mut state, 2_000);
         assert_eq!(
             state.pending_actions,
@@ -1445,18 +1440,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         );
         state.pending_actions.clear();
         state.active_caps.clear();
-        let mut gone = BackupRecord::new(u32::MAX - 3, 100, false);
+        let mut gone = BackupRecord::new(false);
         gone.record_applied_cap(16, false);
-        state.active_caps.insert(u32::MAX - 3, gone);
+        state.active_caps.insert(episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 }, gone);
         startup_recovery(&mut state, 3_000);
         assert!(state.pending_actions.is_empty());
         assert!(state.active_caps.is_empty());
 
-        let mut denied = BackupRecord::new(4, 100, false);
+        let mut denied = BackupRecord::new(false);
         denied.record_applied_cap(16, false);
-        state.active_caps.insert(4, denied);
+        state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         shutdown_recovery(&mut state);
-        assert!(state.active_caps.contains_key(&4));
+        assert!(state.active_caps.contains_key(&episode::ProcessId { pid: 4, creation_time: 100 }));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1522,7 +1517,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         state
             .settings
             .manual_role_caps
-            .insert("Renderer".to_string(), 40);
+            .insert(ProcessRole::Renderer, 40);
         state.snapshot_captured_at_ms = now_ms();
         let now = state.snapshot_captured_at_ms;
         maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
@@ -1548,13 +1543,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         state
             .settings
             .manual_role_caps
-            .insert("Renderer".to_string(), 40);
+            .insert(ProcessRole::Renderer, 40);
         let mut utility = scanned(3, Some("spotify.exe --type=utility"));
         utility.info.parent_pid = 1;
         state.processes.push(utility);
-        let mut recycled = BackupRecord::new(3, 999, false);
+        let mut recycled = BackupRecord::new(false);
         recycled.record_applied_cap(8, false);
-        state.active_caps.insert(3, recycled);
+        state.active_caps.insert(episode::ProcessId { pid: 3, creation_time: 999 }, recycled);
 
         let payload = status_payload(&state);
         assert!(
@@ -1565,7 +1560,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#), "main: {payload}");
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
-        assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && payload.contains(r#""errorCode":-1"#), "unmeasured: {payload}");
+        assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
         state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
         let payload = status_payload(&state);
@@ -1577,7 +1572,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.telemetry.page_faults_per_second = Some(4.5);
         state.telemetry.sample_interval_ms = Some(2_000);
         let payload = status_payload(&state);
-        assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#) && payload.contains(r#""errorCode":0"#), "measured: {payload}");
+        assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#), "measured: {payload}");
         assert!(payload.contains(r#""pageFaultDelta":9,"pageFaultsPerSecond":4.500,"sampleIntervalMs":2000"#), "telemetry: {payload}");
         let _ = fs::remove_dir_all(base);
     }

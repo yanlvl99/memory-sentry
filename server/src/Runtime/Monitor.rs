@@ -51,7 +51,6 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         snapshot_ok: false,
         root_pid: None,
         window_state: episode::WindowState::Unknown,
-        window_state_label: "not-detected",
         window_state_reason: "startup".to_string(),
         hidden_since_ms: 0,
         client_foreground: false,
@@ -89,9 +88,7 @@ pub fn run_monitor() -> Result<(), String> {
     };
     let _instance = windows::acquire_single_instance()?;
     let mut state = build_state(base.clone(), settings);
-    for record in load_backup_file(&state.backup_path) {
-        state.active_caps.insert(record.pid, record);
-    }
+    state.active_caps = load_backup_file(&state.backup_path);
     startup_recovery(&mut state, now_ms());
     let pid_file = base.join("helper.pid");
     let _ = fs::write(&pid_file, std::process::id().to_string());
@@ -205,12 +202,15 @@ pub(crate) fn apply_snapshot_result(
 pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     let is_foreground = memleash::foreground_pid()
         .is_some_and(|pid| state.processes.iter().any(|process| process.info.id.pid == pid));
-    let (current_window_state, label, reason) = observe_window_state(state, is_foreground);
-    if current_window_state != state.window_state || label != state.window_state_label {
-        let message = format!("Spotify window state: {label} ({reason})");
+    let (current_window_state, reason) = observe_window_state(state, is_foreground);
+    if current_window_state != state.window_state || reason != state.window_state_reason {
         state.window_state = current_window_state;
-        state.window_state_label = label;
         state.window_state_reason = reason;
+        let message = format!(
+            "Spotify window state: {} ({})",
+            window_state_label(state),
+            state.window_state_reason
+        );
         log_event(state, message, "info");
     }
     let watched = now.saturating_sub(state.last_status_request_ms) < WATCH_STALE_MS;
@@ -253,7 +253,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
                 Err(_) => process.metrics = None,
             }
         }
-        let id = episode_id(process.info.id.pid, process.info.id.creation_time);
+        let id = episode_id(process.info.id);
         let Some(metrics) = process.metrics else {
             if let Some(sample) = state.samples.get_mut(&id) {
                 sample.cpu_percent = None;
@@ -300,7 +300,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
     let active: BTreeSet<episode::ProcessId> = state
         .processes
         .iter()
-        .map(|p| episode_id(p.info.id.pid, p.info.id.creation_time))
+        .map(|p| episode_id(p.info.id))
         .collect();
     state.samples.retain(|id, _| active.contains(id));
 }
@@ -342,28 +342,30 @@ pub(crate) fn apply_episode_cap(
     cap_mb: u32,
     trim_first: bool,
 ) -> Result<(), String> {
-    let previous = state
+    let previous = state.active_caps.get(&id).cloned();
+    let stale: Vec<episode::ProcessId> = state
         .active_caps
-        .get(&id.pid)
-        .filter(|record| record.creation == id.creation_time)
-        .cloned();
-    if state.active_caps.contains_key(&id.pid) && previous.is_none() {
+        .keys()
+        .filter(|key| key.pid == id.pid && **key != id)
+        .copied()
+        .collect();
+    if !stale.is_empty() {
         // Recycled PID: never touch the new process.
-        state.active_caps.remove(&id.pid);
+        for key in stale {
+            state.active_caps.remove(&key);
+        }
         if !persist_or_log(state) {
             return Err(
                 "Could not clear stale recovery data; no memory limit was changed.".to_string(),
             );
         }
     }
-    let manual = state.settings.manual_role_caps.contains_key(role.label());
-    let mut record = previous
-        .clone()
-        .unwrap_or_else(|| BackupRecord::new(id.pid, id.creation_time, manual));
+    let manual = state.settings.manual_role_caps.contains_key(&role);
+    let mut record = previous.clone().unwrap_or_else(|| BackupRecord::new(manual));
     record.record_applied_cap(cap_mb, manual);
-    state.active_caps.insert(id.pid, record);
+    state.active_caps.insert(id, record);
     if !persist_or_log(state) {
-        restore_previous_record(state, id.pid, previous);
+        rollback(&mut state.active_caps, id, previous.clone());
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
     match memleash::pin_working_set(memleash_id(id), cap_mb, trim_first)
@@ -389,63 +391,53 @@ pub(crate) fn apply_episode_cap(
             Ok(())
         }
         Err(error) => {
-            restore_previous_record(state, id.pid, previous);
+            rollback(&mut state.active_caps, id, previous.clone());
             let _ = persist_or_log(state);
             Err(error)
         }
     }
 }
 
-fn restore_previous_record(state: &mut AppState, pid: u32, previous: Option<BackupRecord>) {
-    match previous {
-        Some(previous) => {
-            state.active_caps.insert(pid, previous);
-        }
-        None => {
-            state.active_caps.remove(&pid);
-        }
-    }
-}
 
 fn release_and_log(
     state: &mut AppState,
-    record: &BackupRecord,
+    id: episode::ProcessId,
     reason: &str,
 ) -> Result<(), ReleaseError> {
-    match release_record(record) {
+    match release_id(id) {
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
                 "Released working-set cap for PID {} ({reason}).",
-                record.pid
+                id.pid
             ),
             "info",
         ),
         Ok(ReleaseOutcome::ProcessGone) => log_event(
             state,
-            format!("Removed recovery for exited PID {} ({reason}).", record.pid),
+            format!("Removed recovery for exited PID {} ({reason}).", id.pid),
             "warn",
         ),
         Ok(ReleaseOutcome::PidReused) => log_event(
             state,
             format!(
                 "PID {} was reused; did not touch the new process ({reason}).",
-                record.pid
+                id.pid
             ),
             "warn",
         ),
         Err(error) => return Err(error),
     }
-    state.active_caps.remove(&record.pid);
+    state.active_caps.remove(&id);
     Ok(())
 }
 
 pub(crate) fn restore_one_record(
     state: &mut AppState,
-    record: &BackupRecord,
+    id: episode::ProcessId,
     reason: &str,
 ) -> Result<(), String> {
-    release_and_log(state, record, reason).map_err(|error| error.message)?;
+    release_and_log(state, id, reason).map_err(|error| error.message)?;
     if !persist_or_log(state) {
         return Err(
             "The cap was released, but recovery data could not be updated.".to_string(),
@@ -456,39 +448,34 @@ pub(crate) fn restore_one_record(
 
 /// Access-denied is failure, or retries drop.
 pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) {
-    let records: Vec<BackupRecord> = state.active_caps.values().cloned().collect();
-    restore_records(state, records, reason)
+    let ids: Vec<episode::ProcessId> = state.active_caps.keys().copied().collect();
+    restore_records(state, ids, reason)
 }
 
 pub(crate) fn restore_undesired(state: &mut AppState, reason: &str) -> (usize, usize) {
-    let records: Vec<BackupRecord> = state
+    let ids: Vec<episode::ProcessId> = state
         .active_caps
-        .values()
-        .filter(|record| {
-            state
-                .policy
-                .desired_cap(episode_id(record.pid, record.creation))
-                .is_none()
-        })
-        .cloned()
+        .keys()
+        .filter(|id| state.policy.desired_cap(**id).is_none())
+        .copied()
         .collect();
-    restore_records(state, records, reason)
+    restore_records(state, ids, reason)
 }
 
 fn restore_records(
     state: &mut AppState,
-    records: Vec<BackupRecord>,
+    ids: Vec<episode::ProcessId>,
     reason: &str,
 ) -> (usize, usize) {
-    if records.is_empty() {
+    if ids.is_empty() {
         return (0, 0);
     }
     // Gone/reused release as success.
     let started = std::time::Instant::now();
     let mut restored_or_gone = 0usize;
     let mut failed = 0usize;
-    for record in records {
-        match release_and_log(state, &record, reason) {
+    for id in ids {
+        match release_and_log(state, id, reason) {
             Ok(()) => restored_or_gone += 1,
             Err(error) => {
                 failed += 1;
@@ -564,10 +551,8 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config.enabled = settings.enabled;
     config.triggers = triggers;
     config.background_delay_ms = (settings.hidden_delay_seconds * 1000.0) as u64;
-    for (label, cap_mb) in &settings.manual_role_caps {
-        if let Some(role) = ProcessRole::from_label(label) {
-            config = config.with_manual_cap(role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
-        }
+    for (role, cap_mb) in &settings.manual_role_caps {
+        config = config.with_manual_cap(*role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
     }
     config
 }
@@ -604,20 +589,11 @@ pub(crate) fn execute_action(
             apply_episode_cap(state, id, role_of(id), cap_mb, false)
         }
         episode::Action::Release { id } => {
-            let record = state
-                .active_caps
-                .get(&id.pid)
-                .filter(|record| record.creation == id.creation_time)
-                .cloned();
-            match record {
-                Some(record) => restore_one_record(state, &record, "episode policy"),
+            if state.active_caps.contains_key(&id) {
+                restore_one_record(state, id, "episode policy")
+            } else {
                 // Release anyway: a failed persist must not strand it.
-                None => {
-                    let record = BackupRecord::new(id.pid, id.creation_time, false);
-                    release_record(&record)
-                        .map(|_| ())
-                        .map_err(|error| error.message)
-                }
+                release_id(id).map(|_| ()).map_err(|error| error.message)
             }
         }
         episode::Action::ReleaseAll => {
@@ -748,7 +724,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             .filter(|process| process.is_audio)
             .filter_map(|process| {
                 ProcessRole::from_label(&process.role).map(|role| episode::Process {
-                    id: episode_id(process.info.id.pid, process.info.id.creation_time),
+                    id: episode_id(process.info.id),
                     role,
                     audio_active: true,
                 })
@@ -760,7 +736,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             descendants(state)
                 .iter()
                 .map(|(process, role)| episode::Process {
-                    id: episode_id(process.info.id.pid, process.info.id.creation_time),
+                    id: episode_id(process.info.id),
                     role: *role,
                     audio_active: process.is_audio,
                 })
@@ -828,16 +804,27 @@ targets.iter().any(|process| process.id == id && !process.audio_active)
     }
 }
 
+/// API/log label, derived from state at the edge.
+pub(crate) fn window_state_label(state: &AppState) -> &'static str {
+    match state.window_state {
+        episode::WindowState::Foreground => "foreground",
+        episode::WindowState::VisibleBackground => "background-visible",
+        episode::WindowState::Minimized => "minimized",
+        episode::WindowState::Tray => "hidden",
+        episode::WindowState::Unknown if state.processes.is_empty() => "not-running",
+        episode::WindowState::Unknown => "window-not-found",
+    }
+}
+
 pub(crate) fn observe_window_state(
     state: &mut AppState,
     is_foreground: bool,
-) -> (episode::WindowState, &'static str, String) {
+) -> (episode::WindowState, String) {
     let pids: Vec<u32> = state.processes.iter().map(|p| p.info.id.pid).collect();
     if pids.is_empty() {
         state.root_pid = None;
         return (
             episode::WindowState::Unknown,
-            "not-running",
             format!("no-processes foreground={is_foreground}"),
         );
     }
@@ -850,26 +837,14 @@ pub(crate) fn observe_window_state(
         .collect();
     let (classified, chosen) =
         memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
-    let (window, label, rule) = match classified {
-        memleash::WindowState::Foreground => {
-            (episode::WindowState::Foreground, "foreground", "foreground-window")
+    let (window, rule) = match classified {
+        memleash::WindowState::Foreground => (episode::WindowState::Foreground, "foreground-window"),
+        memleash::WindowState::BackgroundVisible => {
+            (episode::WindowState::VisibleBackground, "visible-window")
         }
-        memleash::WindowState::BackgroundVisible => (
-            episode::WindowState::VisibleBackground,
-            "background-visible",
-            "visible-window",
-        ),
-        memleash::WindowState::Minimized => {
-            (episode::WindowState::Minimized, "minimized", "iconic-window")
-        }
-        memleash::WindowState::Hidden => {
-            (episode::WindowState::Tray, "hidden", "window-off-screen")
-        }
-        memleash::WindowState::NotFound => (
-            episode::WindowState::Unknown,
-            "window-not-found",
-            "no-titled-window",
-        ),
+        memleash::WindowState::Minimized => (episode::WindowState::Minimized, "iconic-window"),
+        memleash::WindowState::Hidden => (episode::WindowState::Tray, "window-off-screen"),
+        memleash::WindowState::NotFound => (episode::WindowState::Unknown, "no-titled-window"),
     };
     let reason = match &chosen {
         Some(window) => format!(
@@ -881,7 +856,7 @@ pub(crate) fn observe_window_state(
     if let Some(window) = chosen {
         state.root_pid = Some(window.pid);
     }
-    (window, label, reason)
+    (window, reason)
 }
 
 pub(crate) fn start_background_copy() -> Result<(), String> {

@@ -24,13 +24,13 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     // One buffer avoids a String per process.
     let mut targets_buf = String::new();
     for (p, role) in targets.iter() {
-        let record = state.active_caps.get(&p.info.id.pid).filter(|r| r.creation == p.info.id.creation_time);
+        let record = state.active_caps.get(&episode_id(p.info.id));
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
-        let manual_cap = state.settings.manual_role_caps.get(role.label()).copied();
+        let manual_cap = state.settings.manual_role_caps.get(role).copied();
         let sample = state
             .samples
-            .get(&episode_id(p.info.id.pid, p.info.id.creation_time))
+            .get(&episode_id(p.info.id))
             .copied()
             .unwrap_or_default();
         if !targets_buf.is_empty() {
@@ -38,16 +38,14 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
-            json_quote(&p.identity),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
             json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
             json_optional_number(sample.cpu_percent),
             json_optional_u64(sample.page_faults_delta),
             json_optional_number(sample.page_faults_per_sec),
-            if p.metrics.is_none() { -1 } else { 0 },
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
@@ -133,7 +131,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         json_quote(VERSION),
         json_quote(&state.started_at),
         state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
-        json_quote(state.window_state_label),
+        json_quote(window_state_label(state)),
         json_quote(&state.window_state_reason),
         hidden_seconds,
         state.client_foreground,
@@ -325,30 +323,19 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<String, String> {
+fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<ProcessRole, String> {
     if !state.settings.enabled {
         return Err(format!(
             "Enable Memory Sentry before {action} a manual role limit."
         ));
     }
     // Manual limits are per role.
-    let role = parse_json_string(body, "role")
+    parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
-        .filter(|value| ProcessRole::from_label(value).is_some())
-        .ok_or_else(|| "A valid process role is required.".to_string())?;
-    Ok(role)
+        .and_then(|value| ProcessRole::from_label(&value))
+        .ok_or_else(|| "A valid process role is required.".to_string())
 }
 
-fn restore_map_entry(map: &mut BTreeMap<String, u32>, key: String, previous: Option<u32>) {
-    match previous {
-        Some(previous) => {
-            map.insert(key, previous);
-        }
-        None => {
-            map.remove(&key);
-        }
-    }
-}
 
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
     let role = manual_cap_role(state, body, "setting")?;
@@ -360,9 +347,9 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
             "Manual limits must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."
         ));
     }
-    let previous = state.settings.manual_role_caps.insert(role.clone(), cap_mb);
+    let previous = state.settings.manual_role_caps.insert(role, cap_mb);
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
+        rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
     // Pass caps only under a trigger.
@@ -377,7 +364,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
         return Ok(());
     }
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
+        rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
     // Pass acts only under a trigger.

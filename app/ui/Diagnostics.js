@@ -29,7 +29,6 @@ function Diagnostics(props) {
   const matches = (t) => !needle
     || String(t.pid).includes(needle)
     || String(t.role || '').toLowerCase().includes(needle)
-    || String(t.identity || '').toLowerCase().includes(needle)
     || String(t.subLabel || '').toLowerCase().includes(needle);
   const shownTargets = targets.filter(matches);
   const shownEvents = events.filter((e) => severity === 'all' || (e.level || 'info') === severity);
@@ -99,12 +98,10 @@ function Diagnostics(props) {
             open ? h('tr', { className: 'mss-diag-detailrow' },
               h('td', { className: 'mss-diag-detailcell', colSpan: compactCols.length + 1 },
                 h('div', { className: 'mss-diag-detail' },
-                  detailField(tx('colIdentity'), truncMono(t.identity)),
                   detailField(tx('colCreated'), truncMono(t.creation)),
                   detailField(tx('colPin'), t.manualCapMB != null ? `${t.manualCapMB} MB` : '—'),
                   detailField(tx('colFaults'), num(t.pageFaultsDelta)),
-                  detailField(tx('colFaultRate'), t.pageFaultsPerSec == null ? '—' : Number(t.pageFaultsPerSec).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 })),
-                  detailField(tx('colErr'), t.errorCode ? String(t.errorCode) : '—')
+                  detailField(tx('colFaultRate'), t.pageFaultsPerSec == null ? '—' : Number(t.pageFaultsPerSec).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 }))
                 )
               )
             ) : null
