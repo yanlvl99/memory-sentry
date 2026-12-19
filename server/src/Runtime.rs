@@ -1209,15 +1209,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.current_pressure = MemoryPressure::High;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
         assert_eq!(state.current_pressure, MemoryPressure::Low);
-        // Direct watcher mapping: scarce is Low, plentiful is High.
-        let expected = match memleash::MemoryWatcher::new()
-            .and_then(|watcher| watcher.availability())
-        {
-            Ok(memleash::MemoryAvailability::Low) => MemoryPressure::Low,
-            Ok(memleash::MemoryAvailability::High) => MemoryPressure::High,
-            _ => MemoryPressure::Normal,
-        };
-        assert_eq!(memory_pressure(), expected);
+        for (availability, pressure) in [
+            (memleash::MemoryAvailability::Low, MemoryPressure::Low),
+            (memleash::MemoryAvailability::Normal, MemoryPressure::Normal),
+            (memleash::MemoryAvailability::High, MemoryPressure::High),
+        ] {
+            assert_eq!(pressure_of(availability), pressure);
+        }
         let _ = fs::remove_dir_all(base);
     }
 

@@ -502,26 +502,34 @@ fn restore_records(
     (restored_or_gone, failed)
 }
 
-pub(crate) fn memory_pressure() -> MemoryPressure {
-    // Handles live for the process; a failed creation is retried, not cached.
-    static WATCHER: Mutex<Option<memleash::MemoryWatcher>> = Mutex::new(None);
-    let Ok(mut watcher) = WATCHER.lock() else {
-        return MemoryPressure::Normal;
-    };
-    if watcher.is_none() {
-        *watcher = memleash::MemoryWatcher::new().ok();
+pub(crate) fn pressure_of(availability: memleash::MemoryAvailability) -> MemoryPressure {
+    match availability {
+        memleash::MemoryAvailability::Low => MemoryPressure::Low,
+        memleash::MemoryAvailability::High => MemoryPressure::High,
+        memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
     }
-    if let Some(watcher) = watcher.as_ref() {
-        if let Ok(availability) = watcher.availability() {
-            return match availability {
-                memleash::MemoryAvailability::Low => MemoryPressure::Low,
-                memleash::MemoryAvailability::High => MemoryPressure::High,
-                memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
-            };
-        }
+}
+
+pub(crate) fn memory_pressure() -> MemoryPressure {
+    // Handles live for the process; creation failure retries at most every
+    // 30 s instead of being cached forever or hammered every poll.
+    static WATCHER: Mutex<(Option<memleash::MemoryWatcher>, Option<std::time::Instant>)> =
+        Mutex::new((None, None));
+    let mut watcher = WATCHER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if watcher.0.is_none()
+        && watcher
+            .1
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
+    {
+        watcher.1 = Some(std::time::Instant::now());
+        watcher.0 = memleash::MemoryWatcher::new().ok();
     }
     // Watcher failure is Normal; no local thresholds second-guess it.
-    MemoryPressure::Normal
+    watcher
+        .0
+        .as_ref()
+        .and_then(|watcher| watcher.availability().ok())
+        .map_or(MemoryPressure::Normal, pressure_of)
 }
 
 pub(crate) fn snapshot_fresh(state: &AppState, now: u64) -> bool {
