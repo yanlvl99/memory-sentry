@@ -217,7 +217,7 @@ export function decodeConfig(value: unknown, path = "config"): Config {
 }
 
 function capOrNull(value: unknown, path: string, policy: Config["policy"]): number | null {
-  return value === null || value === undefined ? null : intIn(value, path, policy.minMB, policy.maxMB);
+  return value === null ? null : intIn(value, path, policy.minMB, policy.maxMB);
 }
 
 /** Legacy shape is both fields absent; a partial new shape fails closed. */
@@ -227,9 +227,11 @@ function manualCaps(t: Obj, path: string, policy: Config["policy"]): Pick<Target
     return { roleManualCapMB: capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy), tagManualCapMB: null };
   }
   if (t["roleManualCapMB"] === undefined || t["tagManualCapMB"] === undefined) fail(path);
-  if (t["manualCapMB"] !== undefined) capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy);
+  const roleManualCapMB = capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy);
+  if (t["manualCapMB"] !== undefined
+      && capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy) !== roleManualCapMB) fail(path);
   return {
-    roleManualCapMB: capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy),
+    roleManualCapMB,
     tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
   };
 }
@@ -278,7 +280,7 @@ export function decodeStatus(payload: unknown): Status {
         })();
   const rawTargets = arr(memory["targets"], "targets");
   return {
-    legacyServer: rawTargets.some(
+    legacyServer: rawTargets.length === 0 || rawTargets.some(
       (t) => typeof t === "object" && t !== null && !("roleManualCapMB" in (t as Obj)),
     ),
     helper: {
