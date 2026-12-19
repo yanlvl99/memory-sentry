@@ -108,10 +108,11 @@
          App, apply). A failure here is a real setup error, so it stops the transaction. QuietExec is
          used so no console window flashes; the detached server it starts no longer holds the output
          pipe because the server clears its std-handle inherit flag before spawning (see
-         detach_stdio_from_children), so the action returns instead of hanging. The Custom App path is
-         built without a trailing backslash so the closing quote is not escaped in argv parsing. -->
+         detach_stdio_from_children), so the action returns instead of hanging. The dot after
+         [CUSTOMAPPFOLDER] keeps the path from ending in a backslash, which would escape the
+         closing quote in argv parsing. -->
     <SetProperty Id="ConfigureApp"
-                 Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --configure &quot;[CustomAppsFolder]MemorySentryForSpicetify&quot;"
+                 Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --configure &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="ConfigureApp"
                  Sequence="execute" />
     <CustomAction Id="ConfigureApp"
@@ -124,12 +125,14 @@
                  Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --pre-uninstall"
                  Before="PreUninstall"
                  Sequence="execute" />
+    <!-- Return="check": if releasing caps or deregistering fails, uninstall stops and keeps
+         the program and recovery data, as docs/INSTALLATION.md promises. -->
     <CustomAction Id="PreUninstall"
                   BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec"
                   Execute="deferred"
                   Impersonate="yes"
-                  Return="ignore" />
+                  Return="check" />
     <!-- On a true uninstall (never during a MajorUpgrade, where the old product's removal shares
          the folder with the new install) force-remove the program and Custom App folders so stray
          runtime files (e.g. an older build's logs) cannot leave the directories behind. -->
@@ -144,7 +147,7 @@
                   Impersonate="yes"
                   Return="ignore" />
     <SetProperty Id="RemoveCustomAppFolder"
-                 Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[CustomAppsFolder]MemorySentryForSpicetify&quot;"
+                 Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="RemoveCustomAppFolder"
                  Sequence="execute" />
     <CustomAction Id="RemoveCustomAppFolder"
