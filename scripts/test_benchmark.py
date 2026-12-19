@@ -102,6 +102,29 @@ class CollectorSchemaTest(unittest.TestCase):
         header = re.search(r"\$columns = '([^']+)'", text).group(1)
         self.assertEqual(header.split(","), COLUMNS)
 
+    def test_collector_numbers_are_culture_invariant(self):
+        # pt-BR writes 108,9375 for a double; in a comma CSV that is
+        # an extra field. Every numeric cell must go through the
+        # invariant formatter, never bare interpolation.
+        import re
+        text = (Path(__file__).parent / "benchmark-collect.ps1").read_text()
+        self.assertIn("[Globalization.CultureInfo]::InvariantCulture", text)
+        row = text.split("$row = @(", 1)[1].split(") -join ','", 1)[0]
+        for expression in (
+                "$timestamp", "$tick", "$Block", "$Sequence",
+                "$target.Entry.ProcessId", "$creation", "$SweepLevelMb",
+                "$privateWs", "($process.WorkingSet64 / 1MB)",
+                "($process.PrivateMemorySize64 / 1MB)",
+                "$process.TotalProcessorTime.TotalSeconds",
+                "$target.Entry.PageFaults", "$capped",
+                "$memory.AvailableMBytes", "$memory.PagesInputPersec",
+                "$memory.PageReadsPersec"):
+            self.assertIn(f"Format-InvariantNumber {expression}", row)
+            if expression != "$SweepLevelMb":  # also the if-condition
+                self.assertNotRegex(
+                    row, rf"(?<!Format-InvariantNumber )"
+                         rf"{re.escape(expression)}\s*[,)]")
+
 
 
 class IntegrityTest(unittest.TestCase):

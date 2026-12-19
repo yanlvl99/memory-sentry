@@ -47,6 +47,25 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - name: Collector numbers ignore the local culture
+        shell: pwsh
+        run: |
+          [Threading.Thread]::CurrentThread.CurrentCulture =
+            [Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+          $ast = [Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'scripts\benchmark-collect.ps1'),
+            [ref]$null, [ref]$null)
+          $fn = $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+              $node.Name -eq 'Format-InvariantNumber'
+          }, $true)
+          if (-not $fn) { throw 'Format-InvariantNumber not found.' }
+          . ([scriptblock]::Create($fn.Extent.Text))
+          if ((Format-InvariantNumber 108.9375) -ne '108.9375') {
+            throw 'Decimal separator leaked the pt-BR culture into the CSV.'
+          }
+          if ((Format-InvariantNumber '') -ne '') { throw 'Empty cell changed.' }
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build server for Windows x64
