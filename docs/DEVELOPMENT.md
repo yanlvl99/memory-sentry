@@ -24,14 +24,14 @@ The OS check must be run on a Windows 10/11 desktop edition. GitHub-hosted Windo
 
 ## Testing layers and what each proves
 
-Every change lands with an assertion at the layer it lives in, and each layer proves only its own thing:
+Test each change at the layer it lives in. Each layer proves only its own thing:
 
 1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the [episode policy](SERVER.md#current-behavior).
-2. **Runtime helper tests** prove the server-side pure functions that a corrupted input would reach (settings JSON booleans and numbers, log rotation, local API request-trust helpers). Win32 side effects stay out of these tests for the same reason the OS check exists: CI is Windows Server.
-3. **CI** combines the layers above across x64 and ARM64, and additionally proves both installers build. Green CI means the package builds and the policy is correct; it never proves live behavior on Spotify.
+2. **Runtime helper tests** cover the pure server functions bad input can reach (settings parsing, log rotation, API trust checks). Win32 side effects stay out: CI runs on Windows Server, which the product rejects.
+3. **CI** runs the above on x64 and ARM64 and builds both installers. Green CI means the package builds and the policy is correct. It never proves live behaviour on Spotify.
 4. **Real-machine validation** is manual and stays required before a stable call: playback continuity, cap restore, upgrade and uninstall on a real Windows 10/11 desktop (see `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
 
-This split is deliberate: behavior automatable without Windows desktop semantics belongs in layers 1-3, and everything that can only be learned from a running Spotify is documented as a manual step instead of faked with mocks of the Win32 surface.
+Anything that needs a running Spotify is a manual step, not a mock of Win32.
 
 ## Build the setup program
 
@@ -52,7 +52,7 @@ The script builds the release binary (pass `-SkipBuild` to reuse the last build)
 
 The server is implemented in Rust; the Custom App is TypeScript bundled to one JavaScript file served to Spotify.
 
-- app/src/: TypeScript Custom App (contract decoder, API client, typed English/Brazilian Portuguese strings, UI), bundled by app/build.mjs into app/index.js; see [FRONTEND.md](FRONTEND.md).
+- app/src/: TypeScript Custom App (response decoder, API client, typed English/Brazilian Portuguese strings, UI), bundled by app/build.mjs into app/index.js; see [FRONTEND.md](FRONTEND.md).
 - server/crates/Core/src/lib.rs plus episode.rs: platform-independent episode policy and unit tests.
 - server/crates/Windows/src/lib.rs: the Win32 pieces that stay local — Windows version gate, arch check, token generation and per-user single-instance lock. Process discovery and classification (including the installer's `find_by_name` enumeration, `image_path` match and identity-revalidated `terminate`), command lines, memory counters, working-set caps, trims, fixed-limit pinning, release to the Windows defaults, window enumeration and classification, foreground and audio-session detection, and system memory/pressure readings come from the MemLeash library, pinned by commit in `server/Cargo.toml`.
 - server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the episode monitor. The Spotify profile is MemLeash's Chromium preset, classification only, in Monitor.rs.

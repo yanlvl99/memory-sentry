@@ -116,7 +116,6 @@ See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testi
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Benchmarking Guide](docs/BENCHMARKING.md)
 - [Development Guide](docs/DEVELOPMENT.md)
-- [Frontend](docs/FRONTEND.md)
 - [Privacy Policy](PRIVACY.md)
 - [Security Policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

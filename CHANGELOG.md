@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Dashboard rebuilt in TypeScript with a versioned local API contract (v1, typed errors, shared Rust/TypeScript fixtures), a single bundled `index.js` built into the MSI, clearer hierarchy with an always-visible GitHub issues contact and redacted copy-diagnostic, and explicit loading/offline/incompatible states. Triggers and floors are unchanged; manual cap selection grew per-tag limits and manual trim.
+- Dashboard rewritten in TypeScript and bundled into the MSI as one `index.js`. Overview, Settings and Diagnostics screens, per-tag limits, manual trim, a redacted copy-diagnostic for bug reports, and clear loading, offline and version-mismatch states. If the dashboard and server come from different versions, it says so instead of half-working.
 
 - Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in every selected trigger state, including visible-but-unfocused and plentiful memory, with lower floors under scarcity (housekeeping first), active audio capped at 46 MB (36 MB under scarcity), full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB; no automatic cap passes 46 MB).
 - Manual limits are per role or per process tag (4-256 MB, a tag limit wins over the role limit) and only set the cap value when a selected trigger applies; processes are identified by tag, with the PID and a manual trim (one process or a whole role, frees resident pages only, no cap, no trigger) in the process menu. At least one trigger always stays selected.

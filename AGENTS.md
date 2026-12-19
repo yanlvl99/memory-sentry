@@ -1,15 +1,14 @@
 # AGENTS.md
 
-Stable project knowledge for anyone (human or agent) working on Memory Sentry. This file records
-what does not change often. Do not use it for temporary state: current release-candidate numbers,
-open issues, in-progress checklists, or benchmark readings belong elsewhere.
+Notes for anyone working on Memory Sentry. Keep only what stays true for a while here; release
+numbers, open issues and benchmark readings belong elsewhere.
 
 ## What Memory Sentry is
 
-An open-source utility that reduces Spotify Desktop's resident RAM while it runs in the background;
-the episode policy lives in `docs/SERVER.md` and is not repeated elsewhere. It manages the **resident
-working set** only; it does not decommit memory or reduce committed memory. The project is
-experimental.
+An open-source utility that lowers Spotify Desktop's resident RAM while it runs in the background.
+How it decides when to limit is in `docs/SERVER.md`; do not repeat it elsewhere. It manages the
+**resident working set** only — it does not decommit memory or reduce committed memory. The project
+is experimental.
 
 ## Architecture
 
@@ -17,9 +16,9 @@ Two parts, never conflated:
 
 - **Spicetify Custom App** (`app/`): the TypeScript dashboard rendered inside Spotify, bundled by
   esbuild into a single `index.js` (zero runtime dependencies; React comes from the Spicetify host).
-  Source under `app/src/` (contract decoder, API client, typed i18n, UI); see `docs/FRONTEND.md`.
-  It talks to the server over the versioned loopback HTTP API (contract v2, shared fixtures in
-  `contract/fixtures/`).
+  Source under `app/src/` (response decoder, API client, typed i18n, UI); see `docs/FRONTEND.md`.
+  It talks to the server over a versioned loopback HTTP API; sample payloads live in
+  `contract/fixtures/`.
 - **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the Windows
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent episode policy and unit tests. No
@@ -56,14 +55,14 @@ Packaging: `scripts/build-package.ps1`. Safe, non-mutating binary checks: `--ver
 
 ## Documentation responsibilities
 
-Keep each document to its own purpose; do not duplicate the episode policy across files.
+Each document has one job. Do not copy the limiting rules into several files.
 
 - `README.md` — landing page: what it is, trade-off, requirements, install pointer, doc index.
 - `docs/INSTALLATION.md` — install, upgrade, repair, uninstall, data/log retention.
 - `docs/TROUBLESHOOTING.md` — symptoms and safe recovery steps.
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
-- `docs/FRONTEND.md` — Custom App layout/accessibility decisions, measured scale and sources.
+- `docs/FRONTEND.md` — Custom App layout, accessibility, measured scale and sources.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
 - `docs/SERVER.md` — the server: responsibilities, MemLeash boundary, safety model, installer, status.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.
@@ -74,16 +73,15 @@ Keep each document to its own purpose; do not duplicate the episode policy acros
 - Project docs are written in English. Portuguese exists only as runtime UI localization in
   `app/src/i18n.ts`; do not add translated docs.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
-- Write like a developer explaining their own software: direct, accurate, active voice, no marketing
-  filler, no decorative emojis or badges, no invented quotes or numbers.
+- Write plainly, like a developer explaining their own software. No marketing filler, no decorative
+  emojis or badges, no invented quotes or numbers.
 - Keep memory terminology precise: working set, private working set, commit size, page faults and
   pagefile I/O are distinct. Never describe a lower working set as memory freed, deleted or swapped.
 
 ## Source of truth and evidence
 
-The current implementation, its tests and its configuration are the source of truth — not older docs,
-previous changelog entries, or assumptions. Before stating a technical claim, trace it to the actual
-execution path (a function existing does not mean it runs).
+Trust the current code, its tests and its configuration over older docs or assumptions. Before
+claiming something works, trace the actual execution path — a function existing does not mean it runs.
 
 Never conflate these categories:
 
@@ -93,11 +91,9 @@ Never conflate these categories:
 4. Behavior verified on real Windows desktop systems.
 5. Behavior officially supported for users.
 
-Do not invent features, compatibility, performance results or security guarantees. CI (Linux/Windows
-Rust policy tests, and Windows x64/ARM64 build + MSI packaging) proves the
-package builds and the pure policy is correct; it is not an end-to-end Spotify desktop test. Real
-Windows desktop validation of playback, restoration, upgrade and uninstall is still required before
-calling a release stable.
+Do not invent features, compatibility, performance results or security guarantees. CI proves the
+package builds and the pure policy is correct; it is not a test against real Spotify. Playback,
+restore, upgrade and uninstall still need a real Windows desktop before a release is called stable.
 
 ## When behavior changes
 
