@@ -362,6 +362,7 @@ export function App(): ReactElement {
     const origin = origins.current.get(role) ?? String(first.manualCapMB ?? first.defaultCapMB);
     origins.current.delete(role);
     if (!value.trim()) {
+      setMessage(null);
       setManualInputs((prev) => ({ ...prev, [role]: origin }));
       setManualInvalid((prev) => ({ ...prev, [role]: false }));
       return;
@@ -376,6 +377,7 @@ export function App(): ReactElement {
       return;
     }
     setManualInvalid((prev) => ({ ...prev, [role]: false }));
+    setMessage(null);
     if (capMB === first.manualCapMB) return;
     if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
       setWarning({ role, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
@@ -1867,7 +1869,9 @@ function WarningDialog(props: {
   const [remember, setRemember] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
+    // Capture before moving focus, or the opener is the dialog itself.
     const opener = document.activeElement as HTMLElement | null;
+    document.getElementById("mss-wcancel")?.focus();
     const update = (): void =>
       setSeconds(Math.max(0, Math.ceil((props.warning.readyAt - performance.now()) / 1000)));
     update();
@@ -1896,7 +1900,8 @@ function WarningDialog(props: {
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("keydown", onKey, true);
-      opener?.focus?.();
+      // After the dialog node is removed, or focus drops to <body>.
+      window.setTimeout(() => opener?.focus?.(), 0);
     };
     // Mount-only: opener capture and focus restore belong to this opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1964,7 +1969,7 @@ function WarningDialog(props: {
         ),
         h(
           "button",
-          { type: "button", className: "mss-btn", autoFocus: true, onClick: props.onCancel },
+          { type: "button", id: "mss-wcancel", className: "mss-btn", onClick: props.onCancel },
           t.cancel,
         ),
       ),
