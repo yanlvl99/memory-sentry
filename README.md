@@ -26,7 +26,7 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 ## Requirements
 
 - Windows 10 or Windows 11 desktop edition.
-- x64 or ARM64 processor architecture.
+- x64 processor architecture. An ARM64 installer is also published, but it has not been tested on real ARM64 hardware and ARM64 is not a supported configuration; use it at your own risk.
 - Spotify Desktop and [Spicetify CLI](https://spicetify.app/) installed for the same Windows user.
 
 Windows Server, macOS, and Linux are not supported.
@@ -34,7 +34,7 @@ Windows Server, macOS, and Linux are not supported.
 ## Installation
 
 1. Open the [GitHub Releases page](https://github.com/yanlvl99/memory-sentry/releases).
-2. Download the **Memory Sentry** MSI matching your system architecture (`x64` or `arm64`), together with its `.sha256` checksum.
+2. Download the **Memory Sentry** `x64` MSI together with its `.sha256` checksum. (The `arm64` MSI is published untested on real hardware; see Requirements.)
 3. Verify the checksum before running the installer.
 4. Run the MSI as the same Windows user that runs Spotify and Spicetify. **Do not run it as Administrator.**
 5. Once setup finishes and Spotify reloads, open **Memory Sentry** from Spotify's sidebar.
@@ -103,7 +103,7 @@ Requirements:
 
 The validation commands live in the [Development Guide](docs/DEVELOPMENT.md#validate).
 
-CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on a Windows desktop.
+CI also builds the Windows x64 and ARM64 packages. The ARM64 package has not been run on real ARM64 hardware. Automated checks do not replace testing the full application with Spotify on a Windows desktop.
 
 See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testing details.
 

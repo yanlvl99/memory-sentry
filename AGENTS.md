@@ -37,8 +37,9 @@ The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships 
 
 ## Supported scope
 
-Spotify Desktop on Windows 10/11 desktop editions, x64 and ARM64, for a single Windows user who also
-has Spicetify. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
+Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also
+has Spicetify. An ARM64 installer is published but untested on real hardware and
+unsupported. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
 experimental and subject to revalidation.
 
 ## Validation commands
