@@ -51,6 +51,9 @@ export interface Target {
   manual: boolean;
   limitMB: number | null;
   manualCapMB: number | null;
+  roleManualCapMB: number | null;
+  tagManualCapMB: number | null;
+  manualScope: "role" | "tag" | null;
   defaultCapMB: number;
 }
 
@@ -229,6 +232,9 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     manual: bool(t["manual"], `${path}.manual`),
     limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
     manualCapMB: t["manualCapMB"] === null ? null : intIn(t["manualCapMB"], `${path}.manualCapMB`, policy.minMB, policy.maxMB),
+    roleManualCapMB: t["roleManualCapMB"] === null ? null : intIn(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy.minMB, policy.maxMB),
+    tagManualCapMB: t["tagManualCapMB"] === null ? null : intIn(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy.minMB, policy.maxMB),
+    manualScope: t["manualScope"] === null ? null : oneOf(t["manualScope"], ["role", "tag"] as const, `${path}.manualScope`),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }

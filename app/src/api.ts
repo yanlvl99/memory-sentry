@@ -68,14 +68,25 @@ export async function saveConfig(config: Config): Promise<Config> {
   return decodeConfigResponse(await request("/api/config", settings));
 }
 
-export async function setManualCap(role: Role, capMB: number): Promise<Status> {
+export async function setManualCap(role: Role, capMB: number, tag?: string): Promise<Status> {
   return decodeActionResponse(
-    await request("/api/action", { action: "setManualCap", role, capMB }),
+    await request("/api/action", { action: "setManualCap", role, capMB, ...(tag ? { tag } : {}) }),
   );
 }
 
-export async function clearManualCap(role: Role): Promise<Status> {
-  return decodeActionResponse(await request("/api/action", { action: "clearManualCap", role }));
+export async function clearManualCap(role: Role, tag?: string): Promise<Status> {
+  return decodeActionResponse(
+    await request("/api/action", { action: "clearManualCap", role, ...(tag ? { tag } : {}) }),
+  );
+}
+
+/** Manual trim frees resident pages only; it never applies a cap. */
+export async function trimProcess(pid: number, creation: string): Promise<Status> {
+  return decodeActionResponse(await request("/api/action", { action: "trimProcess", pid, creation }));
+}
+
+export async function trimRole(role: Role): Promise<Status> {
+  return decodeActionResponse(await request("/api/action", { action: "trimRole", role }));
 }
 
 export async function sendWindowState(focused: boolean, visible: boolean): Promise<void> {

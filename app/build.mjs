@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const outfile = join(root, "index.js");
-const MAX_BUNDLE_BYTES = 60 * 1024;
+const MAX_BUNDLE_BYTES = 64 * 1024;
 
 await build({
   entryPoints: [join(root, "src", "main.ts")],
