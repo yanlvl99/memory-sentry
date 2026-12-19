@@ -12,7 +12,7 @@ English · [Português (Brasil)](README.pt-BR.md)
 
 Memory Sentry lowers Spotify Desktop's resident RAM while it runs in the background on Windows. The dashboard lives inside Spotify through Spicetify; a separate per-user Rust process does the Windows memory work.
 
-The trade-off: Spotify may take longer to respond when you bring it back to the foreground. It is an independent community project, not an official Spotify or Spicetify product, and it is still experimental (release candidate, not stable).
+The trade-off: Spotify may take longer to respond when you bring it back to the foreground. It is an independent community project, not an official Spotify or Spicetify product. It is still in testing (a release candidate, not stable yet), but it has been in daily use for a while. Feedback from real-world use is welcome.
 
 <div align="center">
 
