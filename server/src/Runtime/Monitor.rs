@@ -289,10 +289,12 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
         }
         state.samples.insert(id, sample);
     }
-    if let Some(interval_ms) = interval.filter(|_| measured > 0) {
-        state.telemetry.page_fault_delta = Some(fault_delta);
-        state.telemetry.page_faults_per_second = Some(fault_rate);
-        state.telemetry.sample_interval_ms = Some(interval_ms);
+    if inspect {
+        // No measurement, no aggregate: stale totals must not survive.
+        let aggregate = interval.filter(|_| measured > 0);
+        state.telemetry.page_fault_delta = aggregate.map(|_| fault_delta);
+        state.telemetry.page_faults_per_second = aggregate.map(|_| fault_rate);
+        state.telemetry.sample_interval_ms = aggregate;
     }
     if inspect {
         state.last_memory_sample_at_ms = now;
@@ -495,25 +497,6 @@ fn restore_records(
     (restored_or_gone, failed)
 }
 
-pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> MemoryPressure {
-    let available_pct = if memory.total_mb > 0 {
-        memory
-            .available_mb
-            .saturating_mul(100)
-            .checked_div(memory.total_mb)
-            .unwrap_or(100)
-    } else {
-        100
-    };
-    if memory.load_percent >= 90 || available_pct <= 10 {
-        MemoryPressure::Low
-    } else if available_pct >= 40 {
-        MemoryPressure::High
-    } else {
-        MemoryPressure::Normal
-    }
-}
-
 pub(crate) fn memory_pressure() -> MemoryPressure {
     use std::sync::OnceLock;
     static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
@@ -527,10 +510,8 @@ pub(crate) fn memory_pressure() -> MemoryPressure {
             };
         }
     }
-    match memleash::system_memory() {
-        Ok(memory) => pressure_from_system_memory(memory),
-        Err(_) => MemoryPressure::Normal,
-    }
+    // Watcher failure is Normal; no local thresholds second-guess it.
+    MemoryPressure::Normal
 }
 
 pub(crate) fn snapshot_fresh(state: &AppState, now: u64) -> bool {

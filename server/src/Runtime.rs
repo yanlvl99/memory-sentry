@@ -1162,26 +1162,14 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.processes[0].metrics.is_none(), "inspect error clears metrics");
         let sample = state.samples[&episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }];
         assert_eq!((sample.cpu_percent, sample.page_faults_delta, sample.page_faults_per_sec), (None, None, None));
+        assert_eq!(
+            (state.telemetry.page_fault_delta, state.telemetry.page_faults_per_second, state.telemetry.sample_interval_ms),
+            (None, None, None),
+            "aggregate clears without measurement"
+        );
     }
     #[test]
-    fn pressure_mapping_and_scale() {
-        let memory = |total_mb, available_mb, load_percent| memleash::SystemMemory {
-            total_mb,
-            available_mb,
-            load_percent,
-        };
-        for (total, available, load, expected) in [
-            (100, 50, 90, MemoryPressure::Low),
-            (100, 50, 89, MemoryPressure::High),
-            (100, 10, 0, MemoryPressure::Low),
-            (100, 11, 0, MemoryPressure::Normal),
-            (100, 39, 0, MemoryPressure::Normal),
-            (100, 40, 0, MemoryPressure::High),
-            (0, 0, 0, MemoryPressure::High),
-        ] {
-            assert_eq!(pressure_from_system_memory(memory(total, available, load)), expected);
-        }
-
+    fn pressure_scale() {
         let base = std::env::temp_dir().join(format!("mss-pressure-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for (pressure, label) in [
