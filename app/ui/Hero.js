@@ -43,7 +43,7 @@ function Hero(props) {
       h('div', { className: 'mss-hero-id' },
         h('div', { className: 'mss-hero-title' }, tx('heroTitle')),
         h('div', { className: 'mss-hero-stats' },
-          h('span', { className: 'mss-hero-stat' }, `${Number(memory.targetCount || 0).toLocaleString(MSS_LOCALE)} ${tx('processesCard').toLowerCase()} · ${cappedCount} ${tx('withCap')}`),
+          h('span', { className: 'mss-hero-stat' }, `${targets.length.toLocaleString(MSS_LOCALE)} ${tx('processesCard').toLowerCase()} · ${cappedCount} ${tx('withCap')}`),
           targets.length && totalMB > 0 ? h('span', { className: 'mss-hero-stat mss-hero-stat-strong', title: tx(memory.privateWorkingSet ? 'privateWorkingSetNote' : 'ramNote') }, `${MSSFormatMB(totalMB)} MB`) : null,
           h('span', { className: 'mss-hero-stat mss-hero-stat-muted', title: debug ? (spotify.windowStateReason || '') : undefined }, `${MSSWindowLabel(spotify.windowState || 'not-detected')}${debug && spotify.windowStateReason ? ` (${String(spotify.windowStateReason).split(' ')[0]})` : ''} · ${serverLabel}`)
         )
@@ -53,7 +53,7 @@ function Hero(props) {
         h(MSSSegButton, { label: tx('segDisabled'), iconName: 'disabled', active: isDisabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('disabled'); } })
       )
     ),
-    isDisabled ? h('div', { className: 'mss-notice mss-notice-warn', role: 'status' }, status?.cap?.cappedProcesses ? tx('pluginDisabledRestoring', { count: status.cap.cappedProcesses }) : tx('pluginDisabledNote')) : null,
+    isDisabled ? h('div', { className: 'mss-notice mss-notice-warn', role: 'status' }, cappedCount ? tx('pluginDisabledRestoring', { count: cappedCount }) : tx('pluginDisabledNote')) : null,
     targets.length && totalMB > 0 ? h('div', { className: 'mss-composition', role: 'group', 'aria-label': tx('compositionAria') }, sortedTargets.map(p => {
       const key = `${p.pid}:${p.creation}`;
       const active = expandedRole === p.role;

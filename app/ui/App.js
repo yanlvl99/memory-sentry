@@ -1,12 +1,7 @@
 function mssStatusSignature(data) {
   if (!data || typeof data !== 'object') return '';
   try {
-    let memory = data.memory;
-    if (memory && typeof memory === 'object') {
-      memory = { ...memory };
-      delete memory.sampledAt;
-    }
-    return JSON.stringify({ ...data, memory });
+    return JSON.stringify(data);
   } catch (_) {
     return null;
   }
@@ -437,7 +432,7 @@ function MSSApp() {
   const spotify = status?.spotify || {};
   const memory = status?.memory || {};
   const telemetry = status?.telemetry || {};
-  const helperRunning = Boolean(status?.helper?.running);
+  const helperRunning = status != null;
   const targets = Array.isArray(memory.targets) ? memory.targets : [];
   const dispMB = t => MSSResidentMB(memory, t);
   const listMaxMB = Math.max(1, ...targets.map(dispMB));

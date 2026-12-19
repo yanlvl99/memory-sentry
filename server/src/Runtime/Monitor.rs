@@ -826,7 +826,6 @@ targets.iter().any(|process| process.id == id && !process.audio_active)
     if applied > 0 || !failures.is_empty() {
         state.last_action = Some(LastAction {
             time: iso_now(),
-            reason: "episode".to_string(),
             applied,
             failures: failures.clone(),
         });

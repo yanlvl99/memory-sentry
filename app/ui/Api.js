@@ -54,5 +54,5 @@ function MSSCeilingMB(process, fallbackMB) {
 }
 function MSSServerLabel(helper) {
   if (!helper) return MSS_PT ? 'Servidor' : 'Server';
-  return `${helper.runtime || 'Server'} ${helper.version || ''}`.trim();
+  return `${MSS_PT ? 'Servidor' : 'Server'} ${helper.version || ''}`.trim();
 }

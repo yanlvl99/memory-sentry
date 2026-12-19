@@ -124,7 +124,6 @@ struct Event {
 #[derive(Clone, Debug)]
 struct LastAction {
     time: String,
-    reason: String,
     applied: usize,
     failures: Vec<String>,
 }
@@ -1576,18 +1575,13 @@ accept_snapshot(&mut state, Vec::new(), now);
 
         let payload = status_payload(&state);
         assert!(
-            payload.contains(r#""found":true,"rootPid":1"#)
+            payload.contains(r#""rootPid":1"#)
                 && payload.contains(r#""windowState":"minimized""#),
             "spotify block: {payload}"
         );
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#), "main: {payload}");
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
-        assert!(
-            payload.contains(r#""cappedCount":2"#)
-                && payload.contains(r#""cap":{"active":true,"cappedProcesses":2"#),
-            "capped counts exclude the recycled record: {payload}"
-        );
         let _ = fs::remove_dir_all(base);
     }
 }
