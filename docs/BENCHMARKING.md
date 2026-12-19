@@ -219,17 +219,48 @@ switches arms, installs anything, changes limits or touches playback; the
 operator sets up the arm and the scenario. Focus, release, residual-cap,
 glitch and track-skip events are recorded as event rows in the same CSV
 (`event`/`event_value_ms`); role/tag classification comes from the server
-status payload saved at episode start beside the run, joined by
-pid + creation_time. It is a snapshot: role/capped/pressure describe
+status payload the collector saves at episode start beside the CSV,
+joined by pid + creation_time. For arms B/C it reads the installed
+settings file only to authenticate that loopback request and writes
+`<csv-base>.<run-id>.<phase>.status-start.json` plus the matching
+`status-end.json`; the token is never written to the CSV, snapshots or
+console. Arm A has no server and saves no snapshot. Pass
+`-SettingsPath` only for a nonstandard settings location. It is a
+snapshot: role/capped/pressure describe
 episode start, and a process born later stays unclassified and fails
 validation rather than inheriting a label.
+
+Smoke check first, on the operator machine: start playback, minimize
+Spotify, wait for the configured background delay, then collect ten
+seconds and join the start snapshot the collector saved:
+
+```powershell
+Remove-Item smoke.csv, smoke.smoke-001.episode.status-*.json `
+  -ErrorAction SilentlyContinue
+.\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
+  -Cache warm -Block 1 -Sequence 1 -RunId smoke-001 -Session smoke `
+  -DurationSeconds 10 -Out smoke.csv
+python scripts/benchmark.py join-status smoke.csv `
+  smoke.smoke-001.episode.status-start.json --run-id smoke-001 |
+  Out-File -Encoding utf8 smoke-joined.csv
+python scripts/benchmark.py validate smoke-joined.csv
+```
+
+The smoke passes when the collector prints both snapshot paths and
+validation accepts the joined rows; it is too short for `analyze
+--require-complete`, which must still call it incomplete. Never copy,
+paste or commit `settings.json` to obtain a payload.
+
+A pilot or stage-2 episode uses the same flow at full duration, after
+the operator has set up the arm and scenario:
 
 ```powershell
 .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
   -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
   -DurationSeconds 120 -Out run.csv
-# Save the dashboard status payload beside the run, then join role/tag/capped:
-python scripts/benchmark.py join-status run.csv status.json --run-id run-001 | Out-File -Encoding utf8 joined.csv
+python scripts/benchmark.py join-status run.csv `
+  run.run-001.episode.status-start.json --run-id run-001 |
+  Out-File -Encoding utf8 joined.csv
 python scripts/benchmark.py validate joined.csv
 python scripts/benchmark.py analyze --require-complete joined.csv
 ```
