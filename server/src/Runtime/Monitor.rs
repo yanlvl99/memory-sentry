@@ -362,8 +362,8 @@ pub(crate) fn apply_episode_cap(
     let manual = state.settings.manual_role_caps.contains_key(role.label());
     let mut record = previous
         .clone()
-        .unwrap_or_else(|| BackupRecord::new(id.pid, id.creation_time, role, manual));
-    record.record_applied_cap(role, cap_mb, manual);
+        .unwrap_or_else(|| BackupRecord::new(id.pid, id.creation_time, manual));
+    record.record_applied_cap(cap_mb, manual);
     state.active_caps.insert(id.pid, record);
     if !persist_or_log(state) {
         restore_previous_record(state, id.pid, previous);
@@ -419,8 +419,8 @@ fn release_and_log(
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
-                "Released working-set cap for {} PID {} ({reason}).",
-                record.role, record.pid
+                "Released working-set cap for PID {} ({reason}).",
+                record.pid
             ),
             "info",
         ),
@@ -620,7 +620,7 @@ pub(crate) fn execute_action(
                 Some(record) => restore_one_record(state, &record, "episode policy"),
                 // Release anyway: a failed persist must not strand it.
                 None => {
-                    let record = BackupRecord::new(id.pid, id.creation_time, role_of(id), false);
+                    let record = BackupRecord::new(id.pid, id.creation_time, false);
                     release_record(&record)
                         .map(|_| ())
                         .map_err(|error| error.message)

@@ -378,9 +378,10 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
             }
             let fields: Vec<&str> = line.split('\t').collect();
             // v2 needs no original limits: release restores Windows defaults.
-            let (applied, applied_at, manual) = match fields.len() {
-                6 => (fields[3], fields[4], fields[5]),
-                8.. => (fields[6], fields[7], fields.get(8).copied().unwrap_or("")),
+            // Role and applied-at columns in v1/v2 files are ignored.
+            let (applied, manual) = match fields.len() {
+                6 => (fields[3], fields[5]),
+                8.. => (fields[6], fields.get(8).copied().unwrap_or("")),
                 _ => continue,
             };
             let (Ok(pid), Ok(creation)) = (fields[0].parse::<u32>(), fields[1].parse::<u64>())
@@ -393,9 +394,7 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
             let record = BackupRecord {
                 pid,
                 creation,
-                role: fields[2].to_string(),
                 applied_maximum_mb: applied.parse::<u32>().ok(),
-                applied_at: applied_at.to_string(),
                 manual: manual == "manual",
             };
             records.insert((pid, creation), record);
@@ -417,16 +416,14 @@ pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
     let temp = state.backup_path.with_extension("tsv.tmp");
     let mut contents = format!("{RECOVERY_HEADER}\n");
     for r in state.active_caps.values() {
+        // Empty role/time columns keep the v2 shape readable by older builds.
         contents.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t\t{}\t\t{}\n",
             r.pid,
             r.creation,
-            r.role,
             r.applied_maximum_mb
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
-            r.applied_at
-                .replace(['\t', '\r', '\n'], " "),
             if r.manual { "manual" } else { "automatic" }
         ));
     }
