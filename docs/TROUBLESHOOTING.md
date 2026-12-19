@@ -63,7 +63,7 @@ This is a deliberate safety stop. Retry uninstall after reviewing the error. If 
 
 ## Windows SmartScreen or antivirus warning
 
-A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, open a normal issue with the antivirus name, the exact detection name, the Memory Sentry version (see SECURITY.md).
+A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, open a normal issue with the antivirus name, the exact detection name, the Memory Sentry version (see https://github.com/yanlvl99/memory-sentry/blob/main/SECURITY.md).
 
 ## Logs
 
