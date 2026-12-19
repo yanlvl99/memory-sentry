@@ -55,7 +55,7 @@
    never portalised into Spotify's topbar. */
 .mss-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px 16px;
