@@ -149,28 +149,8 @@
   flex: none;
 }
 
-/* Update bar and screen. */
-.mss-update-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  min-height: 48px;
-  margin-top: 16px;
-  padding: 8px 16px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--mss-accent) 14%, transparent);
-}
-.mss-update-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mss-accent);
-  flex: none;
-}
-.mss-update-bar { font-weight: 600; }
-.mss-update-bar .mss-link-btn { margin-left: auto; }
-.mss-update { max-width: 640px; padding: 24px 0 8px; }
+/* Update screen. */
+.mss-update { padding: 24px 0 8px; }
 .mss-update .mss-h3 { margin-top: 32px; }
 .mss-up-head { display: flex; gap: 16px; align-items: flex-start; }
 .mss-up-head .mss-hint { margin-top: 4px; }
@@ -202,6 +182,7 @@
 }
 .mss-about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mss-about-link .mss-icon { width: 16px; height: 16px; }
+.mss-about-row .mss-link-btn { margin-left: -8px; }
 .mss-sup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .mss-sup .mss-btn { height: 32px; padding: 0 12px; }
 .mss-btn .mss-icon { width: 16px; height: 16px; margin-right: 8px; }

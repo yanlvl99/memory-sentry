@@ -60,7 +60,7 @@ function extLabel(label: string): string {
   return `${label} (${t.opensNewTab})`;
 }
 function countValue(count: number): string {
-  return fmt(count === 1 ? t.second : t.seconds, { value: count });
+  return fmt(count === 1 ? t.second : t.seconds, { value: count.toLocaleString(locale) });
 }
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -570,19 +570,6 @@ export function App(): ReactElement {
           "div",
           { className: "mss-banner mss-banner-warn", role: "alert" },
           `${t.incompatibleTitle}. ${t.incompatibleBody}`,
-        )
-      : null,
-    visibleUpdate && effectiveScreen !== "update"
-      ? h(
-          "div",
-          { className: "mss-update-bar", role: "status" },
-          h("span", { className: "mss-update-dot", "aria-hidden": "true" }),
-          h("span", null, fmt(t.updateTitle, { version: visibleUpdate.version })),
-          h(
-            "button",
-            { type: "button", className: "mss-link-btn", onClick: () => setScreen("update") },
-            t.updateAvailable,
-          ),
         )
       : null,
     effectiveScreen === "update" && update
@@ -1871,16 +1858,11 @@ function Diagnostics(props: {
         null,
         h("h2", { id: "mss-debug-title", className: "mss-setting-label" }, t.debugMode),
       ),
-      h(
-        "span",
-        { className: "mss-sup" },
-        h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
-        h(Switch, {
-          label: t.debugMode,
-          checked: props.debug,
-          onChange: props.onDebug,
-        }),
-      ),
+      h(Switch, {
+        label: t.debugMode,
+        checked: props.debug,
+        onChange: props.onDebug,
+      }),
     ),
     props.debug
       ? h(
@@ -2019,6 +2001,7 @@ function Diagnostics(props: {
           h(
             "div",
             { className: "mss-actions" },
+            h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
             h(
               "button",
               {
@@ -2046,7 +2029,11 @@ function Diagnostics(props: {
             ),
           ),
         )
-      : null,
+      : h(
+          "div",
+          { className: "mss-actions" },
+          h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
+        ),
   );
 }
 
