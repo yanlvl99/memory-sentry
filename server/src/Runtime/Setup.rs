@@ -2,6 +2,7 @@
 use super::*;
 use memory_sentry_windows as windows;
 use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -221,7 +222,11 @@ fn run_command(
     let (success, timed_out) = loop {
         match child.try_wait() {
             Ok(Some(status)) => break (status.success(), false),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            Ok(None) if Instant::now() < deadline
+                && fs::metadata(output_path).map(|m| m.len()).unwrap_or(0) <= 1024 * 1024 =>
+            {
+                thread::sleep(Duration::from_millis(100))
+            }
             Ok(None) => {
                 // Kill the tree: a shim (Scoop/WinGet) would otherwise leave
                 // the real Spicetify running past the timeout.
@@ -244,9 +249,13 @@ fn run_command(
         }
     };
     // Cap to the tail: a verbose run must not fill disk, RAM or the log.
-    let bytes = fs::read(output_path).unwrap_or_default();
-    let tail = &bytes[bytes.len().saturating_sub(64 * 1024)..];
-    let mut output = String::from_utf8_lossy(tail).into_owned();
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = fs::File::open(output_path) {
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = file.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)));
+        let _ = file.take(64 * 1024).read_to_end(&mut bytes);
+    }
+    let mut output = String::from_utf8_lossy(&bytes).into_owned();
     let _ = fs::remove_file(output_path);
     if timed_out {
         output.push_str(&format!(
