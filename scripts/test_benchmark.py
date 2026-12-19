@@ -156,16 +156,34 @@ class CollectorSchemaTest(unittest.TestCase):
                 "          -ErrorAction SilentlyContinue",
                 "catch { throw 'Target process is running but "
                 "unreadable.' }",
-                "if ([bool]$SweepRole -ne [bool]$SweepLevelMb)",
-                "if ($SweepLevelMb -notin $sweepLevels[$SweepRole])",
-                "if ($Cache -ne 'warm')",
-                "if ($privateWs -is [string])",
+                "if ([bool]$SweepRole -ne [bool]$SweepLevelMb) { "
+                "throw 'Sweep role and level come together.' }",
+                "if ($Arm -ne 'C') { throw 'Floor sweep runs on arm C "
+                "only.' }",
+                "if ($SweepLevelMb -notin $sweepLevels[$SweepRole]) { "
+                "throw 'Sweep level is not a candidate for the role.' }",
+                "if ($Scenario -notin @('playing-minimized', "
+                "'paused-minimized', 'memory-pressure')) { throw 'Sweep "
+                "scenario must be a sweep scenario.' }",
+                "if ($Cache -ne 'warm') { throw 'Sweep runs warm cache "
+                "only.' }",
+                "if ($privateWs -is [string]) { throw 'Target private "
+                "working set is unreadable.' }",
                 "if (-not $creation) { throw 'Target creation time "
                 "is unreadable.' }",
-                "$target.Entry.CreationDate.ToFileTimeUtc()) -gt 10"):
-            self.assertIn(assignment, text)
+                "$target.Entry.CreationDate.ToFileTimeUtc()) -gt 10) { "
+                "continue"):
+            self.assertIn(" ".join(assignment.split()), " ".join(text.split()))
         self.assertEqual(text.count("$privateWs ="), 1)
         self.assertEqual(text.count("$creation = try"), 1)
+        # The collector's sweep table must match the analyzer's.
+        import re
+        from benchmark import SWEEP_LEVELS
+        table = text.split("$sweepLevels = @{", 1)[1].split("}", 1)[0]
+        parsed = {role: tuple(int(n) for n in levels.split(","))
+                  for role, levels in re.findall(
+                      r"(\w+) = @\(([\d, ]+)\)", table)}
+        self.assertEqual(parsed, SWEEP_LEVELS)
 
 
 class IntegrityTest(unittest.TestCase):
