@@ -116,9 +116,10 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
 
     format!(
-        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{},\"windowsVersion\":{}}},\"spotify\":{{\"version\":{},\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"commit\":{},\"startedAt\":{},\"architecture\":{},\"windowsVersion\":{}}},\"spotify\":{{\"version\":{},\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
         API_VERSION,
         json_quote(VERSION),
+        json_quote(COMMIT),
         json_quote(&state.started_at),
         json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
         json_quote(&windows::detect_supported_client_os().map(|(name, build)| format!("{name} (build {build})")).unwrap_or_else(|_| "unknown".to_string())),
