@@ -184,6 +184,8 @@
   color: var(--mss-muted);
 }
 .mss-role { border-top: 1px solid var(--mss-border); }
+.mss-role-head > .mss-num,
+.mss-role-row > .mss-num { text-align: right; }
 .mss-role-row { padding: 8px 0; }
 .mss-role-name {
   display: inline-flex;
