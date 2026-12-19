@@ -27,6 +27,10 @@ SCENARIOS = (
 PHASES = ("baseline", "episode", "return", "washout")
 ROLES = ("Main", "GPU", "Renderer", "Utility", "Helper", "Crashpad", "Audio")
 PROCESS_NAMES = ("Spotify", "MemorySentry", "Memory Compression")
+SWEEP_LEVELS = {"Main": (16, 24, 32, 40), "GPU": (16, 24, 32, 40),
+                "Renderer": (16, 24, 32, 40), "Utility": (4, 8, 12, 16),
+                "Helper": (4, 8, 12, 16), "Crashpad": (4, 8),
+                "Audio": (28, 36, 40, 46)}
 EVENTS = ("", "trim", "cap", "trim-and-cap", "release", "residual-cap",
           "audio-glitch", "track-skip", "error")
 COLUMNS = [
@@ -78,6 +82,7 @@ def read_rows(path):
         rows = list(reader)
     run_meta = {}
     run_pressure = {}
+    session_run = {}
     seen_samples = set()
     seen_events = set()
     tick_stamps = {}
@@ -122,13 +127,10 @@ def read_rows(path):
         if row["sweep_role"] and row["arm"] != "C":
             fail("floor sweep runs on arm C only")
         if row["sweep_role"]:
-            levels = {"Main": (16,24,32,40), "GPU": (16,24,32,40),
-                      "Renderer": (16,24,32,40), "Utility": (4,8,12,16),
-                      "Helper": (4,8,12,16), "Crashpad": (4,8),
-                      "Audio": (28,36,40,46)}
-            if row["sweep_role"] not in levels:
+            if row["sweep_role"] not in SWEEP_LEVELS:
                 fail("unknown sweep_role")
-            if float(row["sweep_level_mb"]) not in levels[row["sweep_role"]]:
+            if float(row["sweep_level_mb"]) \
+                    not in SWEEP_LEVELS[row["sweep_role"]]:
                 fail("sweep level is not a candidate for the role")
             if row["scenario"] not in ("playing-minimized",
                                        "paused-minimized",
@@ -149,6 +151,14 @@ def read_rows(path):
         if run_pressure.setdefault(row["run_id"], row["pressure"]) \
                 != row["pressure"]:
             fail("pressure is one stratum per run")
+        if session_run.setdefault(row["session"], row["run_id"]) \
+                != row["run_id"]:
+            fail("each run has its own session")
+        if float(row["block"]) < 1 or not 1 <= float(row["sequence"]) <= 3:
+            fail("block and sequence out of range")
+        if row["event"] in ("release", "residual-cap") \
+                and row["phase"] != "return":
+            fail("release events belong to the return phase")
         if row["phase"] == "episode" and row["pid"]:
             for column in ("timestamp_ms", "cpu_seconds", "page_faults",
                            "private_ws_mb"):
@@ -261,7 +271,8 @@ def run_metrics(rows):
         if row["excluded"] == "1":
             run["excluded"] = True
             run["exclusion_reason"] = row["exclusion_reason"]
-            continue
+        # Events count even in excluded runs: exclusion removes a run
+        # from pairing, never from safety denominators.
         if row["event"] == "release":
             run["returns"] += 1
             if row["event_value_ms"]:
@@ -276,7 +287,8 @@ def run_metrics(rows):
             run["actions"] += 1
         elif row["event"] == "error":
             run["errors"] += 1
-        if row["phase"] == "episode" and row["pid"]:
+        if row["excluded"] != "1" and row["phase"] == "episode" \
+                and row["pid"]:
             run["_samples"].append(row)
 
     for run in runs.values():
@@ -308,6 +320,9 @@ def run_metrics(rows):
                   if r["timestamp_ms"]]
         window = (max(stamps) - min(stamps)) / 60000 if len(stamps) >= 2 else 0
         run["episode_minutes"] = window or None
+        ticks = sorted({float(r["timestamp_ms"]) for r in spotify})
+        run["sampling_ok"] = len(ticks) >= 60 and all(
+            b - a <= 5000 for a, b in zip(ticks, ticks[1:]))
         # Dose actually delivered: a sweep run counts only when every
         # sample of the swept role is capped at the declared level
         # (a tag limit beating the role limit shows up here), and a
@@ -318,13 +333,20 @@ def run_metrics(rows):
                 r["capped"] == "1" and r["cap_mb"]
                 and float(r["cap_mb"]) == float(run["sweep_level_mb"])
                 for r in swept)
-        elif run["arm"] in ("B", "C") and run["scenario"] in (
-                "playing-minimized", "paused-minimized",
-                "playing-visible-unfocused", "memory-pressure"):
+        elif run["arm"] == "C":
+            run["dose_ok"] = bool(spotify) and all(
+                r["capped"] == "1" for r in spotify)
+        elif run["arm"] == "B":
+            # The frozen old product may cap a subset; its dose is
+            # that something was capped, declared as such.
             run["dose_ok"] = any(r["capped"] == "1" for r in spotify)
         else:
             run["dose_ok"] = True
         def rate(group, column):
+            if stamps:
+                group = [r for r in group if r["timestamp_ms"]
+                         and min(stamps) <= float(r["timestamp_ms"])
+                         <= max(stamps)]
             return _delta_rate(group, column, window) if group else None
         run["tree_cpu_s_per_min"] = rate(spotify, "cpu_seconds")
         run["server_cpu_s_per_min"] = rate(server, "cpu_seconds")
@@ -363,13 +385,16 @@ METRICS = ("private_ws_mb", "induced_cpu_s_per_min", "page_faults_per_min",
            "track_skip_latency_ms")
 
 
-def analyze(rows, synthetic=False):
+def analyze(rows, synthetic=False, arms=ARMS):
     runs = run_metrics(rows)
     excluded = [{"run_id": run_id, "reason": run["exclusion_reason"]}
                 for run_id, run in sorted(runs.items()) if run["excluded"]]
     live = {k: v for k, v in runs.items() if not v["excluded"]}
 
     cells = defaultdict(dict)
+    excluded_cells = {(r["scenario"], r["cache"], r["block"])
+                      for r in runs.values() if r["excluded"]
+                      and not r["sweep_role"]}
     duplicate_cells = []
     for run in live.values():
         if run["sweep_role"]:
@@ -383,17 +408,29 @@ def analyze(rows, synthetic=False):
 
     paired = defaultdict(lambda: defaultdict(list))
     incomplete = []
-    for (scenario, cache, block), arms in sorted(cells.items()):
-        missing = [arm for arm in ARMS if arm not in arms]
-        if missing:
+    for (scenario, cache, block), arms_present in sorted(cells.items()):
+        missing = [arm for arm in arms if arm not in arms_present]
+        if missing and (scenario, cache, block) not in excluded_cells:
             incomplete.append({"scenario": scenario, "cache": cache,
                                "block": block, "missing_arms": missing})
+            continue
+        if missing:
+            continue  # replaced block: excluded whole, safety kept
+        pressures = {r["pressure"] for a, r in arms_present.items()
+                     if a != "A"}
+        intended = "scarce" if scenario == "memory-pressure" else "normal"
+        if pressures and pressures != {intended}:
+            incomplete.append({"scenario": scenario, "cache": cache,
+                               "block": block,
+                               "wrong_pressure_stratum": sorted(pressures)})
             continue
         for metric in METRICS:
             if metric == "track_skip_latency_ms" and scenario != "track-skip":
                 continue
             for left, right in (("C", "A"), ("B", "A"), ("C", "B")):
-                a, b = arms[left][metric], arms[right][metric]
+                if left not in arms or right not in arms:
+                    continue
+                a, b = arms_present[left][metric], arms_present[right][metric]
                 if a is None or b is None:
                     incomplete.append({
                         "scenario": scenario, "cache": cache, "block": block,
@@ -403,10 +440,11 @@ def analyze(rows, synthetic=False):
                     paired[(scenario, cache, metric)][f"{left}-{right}"].append(a - b)
 
     for run in live.values():
-        if run["episode_minutes"] is None \
-                or run["episode_minutes"] * 60 < 110:
+        seconds = (run["episode_minutes"] or 0) * 60
+        if seconds < 110 or (run["scenario"] != "soak" and seconds > 130) \
+                or not run["sampling_ok"]:
             incomplete.append({"run_dose": run["scenario"],
-                               "missing": "120 s episode window"})
+                               "missing": "120 s episode window at 1 Hz"})
         if not run["dose_ok"]:
             incomplete.append({"run_dose": run["sweep_role"]
                                or run["scenario"],
@@ -434,19 +472,22 @@ def analyze(rows, synthetic=False):
         {"sweep": "|".join(key), "repetitions": len(sessions),
          "required": 3}
         for key, sessions in sorted(sweep_counts.items())
-        if len(sessions) < 3]
+        if len(sessions) < 3 and key[1] == (
+            "scarce" if key[0] == "memory-pressure" else "normal")]
     for run in live.values():
         if run["sweep_role"] and (run["returns"] == 0 or any(
                 run[m] is None for m in
                 ("private_ws_mb", "sweep_role_ws_mb",
-                 "induced_cpu_s_per_min", "release_latency_ms"))):
+                 "induced_cpu_s_per_min", "page_faults_per_min",
+                 "release_latency_ms"))):
             sweep_incomplete.append({
                 "sweep_run": run["sweep_role"],
                 "level": run["sweep_level_mb"],
                 "missing": "metric or return"})
 
     for run in live.values():
-        if run["arm"] in ("B", "C") and not run["sweep_role"] \
+        if run["arm"] in arms and run["arm"] in ("B", "C") \
+                and not run["sweep_role"] \
                 and run["returns"] == 0:
             incomplete.append({"scenario": run["scenario"],
                                "cache": run["cache"], "block": run["block"],
@@ -514,6 +555,8 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("csv")
         if name == "analyze":
+            p.add_argument("--arms", choices=("ABC", "AC"), default="ABC",
+                           help="AC for the pilot paired blocks")
             p.add_argument("--require-complete", action="store_true",
                            help="exit 2 when a block or metric is missing")
             p.add_argument("--synthetic", action="store_true",
@@ -553,8 +596,11 @@ def main(argv=None):
                 for t in status["memory"]["targets"]:
                     if t["role"] not in ROLES \
                             or not isinstance(t["capped"], bool) \
-                            or not (t.get("limitMB") is None or isinstance(
-                                t["limitMB"], (int, float))) \
+                            or not (t.get("limitMB") is None or (
+                                isinstance(t["limitMB"], (int, float))
+                                and not isinstance(t["limitMB"], bool)
+                                and math.isfinite(t["limitMB"])
+                                and 0 < t["limitMB"] <= 4096)) \
                             or not (t.get("subLabel") is None or isinstance(
                                 t["subLabel"], str)):
                         raise ValueError(f"target {t!r}")
@@ -595,7 +641,8 @@ def main(argv=None):
         if args.command == "validate":
             print(f"ok: {len(rows)} rows")
             return 0
-        result = analyze(rows, synthetic=args.synthetic)
+        result = analyze(rows, synthetic=args.synthetic,
+                         arms=tuple(args.arms))
         print(json.dumps(result, indent=2, sort_keys=True))
         if args.require_complete and result["incomplete"]:
             print("inconclusive: incomplete blocks or metrics",

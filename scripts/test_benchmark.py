@@ -241,6 +241,44 @@ class IntegrityTest(unittest.TestCase):
         self.assertEqual(orders.count(("A", "C")), 6)
         self.assertEqual(orders.count(("C", "A")), 6)
 
+    def test_pilot_ac_and_excluded_safety(self):
+        rows = [r for r in read_rows(FIXTURE) if r["arm"] != "B"]
+        result = analyze(rows, arms=("A", "C"))
+        delta = result["paired_deltas"][
+            "playing-minimized|warm|private_ws_mb"]["C-A"]
+        self.assertEqual(delta["median"], -40.0)
+        self.assertEqual(result["incomplete"], [])
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C":
+                row["excluded"] = "1"
+                row["exclusion_reason"] = "guardrail failure, replaced"
+                if row["event"] == "release":
+                    row["event"] = "residual-cap"
+                    row["event_value_ms"] = ""
+        result = analyze(rows)
+        self.assertEqual(result["guardrails_by_arm"]["C"]
+                         ["residual_caps"], 1)
+        # Replaced block is not missing-arm debt.
+        self.assertFalse(any(i.get("block") == 1 and "missing_arms" in i
+                             for i in result["incomplete"]))
+
+    def test_session_unique_and_dose_every_scenario(self):
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            row["session"] = "same"
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows))
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["arm"] == "C":
+                row["scenario"] = "soak"
+                if row["process_name"] == "Spotify":
+                    row["capped"] = "0"
+        result = analyze(rows)
+        self.assertTrue(any("cap at the declared level" in str(i)
+                            for i in result["incomplete"]))
+
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
         import io
