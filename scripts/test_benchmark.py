@@ -151,7 +151,18 @@ class CollectorSchemaTest(unittest.TestCase):
                 "if (-not $creation) { throw }",
                 "$stillCreation = try { $still.StartTime.ToFileTimeUtc() }",
                 "if ([Math]::Abs($stillCreation - $creation) -le 10) "
-                "{ throw }"):
+                "{ throw }",
+                "$still = Get-Process -Id $target.Entry.ProcessId `\n"
+                "          -ErrorAction SilentlyContinue",
+                "catch { throw 'Target process is running but "
+                "unreadable.' }",
+                "if ([bool]$SweepRole -ne [bool]$SweepLevelMb)",
+                "if ($SweepLevelMb -notin $sweepLevels[$SweepRole])",
+                "if ($Cache -ne 'warm')",
+                "if ($privateWs -is [string])",
+                "if (-not $creation) { throw 'Target creation time "
+                "is unreadable.' }",
+                "$target.Entry.CreationDate.ToFileTimeUtc()) -gt 10"):
             self.assertIn(assignment, text)
         self.assertEqual(text.count("$privateWs ="), 1)
         self.assertEqual(text.count("$creation = try"), 1)
