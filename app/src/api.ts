@@ -14,7 +14,7 @@ import {
 } from "./contract";
 
 const API = "http://127.0.0.1:38472";
-export const GITHUB_URL = "https://github.com/yanlvl99/memory-sentry";
+const GITHUB_URL = "https://github.com/yanlvl99/memory-sentry";
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 export const RELEASES_URL = `${GITHUB_URL}/releases`;
 export const INSTALL_GUIDE_URL = `${GITHUB_URL}/blob/main/docs/INSTALLATION.md`;
@@ -28,8 +28,11 @@ export function tokenInstalled(): boolean {
 
 async function request(path: string, body?: unknown): Promise<unknown> {
   let response: Response;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     response = await fetch(`${API}${path}`, {
+      signal: controller.signal,
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
       mode: "cors",
@@ -42,6 +45,8 @@ async function request(path: string, body?: unknown): Promise<unknown> {
     });
   } catch (err) {
     throw new ApiError("network", err instanceof Error ? err.message : String(err));
+  } finally {
+    clearTimeout(timer);
   }
   let payload: unknown = null;
   try {

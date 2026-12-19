@@ -10,7 +10,7 @@ import {
   decodeError,
   decodeStatus,
 } from "../src/contract";
-import { decodeRelease, isNewerVersion } from "../src/update";
+import { decodeRelease, decodeReleases, isNewerVersion } from "../src/update";
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(join(process.cwd(), "..", "contract", "fixtures", name), "utf8"));
@@ -127,5 +127,28 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
   assert.equal(update?.version, "1.0.0");
   assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
   assert.match(update?.downloadUrl ?? "", /app-x64\.msi$/);
+  const arm = decodeRelease(
+    {
+      tag_name: "v1.0.0",
+      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
+      assets: [
+        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-x64.msi" },
+        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-arm64.msi" },
+      ],
+    },
+    "0.9.0",
+    "arm64",
+  );
+  assert.match(arm?.downloadUrl ?? "", /app-arm64\.msi$/);
   assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0"), null);
+});
+
+test("prerelease installs see prereleases, stable installs do not", () => {
+  const list = [
+    { tag_name: "v1.0.0-rc.13", prerelease: true, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0-rc.13", assets: [] },
+    { tag_name: "v0.9.0", prerelease: false, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v0.9.0", assets: [] },
+    { tag_name: "v1.0.0-rc.14", prerelease: true, draft: true, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0-rc.14", assets: [] },
+  ];
+  assert.equal(decodeReleases(list, "1.0.0-rc.12")?.version, "1.0.0-rc.13");
+  assert.equal(decodeReleases(list, "0.9.0"), null);
 });
