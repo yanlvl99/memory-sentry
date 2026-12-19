@@ -97,7 +97,7 @@
   padding: 0 8px;
   border: 0;
   background: transparent;
-  color: var(--mss-muted);
+  color: #ffffff;
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
@@ -106,7 +106,7 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.mss-link-btn:hover { color: #ffffff; text-decoration-color: currentColor; }
+.mss-link-btn:hover { text-decoration-color: currentColor; }
 
 /* Tabs never wrap: the strip scrolls sideways instead. */
 .mss-nav {
@@ -168,6 +168,7 @@
   background: var(--mss-accent);
   flex: none;
 }
+.mss-update-bar { font-weight: 600; }
 .mss-update-bar .mss-link-btn { margin-left: auto; }
 .mss-update { max-width: 640px; padding: 24px 0 8px; }
 .mss-update .mss-h3 { margin-top: 32px; }
@@ -359,6 +360,8 @@
   line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
+.mss-input::placeholder { color: var(--mss-muted); opacity: 1; }
+.mss-input:focus { border-color: color-mix(in srgb, #ffffff 48%, transparent); }
 .mss-input[aria-disabled="true"] { opacity: 0.55; }
 .mss-input-invalid { border-color: var(--mss-danger); }
 .mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
@@ -541,6 +544,8 @@
   background: var(--mss-accent);
   color: #000000;
 }
+.mss-btn:hover { border-color: color-mix(in srgb, #ffffff 32%, transparent); background: color-mix(in srgb, #ffffff 8%, transparent); }
+.mss-page .mss-btn-primary:hover { border-color: transparent; background: #3be477; }
 .mss-btn-danger { border-color: transparent; background: #d92d20; color: #ffffff; }
 .mss-spinner {
   display: inline-block;
