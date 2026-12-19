@@ -45,6 +45,9 @@ $spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue |
 if (-not $spotify) { throw 'Spotify is not running in this session.' }
 $server = Get-Process -Name MemorySentry -ErrorAction SilentlyContinue |
   Where-Object { $_.SessionId -eq $mySession }
+if ($Arm -eq 'A' -and (Get-Process -Name MemorySentry -ErrorAction SilentlyContinue)) {
+  throw 'Arm A must have no Memory Sentry server in any session.'
+}
 if ($Arm -eq 'A' -and $server) {
   throw 'Arm A must have no Memory Sentry server running.'
 }

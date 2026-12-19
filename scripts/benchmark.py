@@ -87,7 +87,8 @@ def read_rows(path):
             raise ValueError(f"line {number}: duplicate sample {sample_key}")
         seen_samples.add(sample_key)
         event_key = (row["run_id"], row["tick"], row["phase"],
-                     row["event"], row["event_value_ms"])
+                     row["event"], row["timestamp_ms"],
+                     row["event_value_ms"])
         if row["event"] and event_key in seen_events:
             raise ValueError(f"line {number}: duplicate event {event_key}")
         seen_events.add(event_key)
@@ -116,12 +117,17 @@ def read_rows(path):
         if row["sweep_role"] and row["arm"] != "C":
             fail("floor sweep runs on arm C only")
         if row["sweep_role"]:
-            if row["sweep_role"] not in ("Main", "GPU", "Renderer",
-                                         "Utility", "Helper", "Crashpad",
-                                         "Audio"):
+            levels = {"Main": (16,24,32,40), "GPU": (16,24,32,40),
+                      "Renderer": (16,24,32,40), "Utility": (4,8,12,16),
+                      "Helper": (4,8,12,16), "Crashpad": (4,8),
+                      "Audio": (28,36,40,46)}
+            if row["sweep_role"] not in levels:
                 fail("unknown sweep_role")
-            if not (0 < float(row["sweep_level_mb"]) <= 46):
-                fail("sweep level must be within 1-46 MB")
+            if float(row["sweep_level_mb"]) not in levels[row["sweep_role"]]:
+                fail("sweep level is not a candidate for the role")
+            if row["scenario"] != "memory-pressure" \
+                    and row["pressure"] == "scarce":
+                fail("scarce pressure belongs to the pressure scenario")
             if row["scenario"] not in ("playing-minimized",
                                        "paused-minimized",
                                        "memory-pressure"):
@@ -508,7 +514,8 @@ def main(argv=None):
             unmatched = [r["pid"] for r in rows
                          if r["run_id"] == args.run_id
                          and r["process_name"] == "Spotify"
-                         and r["phase"] == "episode" and not r["role"]]
+                         and r["phase"] == "episode"
+                         and (r["pid"], r["creation_time"]) not in targets]
             if unmatched:
                 raise ValueError(
                     f"no status target for Spotify pids {sorted(set(unmatched))}")
