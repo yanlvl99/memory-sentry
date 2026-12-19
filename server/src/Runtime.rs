@@ -1546,6 +1546,8 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
             r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
             r#"{"action":"trimRole","identity":"Renderer"}"#,
+            r##"{"action":"trimRole","role":"Renderer","tag":"#7"}"##,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":40,"pid":2}"#,
             r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
             r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
             r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
@@ -1611,6 +1613,36 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.processes.retain(|p| p.info.id.pid != 2);
         state.snapshot_captured_at_ms = now_ms();
         assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_ok());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ambiguous_post_guard_covers_config() {
+        use std::io::{Read, Write};
+        let base = std::env::temp_dir().join(format!("mss-http-{}-{}", std::process::id(), now_ms()));
+        let state = build_state(base.clone(), test_settings());
+        let port = state.settings.port;
+        let shared = Arc::new(Mutex::new(state));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            handle_http_request(stream, shared);
+        });
+        let body = r#"{"enabled":true,"enabled":false}"#;
+        let mut client = std::net::TcpStream::connect(addr).expect("connect");
+        write!(
+            client,
+            "POST /api/config HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://xpui.app.spotify.com\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+            "a".repeat(64),
+            body.len()
+        )
+        .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        server.join().expect("server");
+        assert!(response.contains("400"), "{response}");
+        assert!(response.contains("Invalid request."), "{response}");
         let _ = fs::remove_dir_all(&base);
     }
 

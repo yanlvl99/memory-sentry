@@ -483,6 +483,17 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     }
     let action = parse_json_string(body, "action").unwrap_or_default();
+    let foreign: &[&str] = match action.as_str() {
+        "setManualCap" => &["pid", "creation"],
+        "clearManualCap" => &["pid", "creation", "capMB"],
+        "trimProcess" => &["role", "identity", "tag", "capMB"],
+        "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
+        "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
+        _ => &[],
+    };
+    if foreign.iter().any(|key| body.contains(&format!("\"{key}\""))) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
+    }
     let result = match action.as_str() {
         "setManualCap" => set_manual_cap(state, body),
         "clearManualCap" => clear_manual_cap(state, body),
@@ -622,7 +633,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
         }
-        ("POST", _) if ambiguous_body(&request.body) => {
+        ("POST", path) if path != "/api/action" && ambiguous_body(&request.body) => {
             let payload = error_payload("bad_request", "Invalid request.");
             write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
         }
