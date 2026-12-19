@@ -45,6 +45,31 @@ on-state of a switch, the status dot and slider fill) and dense desktop
 utilities (44 px role rows, 32 px controls, sentence-case column headers,
 tabular numbers right-aligned in fixed columns).
 
+Three screens share one header: Overview (summary, composition bar and
+roles), Settings (background triggers, delay/refresh, safety) and
+Diagnostics (measurements, process table, activity, About and update
+check). Navigation is underlined tabs rendered inside the page — the
+pattern Spicetify's Marketplace and Stats use, and the one Marketplace
+moved to after Spotify 1.3.3 removed the topbar wrapper its tabs used to
+portal into. No second sidebar (Spotify already has one), no segmented
+pill as navigation (that is a mode switch), and switching tabs never
+refetches: state stays mounted. The header carries the product mark (its
+own composition bar in a rounded square), the installed version, the
+connection state, Copy diagnostics and the official Octicons
+mark-github glyph (20 px in a circular 32 px target, the host's icon
+button shape at Primer's control size) linking to GitHub issues. There
+is no footer.
+
+When GitHub Releases has a newer version than the installed server, an
+update bar appears under the navigation on every screen and a dot marks
+the Diagnostics tab; opening it shows a dedicated update screen with
+the version jump, plain-text release notes, Download update (the x64
+MSI asset), View release and Later. Later dismisses that version only.
+Diagnostics > About always shows the installed and latest versions with
+a manual check. The check reads the public GitHub release feed once per
+installed version, fails silently offline, and never downloads or
+installs by itself.
+
 The summary keeps the composition bar: a 24 px stacked bar, one segment
 per process in role order, segments identified by the matching role dots
 in the table below rather than a separate legend, each segment opening
@@ -74,6 +99,10 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Radius | 4 px fields, 8 px surfaces, pill buttons/chips/switch | Fluent radius ramp; Spotify pill buttons, 8 px cards |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | `--spice-text/subtext/main/card/button` | Spicetify host tokens, so themes restyle the page |
+| Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
+| GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Spotify topbar icon shape; Octicons mark-github |
+| Update bar | 48 px min-height, 8/16 px padding, 8 px radius, 8 px dot | WinUI InfoBar geometry; Spotify panel radius; update dot as in Spotify/VS Code/PowerToys |
+| About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
 
 Alignment is measured on the rendered mock, not eyeballed: page content
 872 px inside the 920 px column (24 px padding each side), header, summary,
@@ -114,3 +143,14 @@ controls and 40x24 switches.
   <https://timgraf.com/ux-design/designing-for-data-rich-interfaces-a-comprehensive-ux-guide-to-tables-dashboards-and-data-visualization-that-actually-works/>
 - Anti-slop audit (hero metric, uniform radius/spacing, green everywhere):
   <https://skillmd.com/skills/alpham8/ui-audit-redesign>
+- Marketplace tabs inline after Spotify removed the topbar wrapper:
+  <https://github.com/spicetify/marketplace/pull/1250>
+- Primer UnderlineNav (view switching, 2 px indicator):
+  <https://primer.style/product/components/underline-nav/>
+- WinUI NavigationView (top navigation for five or fewer categories):
+  <https://learn.microsoft.com/ro-ro/windows/apps/design/controls/navigationview>
+- WinUI InfoBar (app-wide, non-intrusive update message):
+  <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/infobar>
+- GitHub Desktop update check in About:
+  <https://docs.github.com/en/desktop/installing-and-authenticating-to-github-desktop/updating-github-desktop>
+- Octicons mark-github (MIT): <https://primer.style/foundations/icons>
