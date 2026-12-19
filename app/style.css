@@ -782,8 +782,9 @@
   grid-template-columns: minmax(144px, 1fr) 88px 220px 32px;
   grid-template-areas: "name resident limit chevron";
   align-items: center; gap: 8px 16px;
-  /* 48 exactly: 36 button centred + 1 border; padding would add to 53. */
-  min-height: 48px; padding: 0;
+  /* Pitch 49 = 48 content + 1 hairline, like role rows 45 = 44 + 1.
+     The 36 button centres at (48-36)/2 = 6, on integer pixels. */
+  min-height: 49px; padding: 0;
   border-bottom: 1px solid var(--mss-border);
 }
 .mss-detail-scope .mss-detail-name { font-weight: 700; }
@@ -803,9 +804,7 @@
 .mss-menu-item { display: flex; align-items: center; gap: 8px; }
 .mss-menu-item .mss-icon { flex: none; color: var(--mss-muted); }
 .mss-limit-menu { width: 264px; padding: 8px; }
-.mss-limit-menu .mss-menu-head { padding: 4px 8px 8px 32px; font-weight: 600; color: #ffffff; }
-
-.mss-limit-field input::-webkit-outer-spin-button, .mss-limit-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.mss-limit-menu .mss-menu-head { padding: 4px 8px 8px 32px; font-weight: 600; color: #ffffff; }.mss-limit-field input::-webkit-outer-spin-button, .mss-limit-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .mss-limit-field input { -moz-appearance: textfield; appearance: textfield; }
 .mss-menu-choice { min-height: 40px; padding: 8px; border-radius: 6px; }
 .mss-menu-choice > span:nth-child(3) { flex: 1; min-width: 0; }
