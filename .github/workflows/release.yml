@@ -7,6 +7,7 @@ on:
       - 'v*'
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   build-release:
@@ -35,6 +36,10 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag_name=v$version" >> $env:GITHUB_OUTPUT
+      - name: Build release body from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" > release-body.md
       - name: Typecheck and test the Custom App
         working-directory: app
         run: |
@@ -54,10 +59,6 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           rustup target add aarch64-pc-windows-msvc
           .\scripts\build-package.ps1 -Version "${{ steps.version.outputs.version }}"
-      - name: Build release body from the changelog
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" > release-body.md
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:

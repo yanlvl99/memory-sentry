@@ -3,24 +3,57 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export function changelogSection(changelog, version) {
-  const heading = new RegExp(`^## ${version.replaceAll(".", "\\.")}(?:\\s.*)?$`, "m");
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const heading = new RegExp(`^## ${escaped}(?:\\s.*)?$`, "m");
   const start = changelog.search(heading);
   if (start < 0) throw new Error(`CHANGELOG.md has no section for ${version}.`);
   const rest = changelog.slice(start).replace(/^## .*\n/, "");
   const end = rest.search(/^## /m);
   const section = (end < 0 ? rest : rest.slice(0, end)).trim();
-  if (!section) throw new Error(`CHANGELOG.md section for ${version} is empty.`);
+  // The update screen reads these bullets; anything else would silently vanish there.
+  if (!section || section.split("\n").some((line) => line.trim() && !line.startsWith("- ")))
+    throw new Error(`CHANGELOG.md section for ${version} must be one "- " bullet per change.`);
   return section;
 }
 
 export function pullRequestNumbers(subjects) {
   const numbers = new Set();
   for (const subject of subjects) {
-    const match =
-      /^Merge pull request #(\d+)\b/.exec(subject) ?? /\(#(\d+)\)\s*$/.exec(subject);
+    const match = /^Merge pull request #(\d+)\b/.exec(subject);
     if (match) numbers.add(Number(match[1]));
   }
   return [...numbers].sort((a, b) => a - b);
+}
+
+function parseVersion(raw) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(raw);
+  return match && {
+    core: match.slice(1, 4).map(Number),
+    pre: match[4]?.split(".") ?? [],
+  };
+}
+
+// git's v:refname sort puts 1.0.0-rc.12 above 1.0.0; semver does the opposite.
+export function previousTag(tags, version) {
+  const current = parseVersion(version);
+  const below = tags
+    .map((tag) => ({ tag, parsed: parseVersion(tag) }))
+    .filter(({ tag, parsed }) => parsed && tag !== `v${version}` && compare(parsed, current) < 0)
+    .sort((a, b) => compare(b.parsed, a.parsed));
+  return below[0]?.tag;
+}
+
+function compare(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
+  if (!a.pre.length || !b.pre.length) return b.pre.length - a.pre.length;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+    if (a.pre[i] === undefined) return -1;
+    if (b.pre[i] === undefined) return 1;
+    if (a.pre[i] === b.pre[i]) continue;
+    const numeric = /^\d+$/.test(a.pre[i]) && /^\d+$/.test(b.pre[i]);
+    return numeric ? Number(a.pre[i]) - Number(b.pre[i]) : a.pre[i] < b.pre[i] ? -1 : 1;
+  }
+  return 0;
 }
 
 function escapeTitle(title) {
@@ -46,11 +79,9 @@ function run(command, args) {
 function main() {
   const version = process.argv[2];
   if (!version) throw new Error("Usage: node scripts/release-notes.mjs <version>");
-  const previous = run("git", ["tag", "--merged", "HEAD", "--sort=-v:refname"])
-    .split("\n")
-    .find((tag) => /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag) && tag !== `v${version}`);
-  const range = previous ? `${previous}..HEAD` : "HEAD";
-  const subjects = run("git", ["log", "--format=%s", range]).split("\n");
+  const previous = previousTag(run("git", ["tag", "--merged", "HEAD"]).split("\n"), version);
+  if (!previous) throw new Error(`No release tag below ${version} is reachable from HEAD.`);
+  const subjects = run("git", ["log", "--format=%s", `${previous}..HEAD`]).split("\n");
   const pullRequests = pullRequestNumbers(subjects).map((number) =>
     JSON.parse(run("gh", ["pr", "view", String(number), "--json", "number,title,url"])),
   );

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changelogSection, pullRequestNumbers, renderReleaseNotes } from "./release-notes.mjs";
+import {
+  changelogSection,
+  previousTag,
+  pullRequestNumbers,
+  renderReleaseNotes,
+} from "./release-notes.mjs";
 
 const changelog = `# Changelog
 
@@ -17,18 +22,30 @@ const changelog = `# Changelog
 test("changelog section stops at the next version", () => {
   assert.equal(changelogSection(changelog, "1.0.0-rc.12"), "- First change.\n- Second change.");
   assert.throws(() => changelogSection(changelog, "1.0.0-rc.13"), /no section/);
+  assert.throws(
+    () => changelogSection("## 1.0.0\n\nA paragraph.\n", "1.0.0"),
+    /one "- " bullet/,
+  );
 });
 
-test("pull requests come from merge and squash subjects, once, in order", () => {
+test("pull requests come from merge subjects, once, in order", () => {
   assert.deepEqual(
     pullRequestNumbers([
       "Merge pull request #134 from yanlvl99/feat/msi-icon",
-      "fix: something (#133)",
+      "Merge pull request #133 from yanlvl99/feat/app-icon-mark",
       "Merge pull request #134 from yanlvl99/feat/msi-icon",
-      "docs: mention #999 in passing",
+      "fix: reference an issue (#118)",
     ]),
     [133, 134],
   );
+});
+
+test("previous tag follows semver, stable above its release candidates", () => {
+  const tags = ["v1.0.0-rc.10", "v1.0.0", "v1.0.0-rc.12", "v0.3.4", "nightly-2026-01-01"];
+  assert.equal(previousTag(tags, "1.0.1"), "v1.0.0");
+  assert.equal(previousTag(tags, "1.0.0"), "v1.0.0-rc.12");
+  assert.equal(previousTag(tags, "1.0.0-rc.12"), "v1.0.0-rc.10");
+  assert.equal(previousTag(tags, "0.3.4"), undefined);
 });
 
 test("release body is the changelog with pull requests folded at the end", () => {
