@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Memory Sentry supports Windows 10 and Windows 11 desktop editions only. These steps apply to the experimental Memory Sentry server.
+Memory Sentry supports Windows 10 and Windows 11 desktop editions only. These steps apply to the Memory Sentry server.
 
 ## Dashboard shows "Memory Sentry server is not connected"
 

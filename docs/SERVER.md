@@ -59,4 +59,4 @@ The current release is unsigned and may show SmartScreen or antivirus reputation
 
 ## Status
 
-The project is experimental. Unit tests, cross-compilation and CI packaging do not replace desktop validation: playback continuity, foreground restoration, startup recovery, upgrade and uninstall behavior on Windows 10 and 11 desktops with Spotify and Spicetify installed still need to be measured before a release is called stable.
+The project is still in testing, and reports from people running it on real Windows desktops are what will get it to a stable release. Unit tests, cross-compilation and CI packaging do not replace desktop validation: playback continuity, foreground restoration, startup recovery, upgrade and uninstall behavior on Windows 10 and 11 desktops with Spotify and Spicetify installed still need to be measured before a release is called stable.
