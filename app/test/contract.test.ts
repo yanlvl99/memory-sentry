@@ -34,46 +34,16 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.helper.architecture, "x64");
 });
 
-test("legacy server payload decodes as role cap and flags legacy", () => {
-  const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-  };
-  for (const target of payload.memory.targets) {
-    delete target["roleManualCapMB"];
-    delete target["tagManualCapMB"];
-  }
-  payload.memory.targets[2]!["manualCapMB"] = 40;
-  const status = decodeStatus(payload);
-  assert.equal(status.legacyServer, true);
-  assert.equal(status.memory.targets[2]?.roleManualCapMB, 40);
-  assert.equal(status.memory.targets[2]?.tagManualCapMB, null);
-  assert.equal(decodeStatus(fixture("status.json")).legacyServer, false);
+test("a partial manual-cap shape fails closed", () => {
   const partial = JSON.parse(JSON.stringify(fixture("status.json"))) as {
     memory: { targets: Record<string, unknown>[] };
   };
   delete partial.memory.targets[2]!["tagManualCapMB"];
   assert.throws(() => decodeStatus(partial), (err: unknown) => err instanceof ApiError);
-  const contradictory = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-  };
-  contradictory.memory.targets[2]!["manualCapMB"] = 40;
-  assert.throws(() => decodeStatus(contradictory), (err: unknown) => err instanceof ApiError);
-  const mixed = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-  };
-  delete mixed.memory.targets[0]!["roleManualCapMB"];
-  delete mixed.memory.targets[0]!["tagManualCapMB"];
-  assert.equal(decodeStatus(mixed).legacyServer, true);
-  const empty = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: unknown[] };
-  };
-  empty.memory.targets = [];
-  assert.equal(decodeStatus(empty).legacyServer, true);
   const outOfRange = JSON.parse(JSON.stringify(fixture("status.json"))) as {
     memory: { targets: Record<string, unknown>[] };
   };
   outOfRange.memory.targets[2]!["roleManualCapMB"] = 3;
-  outOfRange.memory.targets[2]!["manualCapMB"] = 3;
   assert.throws(() => decodeStatus(outOfRange), (err: unknown) => err instanceof ApiError);
 });
 
@@ -94,7 +64,7 @@ test("error fixture becomes a typed ApiError", () => {
 test("action response decodes the nested status", () => {
   const status = decodeActionResponse({
     ok: true,
-    contractVersion: 1,
+    contractVersion: 2,
     status: fixture("status.json"),
   });
   assert.equal(status.helper.version, "1.0.0");
@@ -103,7 +73,7 @@ test("action response decodes the nested status", () => {
 test("a different contract version is incompatible, not a decode error", () => {
   const payload = fixture("status.json") as Record<string, unknown>;
   assert.throws(
-    () => decodeStatus({ ...payload, contractVersion: 2 }),
+    () => decodeStatus({ ...payload, contractVersion: 1 }),
     (err: unknown) => err instanceof ApiError && err.kind === "incompatible",
   );
   assert.throws(
@@ -220,7 +190,7 @@ test("action bodies carry scope exactly", async () => {
     return {
       ok: true,
       status: 200,
-      json: async () => ({ ok: true, contractVersion: 1, status: fixture("status.json") }),
+      json: async () => ({ ok: true, contractVersion: 2, status: fixture("status.json") }),
     };
   }) as typeof fetch;
   try {

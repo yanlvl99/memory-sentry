@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
-pub(crate) const CONTRACT_VERSION: u32 = 1;
+pub(crate) const CONTRACT_VERSION: u32 = 2;
 
 pub(crate) fn error_payload(code: &str, message: &str) -> String {
     format!(
@@ -42,8 +42,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let tag_manual_cap = p.sub_label.as_ref().and_then(|tag| {
             state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
         });
-        // manualCapMB below is role-only: legacy apps edit it as the role cap.
-        let role_cap_text = role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string());
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -54,7 +52,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
@@ -65,8 +63,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            role_cap_text,
-            role_cap_text,
+            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             episode::provisional_floor_mb(*role),
         );
@@ -145,7 +142,8 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
 
     format!(
-        "{{\"ok\":true,\"contractVersion\":1,\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        CONTRACT_VERSION,
         json_quote(VERSION),
         json_quote(&state.started_at),
         json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
@@ -342,8 +340,8 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-/// Substring parsing reads the first key; duplicates, escapes and the legacy
-/// alias would make scope ambiguous, so every action rejects them.
+/// Substring parsing reads the first key; duplicates and escapes would make
+/// scope ambiguous, so every action rejects them.
 fn ambiguous_body(body: &str) -> bool {
     let flat = body.trim();
     !flat.starts_with('{')
@@ -351,10 +349,9 @@ fn ambiguous_body(body: &str) -> bool {
         || flat.matches('{').count() != 1
         || flat.matches('}').count() != 1
         || body.contains('\\')
-        || ["action", "role", "identity", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
+        || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
             .iter()
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
-        || (body.contains("\"role\"") && body.contains("\"identity\""))
 }
 
 fn manual_cap_key(
@@ -368,7 +365,6 @@ fn manual_cap_key(
         ));
     }
     let role = parse_json_string(body, "role")
-        .or_else(|| parse_json_string(body, "identity"))
         .and_then(|value| ProcessRole::from_label(&value))
         .ok_or_else(|| "A valid process role is required.".to_string())?;
     let tag = parse_json_string(body, "tag");
@@ -489,8 +485,8 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
     }
     let action = parse_json_string(body, "action").unwrap_or_default();
     let foreign: &[&str] = match action.as_str() {
-        "setManualCap" => &["pid", "creation"],
-        "clearManualCap" => &["pid", "creation", "capMB"],
+        "setManualCap" => &["pid", "creation", "identity"],
+        "clearManualCap" => &["pid", "creation", "capMB", "identity"],
         "trimProcess" => &["role", "identity", "tag", "capMB"],
         "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
         "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
@@ -527,12 +523,12 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
                 return (409, "Conflict", error_payload("restore_incomplete", "Some process limits could not be released yet."));
             }
             state.shutdown_requested = true;
-            return (200, "OK", "{\"ok\":true,\"contractVersion\":1}".to_string());
+            return (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{CONTRACT_VERSION}}}"));
         }
         _ => return (400, "Bad Request", error_payload("unknown_action", "Unknown action.")),
     };
     match result {
-        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state))),
+        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{CONTRACT_VERSION},\"status\":{}}}", status_payload(state))),
         Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
     }
 }
@@ -644,13 +640,13 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
         }
         ("POST", "/api/window-state") => {
             apply_window_state(&mut state, &request.body, now_ms());
-            write_http_response(stream, 200, "OK", r#"{"ok":true,"contractVersion":1}"#, Some(origin));
+            write_http_response(stream, 200, "OK", &format!(r#"{{"ok":true,"contractVersion":{CONTRACT_VERSION}}}"#), Some(origin));
         }
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
             Ok(()) => {
                 let payload = format!(
-                    "{{\"ok\":true,\"contractVersion\":1,\"config\":{}}}",
-                    public_config(&state.settings)
+                    "{{\"ok\":true,\"contractVersion\":{},\"config\":{}}}",
+                    CONTRACT_VERSION, public_config(&state.settings)
                 );
                 write_http_response(stream, 200, "OK", &payload, Some(origin));
             }
@@ -805,13 +801,13 @@ mod tests {
     }
 
     #[test]
-    fn contract_v1_fixtures_match_the_wire_shape() {
+    fn contract_v2_fixtures_match_the_wire_shape() {
         // Shared with the TypeScript decoder tests; both sides read the same files.
         let status = include_str!("../../../contract/fixtures/status.json");
         let config = include_str!("../../../contract/fixtures/config.json");
         let error = include_str!("../../../contract/fixtures/error.json");
         for fixture in [status, config, error] {
-            assert!(fixture.contains("\"contractVersion\": 1"), "{fixture}");
+            assert!(fixture.contains("\"contractVersion\": 2"), "{fixture}");
         }
         for key in [
             "helper", "architecture", "spotify", "windowState", "config", "policy", "memory",
@@ -825,7 +821,7 @@ mod tests {
         assert!(error.contains("\"errorCode\": \"bad_request\""));
         assert_eq!(
             error_payload("bad_request", "Nope."),
-            r#"{"ok":false,"contractVersion":1,"error":"Nope.","errorCode":"bad_request"}"#
+            r#"{"ok":false,"contractVersion":2,"error":"Nope.","errorCode":"bad_request"}"#
         );
     }
 

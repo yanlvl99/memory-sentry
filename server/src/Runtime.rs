@@ -1101,7 +1101,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     #[test]
     fn sampler_derives_rates() {
         let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
-        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 100 });
+        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 5 });
         let row = |cpu_time_ms, page_fault_count| {
             let mut row = scanned(10, Some("spotify.exe"));
             row.info.id.creation_time = 5;
@@ -1281,7 +1281,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&MAX_CAP_MB));
         state.settings_path = base.join("settings.json");
-        clear_manual_cap(&mut state, r#"{"identity":"Renderer"}"#).expect("clearing a set role");
+        clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).expect("clearing a set role");
         assert!(state.settings.manual_role_caps.is_empty());
         let persisted = load_settings(&state.settings_path).expect("persisted");
         assert!(persisted.manual_role_caps.is_empty());
@@ -1539,7 +1539,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             Some(80),
             "tag reaches the episode policy"
         );
-        assert!(payload.contains(r#""manual":true"#), "{payload}");
+        assert!(payload.contains(r#""tagManualCapMB":80"#), "{payload}");
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
         assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
         let loaded = load_settings(&state.settings_path).expect("reload");
@@ -1704,8 +1704,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let payload = status_payload(&state);
         assert!(
             payload.contains(r##""subLabel":"#7""##)
-                && payload.contains(r#""manualCapMB":40,"roleManualCapMB":40,"tagManualCapMB":80"#),
-            "tag cap in payload, manualCapMB stays role-only: {payload}"
+                && payload.contains(r#""roleManualCapMB":40,"tagManualCapMB":80"#),
+            "tag cap in payload: {payload}"
         );
         assert!(
             payload.contains(r#""rootPid":1"#)
@@ -1716,9 +1716,9 @@ accept_snapshot(&mut state, Vec::new(), now);
             payload.contains(r#""policy":{"minMB":4,"maxMB":256}"#),
             "policy range: {payload}"
         );
-        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
-        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":40,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":32"#), "renderer: {payload}");
-        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
+        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":32"#), "renderer: {payload}");
+        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
         state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });

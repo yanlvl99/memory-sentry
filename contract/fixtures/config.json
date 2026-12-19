@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "contractVersion": 1,
+  "contractVersion": 2,
   "config": {
     "enabled": true,
     "hiddenDelaySeconds": 2,

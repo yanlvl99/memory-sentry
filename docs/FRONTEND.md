@@ -22,10 +22,10 @@ top-level `render()` Spicetify calls is missing. `scripts/build-package.ps1`
 runs the same build and stages only `index.js`, `manifest.json` and
 `style.css` into the MSI.
 
-## Contract v1
+## Contract v2
 
 The loopback API is versioned. Every JSON response carries
-`"contractVersion": 1` and an `ok` flag; errors also carry a
+`"contractVersion": 2` and an `ok` flag; errors also carry a
 machine-readable `errorCode` next to the human `error` message, and the UI
 shows its own localized text per code instead of the raw server string.
 `app/src/contract.ts` decodes payloads by hand at the trust boundary: a
@@ -35,13 +35,14 @@ the server so the update screen can offer the matching MSI) is an
 *incompatible* state with its own screen; malformed or out-of-range fields
 fail closed with the field path (ranges mirror the server clamps: delay
 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy range);
-unknown fields are ignored so a v1 server can grow. All fetches, loopback
+unknown fields are ignored so a v2 server can grow. All fetches, loopback
 and GitHub alike, time out after 5 s.
 `contract/fixtures/` holds payloads shared by the Rust contract test and the
 TypeScript decoder tests, so both sides read the same wire shape.
 
-Triggers and floors are unchanged from the JavaScript app; the contract grew
-per-tag manual limits and manual trim actions, both typed in the decoder.
+Per-tag manual limits and manual trim actions are typed in the decoder; a
+mismatched app/server pair lands on the incompatible screen, never a
+half-working dashboard.
 
 ## Layout and accessibility decisions
 

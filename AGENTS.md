@@ -18,7 +18,7 @@ Two parts, never conflated:
 - **Spicetify Custom App** (`app/`): the TypeScript dashboard rendered inside Spotify, bundled by
   esbuild into a single `index.js` (zero runtime dependencies; React comes from the Spicetify host).
   Source under `app/src/` (contract decoder, API client, typed i18n, UI); see `docs/FRONTEND.md`.
-  It talks to the server over the versioned loopback HTTP API (contract v1, shared fixtures in
+  It talks to the server over the versioned loopback HTTP API (contract v2, shared fixtures in
   `contract/fixtures/`).
 - **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the Windows
   memory operations. It is a Cargo workspace:

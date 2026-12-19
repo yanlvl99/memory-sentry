@@ -1,8 +1,8 @@
-// Local API contract v1. The server is the source of truth; this decoder is the
+// Local API contract v2. The server is the source of truth; this decoder is the
 // trust boundary, so every field the UI reads is checked here and nowhere else.
-// Unknown fields are ignored so a v1 server can grow without breaking the app.
+// Unknown fields are ignored so a v2 server can grow without breaking the app.
 
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 
 export type Role = "Main" | "GPU" | "Renderer" | "Utility" | "Crashpad" | "Helper" | "Audio";
 export type WindowState =
@@ -56,8 +56,6 @@ export interface Target {
 }
 
 export interface Status {
-  /** Older v1 server: no per-tag limits or trim; tag editors stay disabled. */
-  legacyServer: boolean;
   helper: { version: string; startedAt: string; architecture: Architecture };
   spotify: {
     rootPid: number | null;
@@ -220,22 +218,6 @@ function capOrNull(value: unknown, path: string, policy: Config["policy"]): numb
   return value === null ? null : intIn(value, path, policy.minMB, policy.maxMB);
 }
 
-/** Legacy shape is both fields absent; a partial new shape fails closed. */
-function manualCaps(t: Obj, path: string, policy: Config["policy"]): Pick<Target, "roleManualCapMB" | "tagManualCapMB"> {
-  if (t["roleManualCapMB"] === undefined && t["tagManualCapMB"] === undefined) {
-    // Older v1 servers send only manualCapMB, which meant the role cap.
-    return { roleManualCapMB: capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy), tagManualCapMB: null };
-  }
-  if (t["roleManualCapMB"] === undefined || t["tagManualCapMB"] === undefined) fail(path);
-  const roleManualCapMB = capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy);
-  if (t["manualCapMB"] !== undefined
-      && capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy) !== roleManualCapMB) fail(path);
-  return {
-    roleManualCapMB,
-    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
-  };
-}
-
 function decodeTarget(value: unknown, path: string, policy: Config["policy"]): Target {
   const t = obj(value, path);
   return {
@@ -251,7 +233,8 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     capped: bool(t["capped"], `${path}.capped`),
     manual: bool(t["manual"], `${path}.manual`),
     limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
-    ...manualCaps(t, path, policy),
+    roleManualCapMB: capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy),
+    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }
@@ -280,9 +263,6 @@ export function decodeStatus(payload: unknown): Status {
         })();
   const rawTargets = arr(memory["targets"], "targets");
   return {
-    legacyServer: rawTargets.length === 0 || rawTargets.some(
-      (t) => typeof t === "object" && t !== null && !("roleManualCapMB" in (t as Obj)),
-    ),
     helper: {
       version,
       startedAt: str(helper["startedAt"], "startedAt"),

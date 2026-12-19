@@ -916,15 +916,13 @@ export function App(): ReactElement {
             },
             h("div", { className: "mss-menu-head" },
               menu.target?.subLabel ?? roleLabel(menu.role)),
-            !status.legacyServer && menu.target
+            menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
               : null,
-            !status.legacyServer
-              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
+            h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
-                  fmt(t.trimAllRole, { role: roleLabel(menu.role) }))
-              : null,
+                  fmt(t.trimAllRole, { role: roleLabel(menu.role) })),
             menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
@@ -1535,7 +1533,6 @@ function RoleRow(props: RoleRowProps): ReactElement {
         "aria-label": `${roleLabel(props.role)} · ${formatMB(total)} MB · ${limitText}`,
         onClick: props.onToggle,
         onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
-          if (props.status.legacyServer) return;
           event.preventDefault();
           props.onMenu(event.clientX, event.clientY, null);
         },
@@ -1569,7 +1566,6 @@ function RoleDetail(props: RoleRowProps & {
   const controlsDisabled = !props.editable || props.busy;
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
-      if (!target && props.status.legacyServer) return;
       event.preventDefault();
       props.onMenu(event.clientX, event.clientY, target);
     };
@@ -1580,7 +1576,7 @@ function RoleDetail(props: RoleRowProps & {
       valueMB: pinned ?? inherited,
       source: pinned !== null ? "manual" : tag && target.roleManualCapMB !== null ? "role" : "automatic",
       label: tag ? fmt(t.tagLimit, { role: roleLabel(props.role), tag }) : fmt(t.manualLimit, { role: roleLabel(props.role) }),
-      disabled: controlsDisabled || (!!tag && props.status.legacyServer),
+      disabled: controlsDisabled,
       onOpen: (x: number, y: number) => props.onLimitMenu(x, y, target, tag),
     });
   };
@@ -1608,7 +1604,7 @@ function RoleDetail(props: RoleRowProps & {
       ),
       h("span", { className: "mss-detail-total mss-num" },
         `${formatMB(total)} MB${state.tone === "on" ? "" : ` · ${state.text}`}`),
-      props.status.legacyServer ? null : h(
+      h(
         "button",
         {
           type: "button",
