@@ -5,6 +5,8 @@
 [![License](https://img.shields.io/github/license/yanlvl99/memory-sentry?label=license)](LICENSE)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 
+English · [Português (Brasil)](README.pt-BR.md)
+
 Memory Sentry is designed to reduce Spotify Desktop's resident RAM usage while it runs in the background. The [episode policy](docs/SERVER.md#current-behavior) is described in the server guide.
 
 The trade-off: Spotify may take longer to become responsive when you bring it back to the foreground.
