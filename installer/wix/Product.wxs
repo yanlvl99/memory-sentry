@@ -174,7 +174,7 @@
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="HideCancel" After="InstallInitialize" />
-      <Custom Action="StopMemorySentry" After="HideCancel" Before="RemoveExistingProducts" Condition="NOT REMOVE" />
+      <Custom Action="StopMemorySentry" Before="RemoveExistingProducts" Condition="NOT REMOVE" />
       <Custom Action="ConfigureApp" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyFolder" After="ConfigureApp" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyRegistry" After="RemoveLegacyFolder" Condition="NOT REMOVE" />
