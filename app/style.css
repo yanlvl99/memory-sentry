@@ -50,9 +50,9 @@
   white-space: nowrap;
 }
 
-/* Header: product mark, connection state, GitHub contact — always visible.
-   Navigation is underlined tabs inside the page (Marketplace/Primer pattern),
-   never portalised into Spotify's topbar. */
+/* Header: underlined tabs inside the page (Marketplace/Primer pattern),
+   never portalised into Spotify's topbar, plus the GitHub contact and
+   connection state only when the server is not reachable. */
 .mss-header {
   display: flex;
   flex-wrap: nowrap;
@@ -94,6 +94,7 @@
 .mss-link-btn {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   min-height: 32px;
   padding: 0 8px;
   border: 0;
@@ -178,6 +179,7 @@
 .mss-actions .mss-link-btn { min-height: 36px; }
 
 /* About rows share the settings label track. */
+.mss-about-head { display: flex; align-items: center; gap: 12px; }
 .mss-about { margin-top: 8px; }
 .mss-about-row {
   display: grid;
@@ -345,7 +347,6 @@
   color: var(--mss-muted);
   font-size: 16px;
   line-height: 16px;
-  transition: transform 160ms ease;
 }
 .mss-role-row:hover .mss-chevron { color: #ffffff; }
 .mss-role-limit-text { grid-area: limit; text-align: right; overflow-wrap: anywhere; }
@@ -362,7 +363,6 @@
 }
 .mss-input::placeholder { color: var(--mss-muted); opacity: 1; }
 .mss-input:focus { border-color: color-mix(in srgb, #ffffff 48%, transparent); }
-.mss-input[aria-disabled="true"] { opacity: 0.55; }
 .mss-input-invalid { border-color: var(--mss-danger); }
 .mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-state-warn { color: var(--mss-warn); }
@@ -384,14 +384,11 @@
 }
 .mss-empty { padding: 24px 0; color: var(--mss-muted); }
 
-/* One fixed track per editor (field 76 + unit 24 + origin slot 104, 8 px
-   gaps = 220 px inside the 248 px limit column), so every value and origin
-   lines up between the role row and its process rows, in both states. */
 .mss-limit-value { text-align: right; font-weight: 600; }
-.mss-limit-value::placeholder { color: var(--mss-muted); font-weight: 400; opacity: 1; }
 .mss-process-limit { grid-area: limit; display: flex; justify-content: flex-end; min-width: 0; }
 .mss-menu-btn {
-  grid-area: chevron; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px;
+  grid-area: chevron; display: grid; place-items: center;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--mss-muted); font-size: 16px; line-height: 16px; cursor: pointer;
 }
 .mss-menu-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
@@ -402,11 +399,11 @@
 }
 .mss-menu-head { padding: 8px 12px 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
 .mss-menu-item {
-  display: block; width: 100%; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 4px;
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 4px;
   background: transparent; text-align: left; font-size: 14px; line-height: 20px; cursor: pointer;
 }
 .mss-menu-item:hover, .mss-menu-item:focus { background: color-mix(in srgb, #ffffff 8%, transparent); }
-.mss-page .mss-disabled { cursor: not-allowed; }
 
 /* Sections and settings rows. */
 .mss-section {
@@ -459,9 +456,9 @@
   color: #ffffff;
   font-size: 14px;
   line-height: 20px;
+  font-weight: 600;
   cursor: pointer;
 }
-.mss-chip { font-weight: 600; }
 .mss-chip:hover { background: #333333; }
 .mss-page .mss-chip-on:hover { background: #e6e6e6; }
 @media (forced-colors: active) { .mss-chip-on, .mss-seg-btn.mss-on, .mss-switch[aria-checked="true"] { outline: 2px solid ButtonText; outline-offset: -2px; } .mss-tab-on { border-bottom-color: ButtonText; } }
@@ -634,7 +631,6 @@
 .mss-table th:last-child,
 .mss-table td:last-child { padding-right: 0; }
 .mss-table th { color: var(--mss-muted); white-space: normal; }
-.mss-table caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .mss-table th.mss-num,
 .mss-table td.mss-num { text-align: right; }
 .mss-events { display: flex; flex-direction: column; }
@@ -706,7 +702,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mss-spinner { animation: none; }
-  .mss-switch-knob, .mss-chevron, .mss-seg { transition: none; }
+  .mss-switch-knob { transition: none; }
 }
 
 /* Breakpoints follow the content that breaks, not device names: About rows
@@ -714,8 +710,6 @@
 @media (max-width: 767px) {
   .mss-page { padding: 0 16px 40px; }
   .mss-about-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 0; }
-  /* Page padding drops to 16 px here; halve the panel bleed so its radius
-     stays on screen instead of running edge to edge. */
   /* Diagnostics table fits instead of scrolling: CPU/Faults are the least
      useful columns and go first. */
   .mss-table { min-width: 0; }
@@ -744,28 +738,21 @@
   .mss-nav { gap: 2px; }
   .mss-tab { padding: 2px 4px 0; gap: 4px; }
   .mss-header { gap: 4px 12px; }
-      .mss-summary { padding: 24px 0 16px; }
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
-  .mss-update { padding-top: 24px; }
   .mss-slider { grid-template-columns: minmax(0, 1fr) 100px; }
   .mss-slider-end { display: none; }
   .mss-filter { max-width: none; }
 }
 
-.mss-about-head { display: flex; align-items: center; gap: 12px; }
-
 
 /* Drill-in detail and limit submenu. Measures stay on the documented
    scale: 16 px icons, 32 px controls, 40/44 px rows, 8 px gaps. */
-.mss-link-btn .mss-icon, .mss-btn .mss-icon { flex: none; }
-.mss-link-btn { gap: 8px; }
 .mss-detail { padding: 24px 0 8px; }
 .mss-breadcrumb {
   display: flex; align-items: center; gap: 8px;
   min-height: 32px; color: var(--mss-muted); font-size: 14px; line-height: 20px;
 }
-.mss-breadcrumb .mss-icon { flex: none; }
 .mss-back-btn {
   display: inline-flex; align-items: center; gap: 8px;
   min-height: 32px; padding: 4px 8px 4px 4px; margin-left: -4px;
@@ -774,7 +761,7 @@
 }
 .mss-back-btn:hover { color: #ffffff; background: color-mix(in srgb, #ffffff 8%, transparent); }
 .mss-detail-head {
-  display: flex; align-items: center; gap: 16px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 16px;
   padding: 8px 0 16px; border-bottom: 1px solid var(--mss-border);
 }
 .mss-detail-title {
@@ -806,7 +793,6 @@
 .mss-limit-value-btn:hover { background: color-mix(in srgb, #ffffff 10%, transparent); }
 .mss-limit-value-btn .mss-icon { color: var(--mss-muted); }
 .mss-limit-source { color: var(--mss-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mss-menu-item { display: flex; align-items: center; gap: 8px; }
 .mss-menu-item .mss-icon { flex: none; color: var(--mss-muted); }
 .mss-limit-menu { width: 264px; padding: 8px; }
 .mss-limit-menu .mss-menu-head { padding: 4px 8px 8px 32px; font-weight: 600; color: #ffffff; }.mss-limit-field input::-webkit-outer-spin-button, .mss-limit-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
@@ -824,7 +810,6 @@
 .mss-limit-field { display: inline-flex; align-items: center; gap: 8px; }
 .mss-limit-custom .mss-hint { grid-column: 1 / -1; }
 .mss-btn-small { min-height: 32px; height: 32px; padding: 0 16px; }
-.mss-menu-btn { display: grid; place-items: center; }
 @media (max-width: 725px) {
   .mss-detail-row {
     grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
@@ -834,6 +819,3 @@
   .mss-limit-value-btn { width: 100%; }
   .mss-detail-head { gap: 8px; }
 }
-
-.mss-limit-menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
-.mss-detail-head { flex-wrap: wrap; }
