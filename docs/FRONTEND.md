@@ -105,7 +105,11 @@ Update tab with a dot joins the tab strip - one signal, no banner
 repeating it; the check never switches screens or moves focus by itself. The update screen follows the Sparkle/GitHub Desktop
 shape: the product mark once (no name - the host already names the app),
 the new version as the only title, the installed-to-new jump and date as
-one muted line, plain-text release notes as published on GitHub, on a raised surface spanning the page column, then
+one muted line, plain-text release notes as published on GitHub - every
+line kept, never silently truncated - on a raised surface spanning the
+page column with a 264 px scroll viewport (nine 24 px lines plus a cut
+tenth as the affordance, keyboard-focusable region) so a long message
+never pushes the actions away, then
 Download MSI (the installer matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
 wrong-architecture installer) as the primary action, View release
@@ -128,7 +132,9 @@ eyebrow over the total (sentence-case label, 28 px total), no green
 segmented mode or green-tinted chips (white selected, like the host;
 unselected trigger chips are the host's filter-chip surface - white text
 on `#2a2a2a`, 14.4:1 - because muted text on the page background read as
-disabled, and the last active trigger is never dimmed), no
+disabled, and the last active trigger is never dimmed; the three toggles
+are equal tracks filling the settings control column with centred labels
+and no check glyph, fill alone carrying the state), no
 state column shouting green for the normal case (muted text; colour only
 for the not-applied exception; a capped process cannot sit above its
 limit, the Windows working-set cap does not allow it, so no such state
@@ -181,7 +187,7 @@ no trailing cell padding.
   contrast are the floor, not the goal).
 - Navigation is an APG tablist (roving tabindex, arrow/Home/End keys,
   `aria-controls` panels); mode and limit switches are radiogroups;
-  trigger chips are checkboxes with a visible check, the last active one
+  trigger chips are checkboxes whose fill carries the state, the last active one
   `aria-disabled` instead of `disabled`. Saving, busy and offline states
   use `aria-disabled` plus handler guards (inputs `readOnly`) so controls
   stay mounted and focus is never dropped. The low-limit dialog traps
@@ -267,12 +273,17 @@ no trailing cell padding.
 - WCAG non-text contrast (state identification 3:1; inactive components
   exempt, so unselected must not look disabled):
   <https://w3c.github.io/wcag/understanding/non-text-contrast.html>
-- Material 3 filter chips (multi-select checkmark, 32 px height, 8 px gap):
+- Material 3 filter chips (32 px height, 8 px gap; the checkmark was
+  dropped here - an empty check slot decentred unselected labels):
   <https://m3.material.io/components/chips/guidelines>
 - Carbon selectable tags (primary text when unselected, fill carries state):
   <https://www.carbondesignsystem.com/building-blocks/core/components/tag/specifications>
-- Sparkle update window (notes embedded, install / later / skip actions):
+- Sparkle update window (notes embedded in a short scrollable viewport,
+  install / later / skip actions staying put):
   <https://deepwiki.com/sparkle-project/Sparkle/2.2-user-interface-system>
+- GitHub Desktop release-notes dialog overflowing its footer on long
+  changelogs (the scroll region is the fix):
+  <https://github.com/desktop/desktop/issues/5868>
 - Copy-diagnostics placement (About/support plus error context, VS Code
   Help > Report Issue, GitHub Desktop Help > Show Logs):
   <https://code.visualstudio.com/docs/supporting/faq>
