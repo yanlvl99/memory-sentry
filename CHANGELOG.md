@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps only under memory pressure (housekeeping first when scarce), active audio never touched, full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB).
-- Manual limits are per role (4-256 MB) and only set the cap value when a cap applies; per-process pins and dead settings fields from older files are dropped on read. At least one trigger always stays selected.
+- Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in minimized and tray episodes even when memory is plentiful, visible-but-unfocused trim-only, and lower floors under scarcity (housekeeping first), active audio never touched, full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB).
+- Manual limits are per role (4-256 MB) and only set the cap value for a minimized or tray cap; per-process pins and dead settings fields from older files are dropped on read. At least one trigger always stays selected.
 - MemLeash (pinned `f7bec6a`) now provides discovery, classification, window state, pin/trim/release, pressure and installer process handling; the local equivalents are removed. Installer termination revalidates PID + creation time and fails closed on unreadable same-name processes.
 - Dashboard/API: adaptive fields and the unused `restoreNow` action are gone; manual caps take a role, targets report `defaultCapMB`, and pressure uses one scale (`scarce`/`normal`/`plentiful`). A partly-failed shutdown leaves the server running and re-applies still-desired caps.
 - Removed the package validator, nightly workflow, debug console/API and Spicetify Marketplace listing; installation is the official per-user MSI (PR #119).
