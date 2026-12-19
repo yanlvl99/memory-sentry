@@ -1,8 +1,6 @@
-// Local API contract v2. The server is the source of truth; this decoder is the
-// trust boundary, so every field the UI reads is checked here and nowhere else.
-// Unknown fields are ignored so a v2 server can grow without breaking the app.
+// Every field the UI reads is checked here. Unknown fields are ignored.
 
-export const CONTRACT_VERSION = 2;
+export const API_VERSION = 2;
 
 export type Role = "Main" | "GPU" | "Renderer" | "Utility" | "Crashpad" | "Helper" | "Audio";
 export type WindowState =
@@ -13,10 +11,10 @@ export type WindowState =
   | "not-running"
   | "window-not-found"
   | "not-detected";
-export type Pressure = "scarce" | "normal" | "plentiful";
+type Pressure = "scarce" | "normal" | "plentiful";
 export type EventLevel = "info" | "warn" | "error";
-export type Architecture = "x64" | "arm64" | "unknown";
-export type ErrorCode =
+type Architecture = "x64" | "arm64" | "unknown";
+type ErrorCode =
   | "bad_request"
   | "unknown_action"
   | "restore_incomplete"
@@ -80,7 +78,6 @@ export interface Status {
   recentEvents: { time: string; level: EventLevel; message: string }[];
 }
 
-/** Every failure the UI can show, typed so states never parse message strings. */
 export class ApiError extends Error {
   readonly kind: "network" | "http" | "incompatible" | "decode";
   readonly code: ErrorCode | null;
@@ -143,7 +140,6 @@ function arr(value: unknown, path: string): unknown[] {
 }
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
   const text = str(value, path);
-  // An enum this build cannot render means the other side moved on.
   if (!(allowed as readonly string[]).includes(text))
     throw new ApiError("incompatible", `Unknown value at ${path}: ${text}.`);
   return text as T;
@@ -171,12 +167,11 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "unknown",
 ];
 
-/** Gate every payload on the contract version before reading any other field. */
-export function checkContract(payload: unknown): Obj {
+export function checkResponse(payload: unknown): Obj {
   const root = obj(payload, "$");
   if (root["ok"] === false) throw decodeError(root, null);
   if (root["ok"] !== true) fail("$.ok");
-  if (root["contractVersion"] !== CONTRACT_VERSION) {
+  if (root["contractVersion"] !== API_VERSION) {
     throw new ApiError(
       "incompatible",
       "The dashboard and the local server are from different versions.",
@@ -185,7 +180,7 @@ export function checkContract(payload: unknown): Obj {
   return root;
 }
 
-export function decodeConfig(value: unknown, path = "config"): Config {
+function decodeConfig(value: unknown, path = "config"): Config {
   const c = obj(value, path);
   const policy = obj(c["policy"], `${path}.policy`);
   const minMB = intIn(policy["minMB"], `${path}.policy.minMB`, 1, 65536);
@@ -228,15 +223,14 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
   };
 }
 
-/** An unrecognised architecture only loses the matching-MSI shortcut
- * (update falls back to the release page); it must not kill status. */
+// Unknown architecture only loses the matching-installer shortcut.
 function architecture(value: unknown): Architecture {
   const arch = str(value, "architecture");
   return arch === "x64" || arch === "arm64" ? arch : "unknown";
 }
 
 export function decodeStatus(payload: unknown): Status {
-  const root = checkContract(payload);
+  const root = checkResponse(payload);
   const helper = obj(root["helper"], "helper");
   const spotify = obj(root["spotify"], "spotify");
   const memory = obj(root["memory"], "memory");
@@ -305,15 +299,13 @@ export function decodeStatus(payload: unknown): Status {
 }
 
 export function decodeConfigResponse(payload: unknown): Config {
-  return decodeConfig(checkContract(payload)["config"]);
+  return decodeConfig(checkResponse(payload)["config"]);
 }
 
-/** Action responses carry the full status; decode it instead of refetching. */
 export function decodeActionResponse(payload: unknown): Status {
-  return decodeStatus(obj(checkContract(payload)["status"], "status"));
+  return decodeStatus(obj(checkResponse(payload)["status"], "status"));
 }
 
-/** Turn an error payload into a typed ApiError; unknown codes stay unknown. */
 export function decodeError(payload: unknown, status: number | null): ApiError {
   let message = status === null ? "Server error." : `HTTP ${status}`;
   let code: ErrorCode = "unknown";
@@ -328,7 +320,7 @@ export function decodeError(payload: unknown, status: number | null): ApiError {
     }
     if (
       root["contractVersion"] !== undefined &&
-      root["contractVersion"] !== CONTRACT_VERSION
+      root["contractVersion"] !== API_VERSION
     ) {
       return new ApiError("incompatible", message, code, status);
     }
@@ -336,7 +328,6 @@ export function decodeError(payload: unknown, status: number | null): ApiError {
   return new ApiError("http", message, code, status);
 }
 
-/** Tag cap wins over role cap; neither means automatic. */
 export function effectiveCapMB(target: Target): number | null {
   return target.tagManualCapMB ?? target.roleManualCapMB;
 }

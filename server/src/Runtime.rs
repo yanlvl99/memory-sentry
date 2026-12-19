@@ -1695,7 +1695,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn status_payload_contract() {
+    fn status_payload_shape() {
         let base = std::env::temp_dir().join(format!("mss-status-contract-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state

@@ -1,20 +1,17 @@
-// Update check against the project's own GitHub Releases. The local API
-// contract is untouched; this only reads the public release feed, fails
-// silently offline, and never downloads or installs anything by itself.
+import { REPO_URL } from "./api";
 
 export interface UpdateInfo {
   version: string;
   architecture: string;
-  name: string;
   notes: string[];
   url: string;
   downloadUrl: string;
   publishedAt: string;
 }
 
-const RELEASES = "https://api.github.com/repos/yanlvl99/memory-sentry/releases";
+const RELEASES = `https://api.github.com/repos/${REPO_URL.split("github.com/")[1]}/releases`;
 const LATEST_RELEASE = `${RELEASES}/latest`;
-const REPO_PREFIX = "https://github.com/yanlvl99/memory-sentry/";
+const REPO_PREFIX = `${REPO_URL}/`;
 
 interface Version {
   core: [number, number, number];
@@ -32,7 +29,6 @@ function parseVersion(raw: string): Version | null {
   };
 }
 
-/** Semver order, prereleases included: 1.0.0-rc.12 < 1.0.0-rc.13 < 1.0.0. */
 export function isNewerVersion(candidate: string, current: string): boolean {
   const next = parseVersion(candidate);
   const installed = parseVersion(current);
@@ -65,7 +61,6 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** Release notes as plain lines: headings, bullets and links flattened. */
 function noteLines(body: string): string[] {
   return body
     .split(/\r?\n/)
@@ -80,11 +75,10 @@ function noteLines(body: string): string[] {
     .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line));
 }
 
-export function isPrerelease(version: string): boolean {
+function isPrerelease(version: string): boolean {
   return (parseVersion(version)?.pre.length ?? 0) > 0;
 }
 
-/** Decode a GitHub release payload; null when it is not a newer release. */
 export function decodeRelease(
   payload: unknown,
   currentVersion: string,
@@ -97,8 +91,7 @@ export function decodeRelease(
   if (!version || !url.startsWith(REPO_PREFIX)) return null;
   if (!isNewerVersion(version, currentVersion)) return null;
   const assets = Array.isArray(release["assets"]) ? release["assets"] : [];
-  // Only the matching architecture; a wrong-arch MSI is worse than the
-  // release page, where the user can pick deliberately.
+  // Matching architecture only; otherwise fall back to the release page.
   const msi = assets
     .map(record)
     .filter((asset): asset is Record<string, unknown> => asset !== null)
@@ -111,7 +104,6 @@ export function decodeRelease(
   return {
     version,
     architecture,
-    name: text(release["name"]) || version,
     notes: noteLines(text(release["body"])),
     url,
     downloadUrl: msi ?? url,
@@ -119,8 +111,7 @@ export function decodeRelease(
   };
 }
 
-/** Newest applicable release from a /releases list. Prereleases only count
- * when the installed build is itself a prerelease. */
+// Prereleases only count when the installed build is one.
 export function decodeReleases(
   payload: unknown,
   currentVersion: string,
@@ -159,8 +150,7 @@ export async function fetchLatestUpdate(
   currentVersion: string,
   architecture = "x64",
 ): Promise<UpdateInfo | null> {
-  // /releases/latest never returns a prerelease, so a prerelease install
-  // would never see the next release candidate from it.
+  // /releases/latest never returns a prerelease.
   if (isPrerelease(currentVersion)) {
     try {
       return decodeReleases(
@@ -169,7 +159,6 @@ export async function fetchLatestUpdate(
         architecture,
       );
     } catch {
-      // Fall through to the stable feed before giving up.
     }
   }
   return decodeRelease(await fetchJson(LATEST_RELEASE), currentVersion, architecture);

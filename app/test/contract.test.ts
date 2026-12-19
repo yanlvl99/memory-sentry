@@ -1,4 +1,4 @@
-// Decoder tests against the fixtures shared with the Rust contract test.
+// Decoder tests against the fixtures shared with the Rust tests.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import test from "node:test";
 import { clearManualCap, setManualCap, trimProcess, trimRole } from "../src/api";
 import {
   ApiError,
-  CONTRACT_VERSION,
+  API_VERSION,
   effectiveCapMB,
   scopeKey,
   decodeActionResponse,
@@ -100,13 +100,13 @@ test("error fixture becomes a typed ApiError", () => {
 test("action response decodes the nested status", () => {
   const status = decodeActionResponse({
     ok: true,
-    contractVersion: CONTRACT_VERSION,
+    contractVersion: API_VERSION,
     status: fixture("status.json"),
   });
   assert.equal(status.helper.version, "1.0.0");
 });
 
-test("a different contract version is incompatible, not a decode error", () => {
+test("a different API version is incompatible, not a decode error", () => {
   const payload = statusFixture();
   throwsKind(() => decodeStatus({ ...payload, contractVersion: 1 }), "incompatible");
   throwsKind(() => decodeStatus({ ok: true }), "incompatible");
@@ -196,7 +196,7 @@ test("action bodies carry scope exactly", async () => {
     return {
       ok: true,
       status: 200,
-      json: async () => ({ ok: true, contractVersion: CONTRACT_VERSION, status: fixture("status.json") }),
+      json: async () => ({ ok: true, contractVersion: API_VERSION, status: fixture("status.json") }),
     };
   }) as typeof fetch;
   try {

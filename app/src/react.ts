@@ -1,5 +1,4 @@
-// Minimal types for the React copy Spicetify hosts. The app bundles no React of
-// its own (zero runtime dependencies); it renders with the host's copy.
+// Types for the React copy Spicetify hosts; the bundle ships no React.
 
 export type ReactNode =
   | string
@@ -15,7 +14,7 @@ export interface ReactElement {
   props: Record<string, unknown>;
 }
 
-export type Component<P> = (props: P) => ReactElement;
+type Component<P> = (props: P) => ReactElement;
 
 interface HostReact {
   createElement(

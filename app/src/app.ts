@@ -1,7 +1,3 @@
-// Dashboard UI. Layout is one column of hairline-separated sections, not cards:
-// header (status + contact), resident memory, roles, settings, diagnostics.
-// All state comes from the typed contract; this file only renders and forwards
-// user intent to the API client.
 
 import {
   clearManualCap,
@@ -9,6 +5,7 @@ import {
   INSTALL_GUIDE_URL,
   ISSUES_URL,
   RELEASES_URL,
+  REPO_URL,
   saveConfig,
   sendWindowState,
   setManualCap,
@@ -25,8 +22,7 @@ type Screen = "overview" | "settings" | "diagnostics" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
-// Categorical process colours, as in a task manager: the bar and the role
-// dots share them, so a segment is identifiable without a legend.
+// Bar segments and role dots share these colours.
 const ROLE_COLORS: Record<Role, string> = {
   Main: "#1ed760",
   Audio: "#159a8c",
@@ -47,9 +43,7 @@ function residentMB(status: Status, target: Target): number {
     : target.workingSetMB;
   return value ?? 0;
 }
-// State is the outcome only; Automatic/Manual mode lives in the limit column.
-// A capped process cannot sit above its limit: the Windows working-set cap
-// does not allow it, so there is no over-limit state to show.
+// No over-limit state: the Windows cap does not allow one.
 function roleState(processes: Target[]): { text: string; tone: string } {
   const capped = processes.filter((p) => p.capped).length;
   if (capped === processes.length) return { text: t.capped, tone: "on" };
@@ -60,7 +54,6 @@ function extLabel(label: string): string {
   return `${label} (${t.opensNewTab})`;
 }
 
-/** External link: new tab, labelled as such for assistive tech. */
 function ExtLink(props: {
   href: string;
   className: string;
@@ -93,7 +86,6 @@ function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): 
   );
 }
 
-/** Menu position clamped inside the viewport (menus are 264 px wide). */
 function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
   return {
     x: Math.max(8, Math.min(x, innerWidth - 280)),
@@ -143,7 +135,6 @@ async function copyText(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Fall through to the legacy path.
   }
   try {
     const area = document.createElement("textarea");
@@ -171,11 +162,10 @@ function store(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
   } catch {
-    // Preferences are optional; the session still works.
   }
 }
 
-/** Redacted diagnostic for bug reports: no token, paths, PIDs or track names. */
+// Redacted: no token, paths, PIDs or track names.
 function redactedDiagnostic(status: Status | null): string {
   if (!status) return JSON.stringify({ app: "Memory Sentry", connected: false }, null, 2);
   return JSON.stringify(
@@ -336,7 +326,6 @@ export function App(): ReactElement {
       if (timer) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-    // config is read for the poll cadence only; a change restarts the loop once.
   }, [reloadNonce, config?.refreshIntervalMs]);
 
   useEffect(() => {
@@ -394,7 +383,6 @@ export function App(): ReactElement {
       store("mss.updateCache", JSON.stringify({ at: Date.now(), installed, update: found }));
       if (!found && manual) setUpdateMessage(fmt(t.upToDate, { version: installed }));
     } catch {
-      // Offline fallback: the last known result beats no result.
       if (cached) setUpdate(cached.update);
       if (manual) setUpdateMessage(t.updateCheckFailed);
     } finally {
@@ -405,8 +393,6 @@ export function App(): ReactElement {
   const installedVersion = status?.helper.version;
   useEffect(() => {
     if (installedVersion) void checkUpdate(false);
-    // Once per installed version; manual checks live in Settings > About.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installedVersion, autoUpdateCheck]);
 
   async function persist(next: Config): Promise<boolean> {
@@ -655,7 +641,7 @@ export function App(): ReactElement {
       h(
         "div",
         null,
-        h("div", { id: "mss-total-label", className: "mss-eyebrow" }, t.totalResident),
+        h("div", { id: "mss-total-label", className: "mss-total-label" }, t.totalResident),
         h(
           "div",
           { className: "mss-total" },
@@ -931,8 +917,7 @@ export function App(): ReactElement {
   );
 }
 
-// Octicons 16 (MIT), only where the glyph does work: navigation direction,
-// actions and state. Tabs and section labels stay text-only.
+// Octicons 16 (MIT).
 const ICON_PATHS: Record<string, string[]> = {
   "chevron-right": ["M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"],
   "arrow-left": ["M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"],
@@ -941,7 +926,6 @@ const ICON_PATHS: Record<string, string[]> = {
   "copy": ["M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z", "M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"],
   "download": ["M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z", "M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"],
   "link-external": ["M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"],
-  // Official Octicons mark-github (MIT), drawn at 20px in a 32px target.
   "github": ["M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11"],
 };
 function Icon(props: { name: keyof typeof ICON_PATHS; size?: number }): ReactElement {
@@ -962,11 +946,7 @@ function Icon(props: { name: keyof typeof ICON_PATHS; size?: number }): ReactEle
 }
 
 
-// The product mark is its own composition bar on a 32-unit grid: a #252525
-// tile (rx 7) with four segments at y 11, height 10, rx 1, widths 8/6/4/2
-// and 2-unit gaps. Segment order is Main, Renderer, Audio, Utility —
-// descending width, the roles that dominate the Overview bar. The exported
-// asset is assets/memory-sentry-mark.svg with the same geometry.
+// Mark: composition bar on a 32-unit grid (see docs/FRONTEND.md).
 function BrandMark(): ReactElement {
   const segments: [number, number, string][] = [
     [3, 8, ROLE_COLORS.Main],
@@ -1084,8 +1064,6 @@ function Header(props: {
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
 }): ReactElement {
-  // Connected is the normal case and needs no chrome: the header only
-  // speaks when the server is not reachable (exception-only status).
   useEffect(() => {
     document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ inline: "nearest" });
   }, [props.screen]);
@@ -1310,11 +1288,11 @@ function About(props: {
           ExtLink,
           {
             className: "mss-about-link",
-            href: "https://github.com/yanlvl99/memory-sentry",
+            href: REPO_URL,
             label: t.github,
           },
           h(Icon, { name: "link-external" }),
-          "yanlvl99/memory-sentry",
+          REPO_URL.replace("https://github.com/", ""),
         ),
       ),
       row(
@@ -1349,7 +1327,7 @@ function CopyDiagnosticButton(props: { onCopy: () => void }): ReactElement {
   );
 }
 
-function NoticePanel(props: { title: string; body: string; detail: string; onCopy: () => void }): ReactElement {
+export function NoticePanel(props: { title: string; body: string; detail?: string; onCopy?: () => void }): ReactElement {
   return h(
     "section",
     { className: "mss-state-panel", role: "alert" },
@@ -1377,7 +1355,7 @@ function NoticePanel(props: { title: string; body: string; detail: string; onCop
         },
         t.contact,
       ),
-      h(CopyDiagnosticButton, { onCopy: props.onCopy }),
+      props.onCopy ? h(CopyDiagnosticButton, { onCopy: props.onCopy }) : null,
     ),
   );
 }
@@ -1439,9 +1417,6 @@ interface RoleRowProps {
   onMenu: (x: number, y: number, target: Target | null) => void;
 }
 
-/** Limit value for one scope. The row is a menu entry, not an editor:
- * clicking opens the limit submenu (inherited source or custom value),
- * the pattern settings apps use for an override. */
 function LimitValue(props: {
   valueMB: number;
   source: "automatic" | "role" | "manual";
@@ -1511,9 +1486,6 @@ function RoleRow(props: RoleRowProps): ReactElement {
   );
 }
 
-/** Drill-in detail for one role: breadcrumb back, then one list whose
- * first row is the role scope and whose remaining rows are its processes.
- * Each limit opens its submenu; process actions stay in the ⋯ menu. */
 function RoleDetail(props: RoleRowProps & {
   onBack: () => void;
   onLimitMenu: (x: number, y: number, target: Target, tag?: string) => void;
@@ -2041,8 +2013,6 @@ function WarningDialog(props: {
       // After the dialog node is removed, or focus drops to <body>.
       setTimeout(() => opener?.focus?.(), 0);
     };
-    // Mount-only: opener capture and focus restore belong to this opening.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const ready = seconds === 0;
   return h(

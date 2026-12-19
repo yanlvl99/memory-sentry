@@ -114,6 +114,13 @@ const en = {
   restoreFailures: "Restore failures",
   started: "Started",
   windowState: "Window state",
+  windowForeground: "Spotify in foreground",
+  windowBackgroundVisible: "Spotify visible in background",
+  windowMinimized: "Spotify minimized",
+  windowHidden: "Spotify window hidden",
+  windowNotRunning: "Spotify is not running",
+  windowNotFound: "Spotify found; window not located",
+  windowNotDetected: "Waiting for detection",
   hiddenFor: "Hidden for",
   clientFocus: "Spotify focus signal",
   systemRam: "System RAM (free / total)",
@@ -164,7 +171,7 @@ const en = {
     "Could not connect to the local server. Check startup.log in %LOCALAPPDATA%\MemorySentryForSpicetify\logs.",
 } as const;
 
-export type Strings = { [K in keyof typeof en]: string };
+type Strings = { [K in keyof typeof en]: string };
 
 const pt: Strings = {
   title: "Memory Sentry",
@@ -277,6 +284,13 @@ const pt: Strings = {
   restoreFailures: "Falhas de restauração",
   started: "Iniciado em",
   windowState: "Estado da janela",
+  windowForeground: "Spotify em primeiro plano",
+  windowBackgroundVisible: "Spotify visível em segundo plano",
+  windowMinimized: "Spotify minimizado",
+  windowHidden: "Janela do Spotify oculta",
+  windowNotRunning: "Spotify não está aberto",
+  windowNotFound: "Spotify detectado; janela não localizada",
+  windowNotDetected: "Aguardando detecção",
   hiddenFor: "Oculto há",
   clientFocus: "Sinal de foco do Spotify",
   systemRam: "RAM do sistema (livre / total)",
@@ -340,34 +354,22 @@ export function fmt(template: string, vars: Record<string, string | number>): st
 }
 
 export function windowLabel(state: WindowState): string {
-  const labels: Record<WindowState, string> =
-    locale === "pt-BR"
-      ? {
-          foreground: "Spotify em primeiro plano",
-          "background-visible": "Spotify visível em segundo plano",
-          minimized: "Spotify minimizado",
-          hidden: "Janela do Spotify oculta",
-          "not-running": "Spotify não está aberto",
-          "window-not-found": "Spotify detectado; janela não localizada",
-          "not-detected": "Aguardando detecção",
-        }
-      : {
-          foreground: "Spotify in foreground",
-          "background-visible": "Spotify visible in background",
-          minimized: "Spotify minimized",
-          hidden: "Spotify window hidden",
-          "not-running": "Spotify is not running",
-          "window-not-found": "Spotify found; window not located",
-          "not-detected": "Waiting for detection",
-        };
-  return labels[state];
+  const keys = {
+    foreground: "windowForeground",
+    "background-visible": "windowBackgroundVisible",
+    minimized: "windowMinimized",
+    hidden: "windowHidden",
+    "not-running": "windowNotRunning",
+    "window-not-found": "windowNotFound",
+    "not-detected": "windowNotDetected",
+  } as const;
+  return t[keys[state]];
 }
 
 export function levelLabel(level: EventLevel): string {
   return level === "error" ? t.levelError : level === "warn" ? t.levelWarn : t.levelInfo;
 }
 
-/** Localized message for a typed API failure; never the raw server string. */
 export function errorText(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.kind === "network") return t.errorUnavailable;
@@ -378,7 +380,6 @@ export function errorText(err: unknown): string {
   return t.serverError;
 }
 
-/** Rewrite the message shapes the server emits in English. */
 export function localizeEvent(message: string): string {
   if (locale !== "pt-BR") return message;
   return message
@@ -393,7 +394,7 @@ export function localizeEvent(message: string): string {
     .replace(/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2).")
     .replace(/^Memory Sentry is disabled; retrying restoration of (\d+).*$/, "Desativado; tentando restaurar $1 limite(s) restante(s).")
     .replace(/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)")
-    .replace(/^Process discovery failed: /, Não foi possível encontrar os processos do Spotify: ")
+    .replace(/^Process discovery failed: /, "Não foi possível encontrar os processos do Spotify: ")
     .replace(/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: ")
     .replace(/; recovery was preserved\.$/, "; recuperação preservada.")
     .replace(/^Limits applied to (\d+) processes$/, "Limites aplicados a $1 processos");

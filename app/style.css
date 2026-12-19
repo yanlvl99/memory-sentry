@@ -1,10 +1,4 @@
-/* Memory Sentry dashboard inside Spotify.
-   One column, hairline-separated sections, 4/8 spacing scale. No decorative
-   gradients or generic cards; colour only carries state or role identity.
-   Measures and their origins are documented in docs/FRONTEND.md. */
-
 .mss-page {
-  /* Spotify's dark theme only; no light-theme variant. */
   color-scheme: dark;
   --mss-border: color-mix(in srgb, #ffffff 14%, transparent);
   --mss-control-border: color-mix(in srgb, #ffffff 38%, transparent);
@@ -13,7 +7,6 @@
   --mss-danger: #ff6b6b;
   --mss-warn: #e6b45c;
   box-sizing: border-box;
-  /* 920 px content column + 24 px inline padding on each side. */
   max-width: 968px;
   margin: 0 auto;
   padding: 0 24px 40px;
@@ -26,7 +19,6 @@
 .mss-page *,
 .mss-page *::before,
 .mss-page *::after { box-sizing: border-box; }
-/* Controls inherit the page font. */
 .mss-page button,
 .mss-page input { font-family: inherit; font-size: inherit; line-height: inherit; color: inherit; }
 .mss-page :focus-visible {
@@ -50,9 +42,6 @@
   white-space: nowrap;
 }
 
-/* Header: underlined tabs inside the page (Marketplace/Primer pattern),
-   never portalised into Spotify's topbar, plus the GitHub contact and
-   connection state only when the server is not reachable. */
 .mss-header {
   display: flex;
   flex-wrap: nowrap;
@@ -110,7 +99,6 @@
 }
 .mss-link-btn:hover { text-decoration-color: currentColor; }
 
-/* Tabs never wrap: the strip scrolls sideways instead. */
 .mss-nav {
   display: flex;
   flex: 1 1 auto;
@@ -153,15 +141,11 @@
   flex: none;
 }
 
-/* Update screen. */
 .mss-update { padding: 24px 0 8px; }
 .mss-update .mss-h3 { margin-top: 32px; }
 .mss-up-head { display: flex; gap: 12px; align-items: flex-start; }
 .mss-up-head .mss-hint { margin-top: 4px; }
 .mss-up-head .mss-brand-mark { margin-top: -2px; }
-/* Long notes scroll inside their surface (Sparkle's update window keeps
-   a short notes viewport so the actions stay put): 244 px = 16 top padding
-   + nine 24 px lines + half the tenth line as the scroll affordance. */
 .mss-update-notes {
   margin: 0;
   max-height: 244px;
@@ -178,7 +162,6 @@
 .mss-update .mss-actions { margin-top: 24px; align-items: center; }
 .mss-actions .mss-link-btn { min-height: 36px; }
 
-/* About rows share the settings label track. */
 .mss-about-head { display: flex; align-items: center; gap: 12px; }
 .mss-about { margin-top: 8px; }
 .mss-about-row {
@@ -191,8 +174,6 @@
   border-top: 1px solid var(--mss-border);
 }
 .mss-about-row .mss-hint { display: block; margin-top: 4px; }
-/* One axis 21 from the row top (1 border + 4 padding + 16): label/text 20 line padded 6, 32 controls
-   flush, 24 switch margined 4 - all centres at 4 + 16 = 20. */
 .mss-about-row > span:first-child, .mss-about-row > .mss-num { padding-top: 6px; }
 .mss-about-row .mss-switch { margin-top: 4px; }
 .mss-about-link {
@@ -213,7 +194,6 @@
 .mss-sup .mss-btn { min-height: 32px; height: 32px; padding: 0 12px; }
 .mss-btn .mss-icon { width: 16px; height: 16px; margin-right: 8px; }
 
-/* Summary: the one number that matters, then mode. */
 .mss-summary {
   display: flex;
   flex-wrap: wrap;
@@ -222,7 +202,7 @@
   gap: 16px 24px;
   padding: 24px 0 16px;
 }
-.mss-eyebrow { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--mss-muted); }
+.mss-total-label { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--mss-muted); }
 .mss-total {
   margin-top: 4px;
   font-size: 28px;
@@ -236,9 +216,6 @@
 .mss-mode {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
-  /* Centre on the total: label 20 + gap 4 + total 36/2 = 42 from the
-     summary top; mode is 36 tall, so margin-top = 42 - 18 = 24. Equal
-     1fr segments: width is twice the wider label, never shifts by state. */
   margin-top: 24px;
   gap: 2px;
   padding: 2px;
@@ -263,8 +240,6 @@
   font-weight: 700;
 }
 
-/* Composition bar: one segment per process, coloured by role. Overflow stays
-   visible so a segment's focus outline is never clipped. */
 .mss-composition-wrap { padding-bottom: 16px; }
 .mss-composition { display: flex; gap: 2px; height: 24px; }
 .mss-seg {
@@ -281,9 +256,6 @@
 .mss-seg:hover { box-shadow: inset 0 0 0 2px #ffffff; }
 .mss-seg:focus-visible { z-index: 1; outline-offset: 1px; }
 
-/* Roles table. One grid for the column head and role rows, so Resident
-   and Limit line up. The row bleeds 8 px each side for its hover surface
-   and pads 8 back onto the page grid. */
 .mss-roles { border-top: 1px solid var(--mss-border); }
 .mss-roles-head { padding: 24px 0 8px; }
 .mss-role-head,
@@ -309,8 +281,6 @@
 .mss-role-head > span:nth-child(1) { grid-area: name; }
 .mss-role-head > span:nth-child(2) { grid-area: resident; }
 .mss-role-head > span:nth-child(3) { grid-area: limit; }
-/* The whole row is the expand control. Negative inline margin lets the
-   hover surface breathe without shifting the grid columns. */
 .mss-role-row {
   width: calc(100% + 16px);
   margin: 0 -8px;
@@ -366,8 +336,6 @@
 .mss-input-invalid { border-color: var(--mss-danger); }
 .mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-state-warn { color: var(--mss-warn); }
-/* Process tag (subLabel: network, #7, ext): static data, mono, no pill
-   border - pills are controls here, tags are not clickable. */
 .mss-subtag {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
@@ -405,13 +373,11 @@
 }
 .mss-menu-item:hover, .mss-menu-item:focus { background: color-mix(in srgb, #ffffff 8%, transparent); }
 
-/* Sections and settings rows. */
 .mss-section {
   margin-top: 32px;
   padding-top: 24px;
   border-top: 1px solid var(--mss-border);
 }
-/* First section in a panel: the tab underline already separates it. */
 [role="tabpanel"] > .mss-section:first-child { margin-top: 0; padding-top: 24px; border-top: 0; }
 .mss-section-head {
   display: flex;
@@ -432,16 +398,7 @@
 .mss-setting-label { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
 .mss-setting .mss-setting-label { padding-top: 6px; }
-/* Equal filter chips (Carbon tag lg / Primer: height 32, side padding 12,
-   gap 8, label centred). Width = ceil4(widest label 83.8 + 2*12 + 2 border)
-   = 112; group = 3*112 + 2*8 = 352, starting on the control column edge.
-   Filling the 656 px column made each chip 213.3 px for a ~84 px label;
-   below 352 + 32 page padding the grid wraps 2+1 instead of squeezing. */
 .mss-chips { display: grid; grid-template-columns: repeat(auto-fit, 112px); gap: 8px; }
-/* Spotify filter-chip geometry: unselected is a raised surface with white
-   text (14.4:1 on #2a2a2a), selected inverts to white. Muted text on the
-   page background read as disabled, not unselected. Fill alone carries
-   the state; no check glyph. */
 .mss-chip {
   display: inline-flex;
   align-items: center;
@@ -468,9 +425,6 @@
   background: #ffffff;
   font-weight: 600;
 }
-/* Fixed columns so both tracks align: end labels 80 (longest measures
-   75.2 at 12px), value 100 (longest is fractional: "10,5 segundos"
-   measures 97.5 at 600 14px, ceil4 = 100). Track = 656-80-80-100-24 = 372. */
 .mss-slider {
   margin-top: 4px;
   display: grid;
@@ -490,7 +444,6 @@
 }
 .mss-slider-value { text-align: right; white-space: nowrap; font-weight: 600; }
 
-/* Banners, states, actions. */
 .mss-banner {
   margin-top: 16px;
   padding: 12px 16px;
@@ -567,7 +520,6 @@
 }
 @keyframes mss-spin { to { transform: rotate(360deg); } }
 
-/* Diagnostics. */
 .mss-switch-row { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-switch {
   display: inline-flex;
@@ -602,16 +554,14 @@
 .mss-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .mss-filter { width: auto; flex: 1 1 224px; max-width: 352px; }
 .mss-filter-row > span:empty { display: none; }
-/* Scrollable table region: edge shadows appear only while more columns are
-   off-screen (local/scroll background attachment trick). */
 .mss-table-wrap {
   overflow-x: auto;
   margin-top: 8px;
   background:
-    linear-gradient(to right, #121212 30%, transparent) left / 32px 100% no-repeat local,
-    linear-gradient(to left, #121212 30%, transparent) right / 32px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
+  linear-gradient(to right, #121212 30%, transparent) left / 32px 100% no-repeat local,
+  linear-gradient(to left, #121212 30%, transparent) right / 32px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
 }
 .mss-table-wrap:focus-visible { outline-offset: -2px; }
 .mss-table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; font-size: 12px; line-height: 16px; }
@@ -653,7 +603,6 @@
 .mss-event-level-warn { color: var(--mss-warn); }
 .mss-event-level-error { color: var(--mss-danger); }
 
-/* Fineprint and dialog. */
 .mss-fineprint {
   margin-top: 24px;
   padding-top: 16px;
@@ -705,22 +654,18 @@
   .mss-switch-knob { transition: none; }
 }
 
-/* Breakpoints follow the content that breaks, not device names: About rows
-   stack at 767, the role grid at 725, settings rows at 699. */
 @media (max-width: 767px) {
   .mss-page { padding: 0 16px 40px; }
   .mss-about-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 0; }
-  /* Diagnostics table fits instead of scrolling: CPU/Faults are the least
-     useful columns and go first. */
-  .mss-table { min-width: 0; }
+    .mss-table { min-width: 0; }
   .mss-table th:nth-child(5), .mss-table td:nth-child(5),
   .mss-table th:nth-child(6), .mss-table td:nth-child(6) { display: none; }
 }
 @media (max-width: 725px) {
   .mss-role-head { display: none; }
   .mss-role-row {
-    grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
-    grid-template-areas:
+  grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
+  grid-template-areas:
       "name resident chevron"
       "limit limit limit";
   }
@@ -729,9 +674,7 @@
   .mss-setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 400px) {
-  /* Summary stacks in both languages: pt needs 367 of content side by
-     side, EN 328 - one breakpoint, no half-wrapped state. */
-  .mss-summary { flex-direction: column; align-items: flex-start; }
+    .mss-summary { flex-direction: column; align-items: flex-start; }
   .mss-mode { margin-top: 0; }
 }
 @media (max-width: 560px) {
@@ -745,9 +688,6 @@
   .mss-filter { max-width: none; }
 }
 
-
-/* Drill-in detail and limit submenu. Measures stay on the documented
-   scale: 16 px icons, 32 px controls, 40/44 px rows, 8 px gaps. */
 .mss-detail { padding: 24px 0 8px; }
 .mss-breadcrumb {
   display: flex; align-items: center; gap: 8px;
@@ -774,8 +714,6 @@
   grid-template-columns: minmax(144px, 1fr) 88px 220px 32px;
   grid-template-areas: "name resident limit chevron";
   align-items: center; gap: 8px 16px;
-  /* Pitch 49 = 48 content + 1 hairline, like role rows 45 = 44 + 1.
-     The 36 button centres at (48-36)/2 = 6, on integer pixels. */
   min-height: 49px; padding: 0;
   border-bottom: 1px solid var(--mss-border);
 }
@@ -812,9 +750,9 @@
 .mss-btn-small { min-height: 32px; height: 32px; padding: 0 16px; }
 @media (max-width: 725px) {
   .mss-detail-row {
-    grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
-    grid-template-rows: 32px 36px;
-    grid-template-areas: "name resident chevron" "limit limit limit";
+  grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
+  grid-template-rows: 32px 36px;
+  grid-template-areas: "name resident chevron" "limit limit limit";
   }
   .mss-limit-value-btn { width: 100%; }
   .mss-detail-head { gap: 8px; }

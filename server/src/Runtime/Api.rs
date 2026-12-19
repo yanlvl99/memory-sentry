@@ -7,12 +7,12 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
-pub(crate) const CONTRACT_VERSION: u32 = 2;
+pub(crate) const API_VERSION: u32 = 2;
 
 pub(crate) fn error_payload(code: &str, message: &str) -> String {
     format!(
         "{{\"ok\":false,\"contractVersion\":{},\"error\":{},\"errorCode\":{}}}",
-        CONTRACT_VERSION,
+        API_VERSION,
         json_quote(message),
         json_quote(code)
     )
@@ -117,7 +117,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
 
     format!(
         "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
-        CONTRACT_VERSION,
+        API_VERSION,
         json_quote(VERSION),
         json_quote(&state.started_at),
         json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
@@ -489,12 +489,12 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
                 return (409, "Conflict", error_payload("restore_incomplete", "Some process limits could not be released yet."));
             }
             state.shutdown_requested = true;
-            return (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{CONTRACT_VERSION}}}"));
+            return (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{API_VERSION}}}"));
         }
         _ => return (400, "Bad Request", error_payload("unknown_action", "Unknown action.")),
     };
     match result {
-        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{CONTRACT_VERSION},\"status\":{}}}", status_payload(state))),
+        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{API_VERSION},\"status\":{}}}", status_payload(state))),
         Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
     }
 }
@@ -606,13 +606,13 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
         }
         ("POST", "/api/window-state") => {
             apply_window_state(&mut state, &request.body, now_ms());
-            write_http_response(stream, 200, "OK", &format!(r#"{{"ok":true,"contractVersion":{CONTRACT_VERSION}}}"#), Some(origin));
+            write_http_response(stream, 200, "OK", &format!(r#"{{"ok":true,"contractVersion":{API_VERSION}}}"#), Some(origin));
         }
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
             Ok(()) => {
                 let payload = format!(
                     "{{\"ok\":true,\"contractVersion\":{},\"config\":{}}}",
-                    CONTRACT_VERSION, public_config(&state.settings)
+                    API_VERSION, public_config(&state.settings)
                 );
                 write_http_response(stream, 200, "OK", &payload, Some(origin));
             }
@@ -776,14 +776,14 @@ mod tests {
             include_str!("../../../contract/fixtures/error.json"),
         ] {
             assert!(
-                fixture.contains(&format!("\"contractVersion\": {CONTRACT_VERSION}")),
+                fixture.contains(&format!("\"contractVersion\": {API_VERSION}")),
                 "{fixture}"
             );
         }
         assert_eq!(
             error_payload("bad_request", "Nope."),
             format!(
-                r#"{{"ok":false,"contractVersion":{CONTRACT_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
+                r#"{{"ok":false,"contractVersion":{API_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
             )
         );
     }

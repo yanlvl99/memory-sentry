@@ -1,8 +1,6 @@
-// Loopback API client; decoding and error typing live in contract.ts.
-
 import {
   ApiError,
-  checkContract,
+  checkResponse,
   decodeActionResponse,
   decodeConfigResponse,
   decodeError,
@@ -13,10 +11,10 @@ import {
 } from "./contract";
 
 const API = "http://127.0.0.1:38472";
-const GITHUB_URL = "https://github.com/yanlvl99/memory-sentry";
-export const ISSUES_URL = `${GITHUB_URL}/issues`;
-export const RELEASES_URL = `${GITHUB_URL}/releases`;
-export const INSTALL_GUIDE_URL = `${GITHUB_URL}/blob/main/docs/INSTALLATION.md`;
+export const REPO_URL = "https://github.com/yanlvl99/memory-sentry";
+export const ISSUES_URL = `${REPO_URL}/issues`;
+export const RELEASES_URL = `${REPO_URL}/releases`;
+export const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/docs/INSTALLATION.md`;
 
 // Injected by the installer into the built bundle; see build.mjs.
 declare const MSS_TOKEN: string;
@@ -88,5 +86,5 @@ export function trimRole(role: Role): Promise<Status> {
 }
 
 export async function sendWindowState(focused: boolean, visible: boolean): Promise<void> {
-  checkContract(await request("/api/window-state", { focused, visible }));
+  checkResponse(await request("/api/window-state", { focused, visible }));
 }
