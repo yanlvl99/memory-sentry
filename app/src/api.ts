@@ -79,7 +79,6 @@ export function clearManualCap(role: Role, tag?: string): Promise<Status> {
   return action({ action: "clearManualCap", role, ...(tag !== undefined ? { tag } : {}) });
 }
 
-/** Manual trim frees resident pages only; it never applies a cap. */
 export function trimProcess(pid: number, creation: string): Promise<Status> {
   return action({ action: "trimProcess", pid, creation });
 }
