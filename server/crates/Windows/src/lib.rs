@@ -247,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    fn installer_discovery_fails_closed_on_unreadable_processes() {
+        // System is unreadable to this process; discovery must error, never report "nothing to stop".
+        assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\System")).is_err());
+        assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\no-such-server.exe")).is_ok());
+    }
+
+    #[test]
     fn image_path_match_normalizes_case_slashes_and_verbatim_prefix() {
         let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
         for actual in [

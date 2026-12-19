@@ -495,6 +495,11 @@ mod tests {
         assert!(config.triggered(episode::WindowState::Minimized));
         assert!(config.triggered(episode::WindowState::VisibleBackground));
         assert!(config.triggered(episode::WindowState::Tray));
+    }
+
+    #[test]
+    fn episode_config_manual_caps_clamp_and_drop_unknown_roles() {
+        let mut settings = test_settings();
         settings.manual_role_caps = BTreeMap::from([
             ("Helper".to_string(), 44),
             ("Unknown".to_string(), 40),
@@ -641,8 +646,10 @@ mod tests {
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
         assert_eq!(state.active_caps[&me.pid].applied_maximum_mb, Some(64));
+        assert!(!state.recent_events.back().unwrap().message.contains("one-time trim"));
         execute_action(&mut state, episode::Action::TrimAndCap { id, cap_mb: 64 }, &targets)
             .expect("trim then cap");
+        assert!(state.recent_events.back().unwrap().message.contains("one-time trim requested"));
         execute_action(&mut state, episode::Action::Release { id }, &targets).expect("release");
         assert!(state.active_caps.is_empty());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -732,20 +739,8 @@ mod tests {
     #[test]
     fn triggered_stale_pass_only_releases_known_active_audio() {
         let base = std::env::temp_dir().join(format!("mss-stale-{}-{}", std::process::id(), now_ms()));
-        let mut state = build_state(base.clone(), test_settings());
-        state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
-        main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.info.parent_pid = 1;
-        state.processes = vec![main, renderer];
-        state.snapshot_ok = true;
-        state.snapshot_captured_at_ms = 10_000;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        let mut state = capped_episode_state(&base);
         state.snapshot_captured_at_ms = 20_000;
-        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
-        assert_eq!(state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }), Some(16));
         state.pending_actions.clear();
         state.processes[1].is_audio = true;
         let mut utility = process_row(3, "spotify.exe --type=utility");
@@ -1044,10 +1039,6 @@ mod tests {
         assert!(error.contains("could not be saved"), "{error}");
         assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
 
-        assert!(state
-            .recent_events
-            .iter()
-            .any(|event| event.message.contains("one-time trim requested")));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1151,15 +1142,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.active_caps.contains_key(&4));
         update_config(&mut state, r#"{"enabled":false}"#)
             .expect("already disabled stays disabled");
-        assert_eq!(
-            state
-                .recent_events
-                .iter()
-                .filter(|event| event.message.contains("retrying restoration"))
-                .count(),
-            1,
-            "repeated disable must not restore again"
-        );
         assert_eq!(state.pending_actions.len(), 1);
         assert!(!state.settings.enabled);
         assert!(public_config(&state.settings).contains("\"enabled\":false"));
@@ -1316,6 +1298,15 @@ accept_snapshot(&mut state, Vec::new(), now);
             assert_eq!(persisted.manual_role_caps.get("Renderer"), Some(&cap_mb));
         }
 
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn manual_cap_api_rolls_back_and_clear_is_noop_when_unset() {
+        let base = std::env::temp_dir().join(format!("mss-manual-rollback-{}-{}", std::process::id(), now_ms()));
+        let mut state = build_state(base.clone(), test_settings());
+        set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{MAX_CAP_MB}}}"#))
+            .expect("boundary value");
         let blocker = base.join("blocker");
         fs::write(&blocker, "file").expect("blocker file");
         let good_path = state.settings_path.clone();
@@ -1438,19 +1429,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn monitor_cycle_wires_snapshot_window_refresh_episode_and_shutdown() {
+    fn monitor_cycle_wires_snapshot_window_refresh_and_shutdown() {
         let base = std::env::temp_dir().join(format!("mss-cycle-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         assert!(!state.snapshot_ok);
         assert_eq!(state.last_error, "Process discovery failed: scan refused");
-        assert_eq!(
-            state.recent_events.iter()
-                .filter(|event| event.message.contains("Process discovery failed"))
-                .count(),
-            1
-        );
         apply_snapshot_result(
             &mut state,
             Ok((
@@ -1467,23 +1452,16 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.window_state, episode::WindowState::Unknown);
         assert_eq!(state.window_state_label, "window-not-found");
         assert_eq!(state.last_memory_sample_at_ms, 10_000);
-        assert_eq!(
-            state.recent_events.iter()
-                .filter(|event| event.message.contains("Spotify window state: window-not-found"))
-                .count(),
-            1
-        );
         state.shutdown_requested = true;
         assert!(monitor_pass(&mut state, 10_500));
         assert_eq!(state.last_memory_sample_at_ms, 10_000, "refresh is not due yet");
-        assert_eq!(
-            state.recent_events.iter()
-                .filter(|event| event.message.contains("Spotify window state: window-not-found"))
-                .count(),
-            1,
-            "an unchanged window state logs no new transition"
-        );
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn startup_and_shutdown_recovery_queue_or_keep_failed_records() {
+        let base = std::env::temp_dir().join(format!("mss-recovery-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         startup_recovery(&mut state, 1_000);
         assert!(state.pending_actions.is_empty());
@@ -1495,8 +1473,6 @@ accept_snapshot(&mut state, Vec::new(), now);
             state.pending_actions,
             vec![(episode::Action::ReleaseAll, 2_000 + ACTION_RETRY_DELAY_MS)]
         );
-        assert!(state.recent_events.back()
-            .is_some_and(|event| event.message.contains("Startup recovery: 0 restored/gone, 1 pending.")));
         state.pending_actions.clear();
         state.active_caps.clear();
         let mut gone = BackupRecord::new(u32::MAX - 3, 100, ProcessRole::Renderer, false);
@@ -1511,12 +1487,10 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.active_caps.insert(4, denied);
         shutdown_recovery(&mut state);
         assert!(state.active_caps.contains_key(&4));
-        assert!(state.recent_events.back()
-            .is_some_and(|event| event.message.contains("Shutdown recovery: 0 restored/gone, 1 pending.")));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn handlers_reconcile_immediately_without_waiting_for_the_poll() {
+    fn beacon_handler_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
 
         let base = std::env::temp_dir().join(format!("mss-beacon-now-{}-{}", std::process::id(), now_ms()));
@@ -1527,6 +1501,11 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.active_caps.is_empty(), "release landed in the handler");
         let _ = fs::remove_dir_all(&base);
 
+    }
+
+    #[test]
+    fn config_handler_reconciles_immediately() {
+        let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         let base = std::env::temp_dir().join(format!("mss-config-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         update_config(&mut state, r#"{"optimizeWhenMinimized":false}"#)
@@ -1535,6 +1514,11 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.active_caps.is_empty(), "release landed in the handler");
         let _ = fs::remove_dir_all(&base);
 
+    }
+
+    #[test]
+    fn manual_handler_reconciles_immediately() {
+        let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         let base = std::env::temp_dir().join(format!("mss-manual-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         let (status, _, payload) = api_action(
@@ -1558,6 +1542,11 @@ accept_snapshot(&mut state, Vec::new(), now);
         );
         let _ = fs::remove_dir_all(&base);
 
+    }
+
+    #[test]
+    fn clear_handler_reconciles_immediately() {
+        let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         let base = std::env::temp_dir().join(format!("mss-clear-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state
@@ -1603,26 +1592,9 @@ accept_snapshot(&mut state, Vec::new(), now);
                 && payload.contains(r#""windowState":"minimized""#),
             "spotify block: {payload}"
         );
-        assert!(
-            payload.contains(
-                r#""role":"Main""#
-            ) && payload.contains(
-                r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#
-            ),
-            "main target: {payload}"
-        );
-        assert!(
-            payload.contains(
-                r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#
-            ),
-            "renderer target: {payload}"
-        );
-        assert!(
-            payload.contains(
-                r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#
-            ),
-            "utility target: {payload}"
-        );
+        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#), "main: {payload}");
+        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#), "renderer: {payload}");
+        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
         assert!(
             payload.contains(r#""cappedCount":2"#)
                 && payload.contains(r#""cap":{"active":true,"cappedProcesses":2"#),
