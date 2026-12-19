@@ -256,8 +256,8 @@ mod tests {
             let dir = base.join(dir);
             std::fs::create_dir_all(&dir).unwrap();
             let exe = dir.join("MemorySentry.exe");
-            std::fs::copy(r"C:\Windows\System32\ping.exe", &exe).unwrap();
-            let child = std::process::Command::new(&exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            std::fs::copy(r"C:\Windows\System32\cmd.exe", &exe).unwrap();
+            let child = std::process::Command::new(&exe).args(["/c", "ping -n 30 127.0.0.1"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
             (exe, child)
         };
         let (installed, mut installed_child) = spawn("installed");
