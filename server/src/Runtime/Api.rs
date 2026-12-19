@@ -19,8 +19,7 @@ pub(crate) fn public_config(settings: &Settings) -> String {
 
 pub(crate) fn status_payload(state: &AppState) -> String {
     let targets = descendants(state);
-    let process_count = state.processes.len();
-    let private_working_set_available = process_count > 0
+    let private_working_set_available = !state.processes.is_empty()
         && state
             .processes
             .iter()
@@ -34,11 +33,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             }
         })
     };
-    let spotify_total_mb: f64 = state.processes.iter().filter_map(displayed_memory_mb).sum();
-    let target_total_mb: f64 = targets
-        .iter()
-        .filter_map(|(p, _)| displayed_memory_mb(p))
-        .sum();
     let capped_count = state
         .active_caps
         .values()
@@ -64,15 +58,13 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"privateMB\":{},\"cpuPercent\":{},\"pageFaultCount\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"included\":true,\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_quote(&p.identity),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
             json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
-            json_optional_number(p.metrics.and_then(|m| m.private_mb)),
             json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.cpu_percent)),
-            json_optional_u64(p.metrics.map(|m| m.page_fault_count)),
             json_optional_u64(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_delta)),
             json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_per_sec)),
             if p.metrics.is_none() { -1 } else { 0 },
@@ -110,7 +102,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
                 let _ = write!(failures_buf, "{}", json_quote(failure));
             }
             format!(
-                "{{\"time\":{},\"reason\":{},\"applied\":{},\"processes\":[],\"failures\":[{}]}}",
+                "{{\"time\":{},\"reason\":{},\"applied\":{},\"failures\":[{}]}}",
                 json_quote(&action.time),
                 json_quote(&action.reason),
                 action.applied,
@@ -136,8 +128,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         available_mb: 0,
         load_percent: 0,
     });
-    let (sys_total_mb, sys_avail_mb, mem_load) =
-        (system.total_mb, system.available_mb, system.load_percent);
+let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     // One pressure scale everywhere: the same reading the episode policy
     // acts on, named by availability so it cannot be read backwards.
     let pressure_str = match state.current_pressure {
@@ -146,9 +137,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         MemoryPressure::High => "plentiful",
     };
     let memory = format!(
-        "{{\"spotifyTotalMB\":{},\"targetTotalMB\":{},\"processCount\":{},\"targetCount\":{},\"cappedCount\":{},\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"memoryLoadPercent\":{},\"pressureLevel\":{},\"targets\":[{}],\"sampledAt\":{}}}",
-        json_num(spotify_total_mb), json_num(target_total_mb), process_count, targets.len(), capped_count,
-        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_num(mem_load as f64), json_quote(&pressure_str), targets_buf, json_quote(&iso_now())
+        "{{\"targetCount\":{},\"cappedCount\":{},\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}],\"sampledAt\":{}}}",
+        targets.len(), capped_count,
+        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf, json_quote(&iso_now())
     );
     let telemetry = format!(
         "{{\"lastRestoreDurationMs\":{},\"lastRestoreAt\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultDelta\":{},\"pageFaultsPerSecond\":{},\"sampleIntervalMs\":{}}}",
@@ -162,12 +153,11 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     );
 
     format!(
-        "{{\"ok\":true,\"helper\":{{\"running\":true,\"version\":{},\"node\":\"Server\",\"runtime\":\"Server\",\"startedAt\":{}}},\"spotify\":{{\"found\":{},\"rootPid\":{},\"windowTitle\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}],\"cap\":{{\"active\":{},\"cappedProcesses\":{},\"minMB\":{},\"maxMB\":{}}}}}",
+        "{{\"ok\":true,\"helper\":{{\"running\":true,\"version\":{},\"runtime\":\"Server\",\"startedAt\":{}}},\"spotify\":{{\"found\":{},\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}],\"cap\":{{\"active\":{},\"cappedProcesses\":{}}}}}",
         json_quote(VERSION),
         json_quote(&state.started_at),
         state.root_pid.is_some(),
         state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
-        json_quote(&state.window_title),
         json_quote(state.window_state_label),
         json_quote(&state.window_state_reason),
         hidden_seconds,
@@ -180,9 +170,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         json_quote(&state.last_error),
         events_buf,
         !state.active_caps.is_empty(),
-        capped_count,
-        MIN_CAP_MB,
-        MAX_CAP_MB
+        capped_count
     )
 }
 

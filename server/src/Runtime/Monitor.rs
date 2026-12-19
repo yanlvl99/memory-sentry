@@ -62,7 +62,6 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         snapshot_captured_at_ms: 0,
         snapshot_ok: false,
         root_pid: None,
-        window_title: String::new(),
         window_state: episode::WindowState::Unknown,
         window_state_label: "not-detected",
         window_state_reason: "startup".to_string(),
@@ -940,7 +939,6 @@ pub(crate) fn observe_window_state(
     let pids: Vec<u32> = state.processes.iter().map(|p| p.info.id.pid).collect();
     if pids.is_empty() {
         state.root_pid = None;
-        state.window_title.clear();
         return (
             episode::WindowState::Unknown,
             "not-running",
@@ -991,7 +989,6 @@ pub(crate) fn observe_window_state(
     };
     if let Some(window) = chosen {
         state.root_pid = Some(window.pid);
-        state.window_title = window.title;
     }
     (window, label, reason)
 }

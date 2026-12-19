@@ -53,9 +53,6 @@ function MSSCeilingMB(process, fallbackMB) {
     ? Number(process.limitMB ?? process.manualCapMB ?? fallbackMB)
     : null;
 }
-function MSSProcessKey(process) {
-  return process.identity || `${process.pid}:${process.creation}`;
-}
 function MSSServerLabel(helper) {
   if (!helper) return MSS_PT ? 'Servidor' : 'Server';
   return `${helper.runtime || 'Server'} ${helper.version || ''}`.trim();

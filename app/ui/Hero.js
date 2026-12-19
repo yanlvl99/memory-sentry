@@ -54,7 +54,7 @@ function Hero(props) {
         )
       ),
       h('div', { className: 'mss-seg mss-seg-mode', role: 'group', 'aria-label': tx('modeLabel') },
-        h(MSSSegButton, { label: tx('segAuto'), iconName: 'auto', active: isEnabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('enabled'); } }),
+        h(MSSSegButton, { label: tx('segEnabled'), iconName: 'auto', active: isEnabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('enabled'); } }),
         h(MSSSegButton, { label: tx('segDisabled'), iconName: 'disabled', active: isDisabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('disabled'); } })
       )
     ),

@@ -381,7 +381,7 @@ function MSSApp() {
       await MSSRequest('/api/action', { method: 'POST', body: { action: 'setManualCap', role: process.role, capMB } });
       const updatedStatus = await MSSRequest('/api/status');
       setStatus(updatedStatus);
-      setManualInputs(previous => ({ ...previous, [MSSProcessKey(process)]: String(capMB) }));
+      setManualInputs(previous => ({ ...previous, [process.role]: String(capMB) }));
       const applied = (updatedStatus.memory?.targets || []).some(target => target.role === process.role && target.capped);
       setManualMessage({ text: tx(applied ? 'limitApplied' : 'limitSavedForBackground'), error: false });
     } catch (err) {
@@ -460,7 +460,7 @@ function MSSApp() {
 
   async function pinCurrentCeiling(process) {
     if (process.manualCapMB != null) return;
-    const key = MSSProcessKey(process);
+    const key = process.role;
     const capMB = Number(manualInputs[key] ?? process.limitMB ?? process.defaultCapMB);
     await applyManualLimit(process, capMB);
   }

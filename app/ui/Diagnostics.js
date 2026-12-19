@@ -20,7 +20,7 @@ function Diagnostics(props) {
   const { status, telemetry, events, debug, onDebug } = props;
   const spotify = status?.spotify || {};
   const helper = status?.helper || {};
-  const cap = status?.cap || {};
+  const cap = status?.config?.policy || {};
   const memory = status?.memory || {};
   const targets = Array.isArray(memory.targets) ? memory.targets : [];
   const [tab, setTab] = R.useState('overview');

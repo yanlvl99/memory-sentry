@@ -187,7 +187,6 @@ pub(crate) struct AppState {
     snapshot_captured_at_ms: u64,
     snapshot_ok: bool,
     root_pid: Option<u32>,
-    window_title: String,
     window_state: episode::WindowState,
     /// API/log label for `window_state`; the string lives only at that edge.
     window_state_label: &'static str,
@@ -1816,21 +1815,21 @@ accept_snapshot(&mut state, Vec::new(), now);
             payload.contains(
                 r#""role":"Main""#
             ) && payload.contains(
-                r#""capped":true,"manual":false,"included":true,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#
+                r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#
             ),
             "main target: {payload}"
         );
         // Renderer: capped, manual and default stay distinct fields.
         assert!(
             payload.contains(
-                r#""capped":true,"manual":false,"included":true,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#
+                r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#
             ),
             "renderer target: {payload}"
         );
         // Utility: the recycled record neither caps nor counts.
         assert!(
             payload.contains(
-                r#""capped":false,"manual":false,"included":true,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#
+                r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#
             ),
             "utility target: {payload}"
         );

@@ -169,8 +169,8 @@
 .mss-chip-btn { border: 1px solid var(--mss-border); background: transparent; color: var(--mss-muted); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; }
 .mss-chip-btn:hover { color: var(--spice-text, #fff); border-color: var(--spice-text, #fff); }
 .mss-chip-btn:focus-visible { outline: 2px solid var(--spice-text, #fff); outline-offset: 2px; }
-.mss-identity-limit { display: inline-flex; align-items: center; gap: 6px; }
-.mss-identity-limit .mss-input { width: 72px; }
+.mss-role-limit { display: inline-flex; align-items: center; gap: 6px; }
+.mss-role-limit .mss-input { width: 72px; }
 
 .mss-tag { padding: 3px 6px; border: 1px solid var(--mss-border); border-radius: 4px; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mss-muted); white-space: nowrap; }
 .mss-tag-on { color: var(--spice-button, #1ed760); border-color: color-mix(in srgb, var(--spice-button, #1ed760) 45%, transparent); }
