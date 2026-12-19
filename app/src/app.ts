@@ -226,7 +226,6 @@ export function App(): ReactElement {
   const [errorDetail, setErrorDetail] = useState("");
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [settingsError, setSettingsError] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
@@ -430,7 +429,7 @@ export function App(): ReactElement {
     if (!status) return false;
     const previous = status.config;
     setSaving(true);
-    setSettingsError("");
+    setMessage(null);
     setStatus((current) => (current ? { ...current, config: next } : current));
     try {
       const saved = await saveConfig(next);
@@ -438,7 +437,6 @@ export function App(): ReactElement {
       return true;
     } catch (err) {
       setStatus((current) => (current ? { ...current, config: previous } : current));
-      setSettingsError(`${t.saveFailed} ${errorText(err)}`);
       setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true });
       return false;
     } finally {
@@ -769,7 +767,7 @@ export function App(): ReactElement {
       onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) =>
         void persist({ ...config, [key]: value }),
     }),
-    settingsError ? banner(settingsError, "error") : null,
+    message ? banner(message.text, message.error ? "error" : "") : null,
           h(
       "details",
       { className: "mss-fineprint" },
