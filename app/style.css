@@ -279,14 +279,19 @@
 .mss-seg:hover { box-shadow: inset 0 0 0 2px #ffffff; }
 .mss-seg:focus-visible { z-index: 1; outline-offset: 1px; }
 
-/* Roles table. One grid for role rows and their process rows, so
-   Resident/State/Limit line up between parent and children. The expanded
-   panel bleeds 16 px each side and pads 16 px back, keeping its grid on the
-   page grid while its surface extends past it. */
+/* Roles table. One grid for the column head and role rows, so Resident
+   and Limit line up. The row bleeds 8 px each side for its hover surface
+   and pads 8 back onto the page grid. */
 .mss-roles { border-top: 1px solid var(--mss-border); }
 .mss-roles-head { padding: 24px 0 8px; }
 .mss-role-head,
-.mss-role-row,
+.mss-role-row {
+  display: grid;
+  grid-template-columns: minmax(144px, 1fr) 88px 220px 32px;
+  grid-template-areas: "name resident limit chevron";
+  align-items: center;
+  gap: 8px 16px;
+}
 .mss-role-head {
   min-height: 32px;
   padding: 8px 0;
@@ -719,7 +724,13 @@
 }
 @media (max-width: 725px) {
   .mss-role-head { display: none; }
-  .mss-role-row,   }
+  .mss-role-row {
+    grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
+    grid-template-areas:
+      "name resident chevron"
+      "limit limit limit";
+  }
+}
 @media (max-width: 699px) {
   .mss-setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
