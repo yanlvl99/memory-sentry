@@ -100,7 +100,7 @@ function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): 
 
 function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
   return {
-    x: Math.max(8, Math.min(x, innerWidth - MENU_WIDTH - 16)),
+    x: Math.max(8, Math.min(x, innerWidth - MENU_WIDTH - 8)),
     y: Math.max(8, Math.min(y, innerHeight - height - 8)),
   };
 }
@@ -650,7 +650,7 @@ export function App(): ReactElement {
     onToggle: () => setExpandedRole(entry.role),
     onMenu: (x: number, y: number, target: Target | null) => {
       menuTrigger.current = document.activeElement;
-      setMenu({ ...clampMenu(x, y, target ? 166 : 134), target, role: entry.role });
+      setMenu({ ...clampMenu(x, y, target ? 134 : 102), target, role: entry.role });
     },
   });
 
@@ -695,7 +695,7 @@ export function App(): ReactElement {
             setManualInputs((prev) => ({ ...prev, [key]: String(pinned ?? inherited) }));
             setManualInvalid((prev) => ({ ...prev, [key]: false }));
             setLimitMenu({
-              ...clampMenu(x, y, 248),
+              ...clampMenu(x, y, 207),
               role: detailEntry.role,
               tag,
               pid: target.pid,

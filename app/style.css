@@ -7,6 +7,7 @@
   --mss-danger: #ff6b6b;
   --mss-warn: #e6b45c;
   box-sizing: border-box;
+  overflow-x: clip;
   max-width: 968px;
   margin: 0 auto;
   padding: 0 24px 40px;
@@ -379,7 +380,7 @@
   background: transparent; color: var(--mss-muted); font-size: 16px; line-height: 16px; cursor: pointer;
 }
 .mss-menu-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
-.mss-menu-backdrop { position: fixed; inset: 0; z-index: 40; }
+.mss-menu-backdrop { position: fixed; inset: 0; z-index: 40; overflow: hidden; }
 .mss-menu {
   position: fixed; width: 264px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 4px; border: 1px solid var(--mss-border);
   border-radius: 8px; background: #282828; box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
