@@ -27,7 +27,7 @@ Do not call the release stable until all required desktop tests are complete.
 - [ ] Verify the update check: prerelease installs see prereleases, stable installs do not, Later dismisses that version, turning the automatic check off stops the request, and Download MSI matches the machine architecture (release-page fallback when the asset is missing).
 - [ ] Verify English/Portuguese UI language selection.
 - [ ] Verify no network telemetry is emitted by the server.
-- [ ] Verify Programs and Features / Settings > Apps shows the colored product icon and the repository link, and that install/uninstall progress text names the two long steps (installing the plugin via `spicetify apply`, releasing limits on uninstall).
+- [ ] Verify Programs and Features / Settings > Apps shows the colored product icon and the repository link, that install/uninstall progress text names the two long steps (installing the plugin via `spicetify apply`, releasing limits on uninstall), that the branded dialog/banner bitmaps render without covering wizard text, and that Cancel is hidden while the deferred steps run.
 - [ ] Verify uninstall removes only the Memory Sentry program files and Custom App, erases the access token and the settings copies that can hold it (`settings.json.bad`, `settings.json.tmp`, `settings.previous`, including the legacy folder copy; an unparseable settings file is deleted instead of kept), and leaves parseable settings and logs under `%LOCALAPPDATA%\MemorySentryForSpicetify` for a reinstall, which generates a fresh token.
 
 ## Public release
