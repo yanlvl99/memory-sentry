@@ -33,8 +33,10 @@ instead of offering a wrong-architecture installer.
 Three screens share one header: Overview (resident total, composition bar, roles), Settings (background
 triggers, delay/refresh, limits and risks, About and update check) and Diagnostics (measurements,
 process table, activity). Spotify's sidebar already names the app, so the page has no title or version
-of its own; the header has the tabs and the GitHub issues link, and shows connection state only when the
-server cannot be reached. Product name, mark and installed version appear once, in Settings > About.
+of its own; the header has the tabs and a GitHub link to the repository home page. It shows a compact
+Disabled pill while Memory Sentry is off, and connection state only when the server cannot be reached.
+Action feedback (activated, deactivated, trim, copy) is a bottom-centre toast that dismisses itself
+after 4 s; errors stay until dismissed. It never pushes the page layout. Product name, mark and installed version appear once, in Settings > About.
 Copy diagnostics sits in Diagnostics, in Settings > About next to Report a problem, and on the
 offline/mismatch panels. There is no footer.
 
@@ -45,9 +47,13 @@ it comes from ("Automatic", "From role", or "Manual" plus the MB); clicking open
 the inherited choice and "Custom limit", which reveals the number field and Apply in the same menu.
 Which limit wins, and what a manual trim does, is in [SERVER.md](SERVER.md#current-behavior).
 Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
-in the right-click / ⋯ menu. Tags are plain mono text (`#7`, `ext`, `network`), not
+in the right-click / ⋯ menu. Menus are measured after rendering and shifted back inside the viewport
+with an 8 px margin, including on resize, because the host can offset fixed positioning. Trim items
+are disabled while Memory Sentry is off, busy or offline; copying the PID stays available. Tags are plain mono text (`#7`, `ext`, `network`), not
 pills, because pills are controls here. A capped process shows no state text, and there is no
-over-limit state: the Windows cap does not allow a process above its limit.
+over-limit state: the Windows cap does not allow a process above its limit. "Not applied" is a
+warning only when the selected background state should be capped right now; while disabled or in the
+foreground the configured limit is shown without repeating the state on every row.
 
 When GitHub Releases has a newer version, an Update tab with a dot appears; nothing switches screens
 or moves focus by itself. The update screen shows the mark once, "Update available", the installed
