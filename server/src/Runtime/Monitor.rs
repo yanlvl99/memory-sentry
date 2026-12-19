@@ -253,7 +253,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
                 Err(_) => continue,
             }
         }
-        let id: episode::ProcessId = process.info.id.into();
+        let id = episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time };
         let Some(metrics) = process.metrics else {
             if let Some(sample) = state.samples.get_mut(&id) {
                 sample.derived = Derived::default();
@@ -303,7 +303,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
     let active: BTreeSet<episode::ProcessId> = state
         .processes
         .iter()
-        .map(|p| p.info.id.into())
+        .map(|p| episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time })
         .collect();
     state.samples.retain(|id, _| active.contains(id));
 }
@@ -369,7 +369,7 @@ pub(crate) fn apply_episode_cap(
         restore_previous_record(state, id.pid, previous);
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
-    match memleash::pin_working_set(id.into(), cap_mb, trim_first)
+    match memleash::pin_working_set(memleash::ProcessId { pid: id.pid, creation_time: id.creation_time }, cap_mb, trim_first)
         .map_err(|error| error.to_string())
     {
         Ok(outcome) => {
@@ -594,7 +594,7 @@ pub(crate) fn execute_action(
     };
     match action {
         episode::Action::Trim { id } => {
-            memleash::empty_working_set(id.into())
+            memleash::empty_working_set(memleash::ProcessId { pid: id.pid, creation_time: id.creation_time })
                 .map_err(|error| error.to_string())?;
             log_event(
                 state,
@@ -755,7 +755,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             .filter(|process| process.is_audio)
             .filter_map(|process| {
                 ProcessRole::from_label(&process.role).map(|role| episode::Process {
-                    id: process.info.id.into(),
+                    id: episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time },
                     role,
                     audio_active: true,
                 })
@@ -767,7 +767,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             descendants(state)
                 .iter()
                 .map(|(process, role)| episode::Process {
-                    id: process.info.id.into(),
+                    id: episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time },
                     role: *role,
                     audio_active: process.is_audio,
                 })

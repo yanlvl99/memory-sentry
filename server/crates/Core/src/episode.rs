@@ -135,19 +135,6 @@ pub struct ProcessId {
     pub creation_time: u64,
 }
 
-#[cfg(windows)]
-impl From<memleash::ProcessId> for ProcessId {
-    fn from(id: memleash::ProcessId) -> Self {
-        Self { pid: id.pid, creation_time: id.creation_time }
-    }
-}
-
-#[cfg(windows)]
-impl From<ProcessId> for memleash::ProcessId {
-    fn from(id: ProcessId) -> Self {
-        Self { pid: id.pid, creation_time: id.creation_time }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Process {

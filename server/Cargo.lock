@@ -28,9 +28,6 @@ dependencies = [
 [[package]]
 name = "memory-sentry-core"
 version = "1.0.0-rc.11"
-dependencies = [
- "memleash",
-]
 
 [[package]]
 name = "memory-sentry-server"

@@ -568,7 +568,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
-        let id: episode::ProcessId = me.into();
+        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
         let targets = vec![episode::Process { id, role: ProcessRole::Renderer, audio_active: false }];
         execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(load_backup_file(&state.backup_path)[0].applied_maximum_mb, Some(16));
 
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
-        let id: episode::ProcessId = me.into();
+        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
         let mut stale = BackupRecord::new(me.pid, 999, false);
         stale.record_applied_cap(16, false);
         state.active_caps.insert(me.pid, stale);
