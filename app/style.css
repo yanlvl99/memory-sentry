@@ -409,7 +409,6 @@
   padding: 16px 0;
   border-top: 1px solid var(--mss-border);
 }
-.mss-setting:first-of-type { margin-top: 8px; }
 .mss-setting-label { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
 .mss-setting .mss-setting-label { padding-top: 6px; }

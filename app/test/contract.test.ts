@@ -7,7 +7,6 @@ import { clearManualCap, saveConfig, setManualCap, trimProcess, trimRole } from 
 import {
   ApiError,
   API_VERSION,
-  effectiveCapMB,
   scopeKey,
   decodeActionResponse,
   decodeConfigResponse,
@@ -294,9 +293,5 @@ test("action bodies carry scope exactly", async () => {
       optimizeWhenHidden: false,
     },
   ]);
-  const target = decodeStatus(fixture("status.json")).memory.targets[2]!;
-  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40, tagManualCapMB: 80 }), 80);
-  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40, tagManualCapMB: null }), 40);
-  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: null, tagManualCapMB: null }), null);
   assert.ok(scopeKey("Renderer", "#7") !== scopeKey("Renderer", "#3"));
 });

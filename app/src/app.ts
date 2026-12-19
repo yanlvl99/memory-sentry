@@ -12,7 +12,7 @@ import {
   trimProcess,
   trimRole,
 } from "./api";
-import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
+import { ApiError, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update";
@@ -50,10 +50,6 @@ function roleState(processes: Target[]): { text: string; tone: string } {
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
-function extLabel(label: string): string {
-  return `${label} (${t.opensNewTab})`;
-}
-
 function ExtLink(props: {
   href: string;
   className: string;
@@ -69,7 +65,7 @@ function ExtLink(props: {
       target: "_blank",
       rel: "noopener noreferrer",
       title: props.title,
-      "aria-label": extLabel(props.label),
+      "aria-label": `${props.label} (${t.opensNewTab})`,
     },
     props.children,
   );
@@ -947,7 +943,8 @@ export function App(): ReactElement {
 }
 
 // Octicons 16 (MIT).
-const ICON_PATHS: Record<string, string[]> = {
+type IconName = "chevron-right" | "arrow-left" | "kebab-horizontal" | "check" | "copy" | "download" | "link-external" | "github";
+const ICON_PATHS: Record<IconName, string[]> = {
   "chevron-right": ["M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"],
   "arrow-left": ["M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"],
   "kebab-horizontal": ["M8 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm13 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"],
@@ -957,7 +954,7 @@ const ICON_PATHS: Record<string, string[]> = {
   "link-external": ["M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"],
   "github": ["M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11"],
 };
-function Icon(props: { name: keyof typeof ICON_PATHS; size?: number }): ReactElement {
+function Icon(props: { name: IconName; size?: number }): ReactElement {
   const size = props.size ?? 16;
   return h(
     "svg",
@@ -970,7 +967,7 @@ function Icon(props: { name: keyof typeof ICON_PATHS; size?: number }): ReactEle
       "aria-hidden": "true",
       focusable: "false",
     },
-    (ICON_PATHS[props.name] ?? []).map((d) => h("path", { key: d, d })),
+    ICON_PATHS[props.name].map((d) => h("path", { key: d, d })),
   );
 }
 
@@ -1496,8 +1493,8 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const state = roleState(props.processes);
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
-  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? effectiveCapMB(p)))];
-  const anyManual = props.processes.some((p) => effectiveCapMB(p) !== null);
+  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB))];
+  const anyManual = props.processes.some((p) => (p.tagManualCapMB ?? p.roleManualCapMB) !== null);
   const limitText =
     shown.length === 1 && shown[0] === null
       ? "—"
@@ -1600,8 +1597,8 @@ function RoleDetail(props: RoleRowProps & {
       ),
     ),
     h(
-      "div",
-      { className: "mss-detail-list" },
+      Fragment,
+      null,
       h(
         "div",
         { className: "mss-detail-row mss-detail-scope", onContextMenu: openMenu(null) },
@@ -1867,8 +1864,8 @@ function Diagnostics(props: {
     ),
     props.debug
       ? h(
-          "div",
-          { className: "mss-debug" },
+          Fragment,
+          null,
           h("h3", { className: "mss-h3" }, t.telemetry),
           h(
             "div",
