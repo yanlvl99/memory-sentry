@@ -180,8 +180,6 @@ function MenuShell(props: {
     ),
   );
 }
-// Moves focus by delta, wrapping; with none focused, delta 1 lands on the
-// first match and delta -1 on the last.
 // Fixed like the menus, so it measures itself and corrects the same host
 // offset MenuShell does; x/y are the desired viewport position.
 function Tooltip(props: { x: number; y: number; below: boolean; children?: ReactNode }): ReactElement {
@@ -213,6 +211,8 @@ function Tooltip(props: { x: number; y: number; below: boolean; children?: React
     props.children,
   );
 }
+// Moves focus by delta, wrapping; with none focused, delta 1 lands on the
+// first match and delta -1 on the last.
 function cycleFocus(selector: string, delta: number): void {
   const items = [...document.querySelectorAll<HTMLElement>(selector)];
   const at = items.indexOf(document.activeElement as HTMLElement);
@@ -353,7 +353,9 @@ export function App(): ReactElement {
       document.querySelector<HTMLElement>(".mss-menu")?.focus();
     else cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", 1);
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); closeMenu(); }
+      if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
+      // Tab closes and keeps its default move from the refocused trigger.
+      else if (event.key === "Tab") closeMenu();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", event.key === "ArrowDown" ? 1 : -1);
@@ -842,8 +844,6 @@ export function App(): ReactElement {
                   },
                   tabIndex: index === 0 ? 0 : -1,
                   "aria-label": `${targetName(target.role, target.subLabel)} · ${formatMB(mb)} MB · ${pct}%`,
-                  "aria-haspopup": "menu",
-                  "aria-expanded": menu?.target?.pid === target.pid && menu.target.creation === target.creation,
                   "aria-describedby": hover?.pid === target.pid && hover.creation === target.creation ? "mss-tooltip" : undefined,
                   onMouseEnter: show, onFocus: show, onMouseLeave: hide, onBlur: hide,
                   onClick: () => { hide(); setExpandedRole(target.role); },

@@ -112,10 +112,9 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
 - Targets are at least 32 px tall, except the switch (40x24, isolated), the slider (24) and the
   composition segments (24 tall; the role row below opens the same page at 44). Focus is a visible
   2 px outline, inset inside menus and scroll areas so it is never clipped.
-- The composition bar is one Tab stop with roving tabindex (ArrowLeft/Right/Home/End between
+- The composition bar is one Tab stop (the first segment; ArrowLeft/Right/Home/End move between
   segments); focusing a segment shows its tooltip, described by `aria-describedby`, Escape
-  dismisses it, and ContextMenu / Shift+F10 opens the process menu (`aria-haspopup`/`aria-expanded`
-  on the segment).
+  dismisses it, and ContextMenu / Shift+F10 opens the process menu.
 - Tabs are an APG tablist (roving tabindex, arrow/Home/End). The mode switch and the limit menu
   choices are radiogroups with roving tabindex and arrow keys; trigger chips are checkboxes, and the
   last active one is `aria-disabled` rather than `disabled`. Menu buttons carry `aria-expanded`.
