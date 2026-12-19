@@ -121,7 +121,7 @@ function MSSApp() {
     }
     const isVisible = () => document.visibilityState !== 'hidden';
     // Poll cadence matches the server refresh setting.
-    const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 1000));
+    const visibleMs = Number(config.refreshIntervalMs) || 1000;
     let timer = 0;
     let inFlight = false;
     async function tick() {
@@ -369,7 +369,7 @@ function MSSApp() {
         manualInputOrigins.current.delete(key);
         // Rejected numbers roll back to applied truth.
         setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultCapMB) }));
-        setManualMessage({ text: tx('limitRange'), error: true });
+        setManualMessage({ text: tx('limitRange', { min: config.policy.minMB, max: config.policy.maxMB }), error: true });
         return;
       }
       const previousValue = manualInputOrigins.current.get(key);

@@ -192,10 +192,10 @@ fn parse_settings(raw: &str, token: String) -> Settings {
     let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
     let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
-        .clamp(0.5, 60.0);
+        .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
     let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
-        .clamp(250, 10_000);
+        .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
     let mut optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
     let optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
     let optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);

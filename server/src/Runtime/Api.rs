@@ -391,10 +391,10 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     }
     next.hidden_delay_seconds = parse_json_number_f64(body, "hiddenDelaySeconds")
         .unwrap_or(next.hidden_delay_seconds)
-        .clamp(0.5, 60.0);
+        .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
     next.refresh_interval_ms = parse_json_number(body, "refreshIntervalMs")
         .unwrap_or(next.refresh_interval_ms)
-        .clamp(250, 10_000);
+        .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
 
     let disabling = state.settings.enabled && !next.enabled;
     // Failed write leaves settings live.
