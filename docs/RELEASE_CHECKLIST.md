@@ -35,5 +35,6 @@ Do not call the release stable until all required desktop tests are complete.
 - [ ] Promote `develop` to `main` through a release pull request, then create the version tag on the `main` merge commit; the publish workflow builds and attaches the installers from that tag.
 - [ ] CI passes on the exact release commit.
 - [ ] MSI files are attached to the correct release.
+- [ ] The release body is the version's `CHANGELOG.md` section under "What's changed", with every merged pull request since the previous tag folded into the "Pull requests" details block at the end (`scripts/release-notes.mjs` builds it; preview with `node scripts/release-notes.mjs <version>`).
 - [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 desktop test passes.
 - [ ] Never state the release has no antivirus warnings; the current executable is unsigned.

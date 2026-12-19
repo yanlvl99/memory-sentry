@@ -7,6 +7,7 @@ on:
       - 'v*'
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   build-release:
@@ -14,6 +15,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -33,6 +36,10 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag_name=v$version" >> $env:GITHUB_OUTPUT
+      - name: Build release body from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" > release-body.md
       - name: Typecheck and test the Custom App
         working-directory: app
         run: |
@@ -52,22 +59,12 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           rustup target add aarch64-pc-windows-msvc
           .\scripts\build-package.ps1 -Version "${{ steps.version.outputs.version }}"
-      - name: Set release body
-        id: body
-        shell: bash
-        run: |
-          if [[ "${{ steps.version.outputs.version }}" == *-* ]] || [[ "${{ steps.version.outputs.version }}" == 0.* ]]; then
-            echo "body=**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. The official per-user MSI from GitHub Releases is the sole supported installation method." >> $GITHUB_OUTPUT
-          else
-            echo "body=**Release.** Stable build. The complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix should be reviewed before production use. The official per-user MSI from GitHub Releases is the sole supported installation method." >> $GITHUB_OUTPUT
-          fi
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
-          generate_release_notes: true
-          body: ${{ steps.body.outputs.body }}
+          body_path: release-body.md
           prerelease: ${{ contains(steps.version.outputs.version, '-') || startsWith(steps.version.outputs.version, '0.') }}
           make_latest: ${{ !contains(steps.version.outputs.version, '-') && !startsWith(steps.version.outputs.version, '0.') }}
           files: |

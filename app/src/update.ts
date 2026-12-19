@@ -77,16 +77,21 @@ function repoUrl(value: string): string | null {
 }
 
 function noteLines(body: string): string[] {
-  return body
+  // New release bodies fold the pull-request list into a <details> block at
+  // the end; the notes are the changelog bullets before it, not the intro.
+  const folded = body.search(/^\s*<details\b/im);
+  const visible = folded < 0 ? body : body.slice(0, folded);
+  return visible
     .split(/\r?\n/)
+    .filter((line) => folded < 0 || /^\s*[-*]\s+/.test(line))
     .map((line) =>
       line
         .replace(/^#{1,6}\s+/, "")
-        .replace(/^[-*]\s+/, "")
+        .replace(/^\s*[-*]\s+/, "")
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
         .replace(/[*`]/g, "")
         .trim()
-        .slice(0, 500),
+        .slice(0, 2000),
     )
     .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line))
     .slice(0, 50);
@@ -187,7 +192,7 @@ export function validCachedUpdate(
   return {
     version,
     architecture,
-    notes: (update["notes"] as string[]).slice(0, 50).map((n) => n.slice(0, 500)),
+    notes: (update["notes"] as string[]).slice(0, 50).map((n) => n.slice(0, 2000)),
     url,
     downloadUrl,
     publishedAt: text(update["publishedAt"]),

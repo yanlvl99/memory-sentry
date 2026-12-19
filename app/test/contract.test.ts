@@ -156,58 +156,89 @@ test("unknown fields and unknown error codes are tolerated", () => {
 });
 
 test("update versions compare as semver, prereleases included", () => {
-  assert.equal(isNewerVersion("1.0.0-rc.13", "1.0.0-rc.12"), true);
+  assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0-rc.11"), true);
+  assert.equal(isNewerVersion("1.0.0-rc.11", "1.0.0-rc.12"), false);
   assert.equal(isNewerVersion("1.0.0", "1.0.0-rc.12"), true);
   assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0"), false);
   assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0-rc.12"), false);
-  assert.equal(isNewerVersion("garbage", "1.0.0"), false);
+  assert.equal(isNewerVersion("garbage", "1.0.0-rc.11"), false);
 });
 
 test("a newer GitHub release decodes with the x64 MSI preferred", () => {
   const update = decodeRelease(
-    release("v1.0.0", [], {
-      name: "Memory Sentry 1.0.0",
+    release("v1.0.0-rc.12", [], {
+      prerelease: true,
+      name: "Memory Sentry 1.0.0-rc.12",
       body: "## What changed\n- Caps active audio\n- [Docs](https://example.com)\n\nFull changelog: x",
       published_at: "2026-12-20T00:00:00Z",
       assets: [
-        { browser_download_url: `${REPO}/releases/download/v1.0.0/app-arm64.msi` },
-        { browser_download_url: `${REPO}/releases/download/v1.0.0/app-x64.msi` },
+        { browser_download_url: `${REPO}/releases/download/v1.0.0-rc.12/app-arm64.msi` },
+        { browser_download_url: `${REPO}/releases/download/v1.0.0-rc.12/app-x64.msi` },
         { browser_download_url: "https://evil.example/app-x64.msi" },
       ],
     }),
-    "1.0.0-rc.12",
+    "1.0.0-rc.11",
     "x64",
   );
-  assert.equal(update?.version, "1.0.0");
+  assert.equal(update?.version, "1.0.0-rc.12");
   assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
   assert.match(update?.downloadUrl ?? "", /app-x64\.msi$/);
-  const arm = decodeRelease(release("v1.0.0", ["app-x64.msi", "app-arm64.msi"]), "0.9.0", "arm64");
+  const arm = decodeRelease(release("v1.0.0-rc.12", ["app-x64.msi", "app-arm64.msi"]), "1.0.0-rc.11", "arm64");
   assert.match(arm?.downloadUrl ?? "", /app-arm64\.msi$/);
   const long = decodeRelease(
-    release("v1.0.0", [], {
+    release("v1.0.0-rc.12", [], {
       body: Array.from({ length: 18 }, (_, i) => `- Change ${i + 1}`).join("\n"),
     }),
-    "0.9.0",
+    "1.0.0-rc.11",
     "x64",
   );
   assert.equal(long?.notes.length, 18);
-  assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0", "x64"), null);
+  assert.equal(decodeRelease({ tag_name: "v1.0.0-rc.12", html_url: "https://evil.example/x" }, "1.0.0-rc.11", "x64"), null);
 });
 
 test("a draft release is ignored, and notes are capped", () => {
-  assert.equal(decodeRelease(release("v9.0.0", [], { draft: true }), "1.0.0", "x64"), null);
+  assert.equal(decodeRelease(release("v1.0.0-rc.12", [], { draft: true }), "1.0.0-rc.11", "x64"), null);
   const many = decodeRelease(
-    release("v9.0.0", [], { body: Array.from({ length: 60 }, (_, i) => `- Change ${i}`).join("\n") }),
-    "1.0.0",
+    release("v1.0.0-rc.12", [], { body: Array.from({ length: 60 }, (_, i) => `- Change ${i}`).join("\n") }),
+    "1.0.0-rc.11",
     "x64",
   );
   assert.equal(many?.notes.length, 50);
   const longLine = decodeRelease(
-    release("v9.0.0", [], { body: `- ${"x".repeat(600)}` }),
-    "1.0.0",
+    release("v1.0.0-rc.12", [], { body: `- ${"x".repeat(2100)}` }),
+    "1.0.0-rc.11",
     "x64",
   );
-  assert.equal(longLine?.notes[0]?.length, 500);
+  assert.equal(longLine?.notes[0]?.length, 2000);
+});
+
+test("release notes are the changelog bullets, not the folded pull requests", () => {
+  const update = decodeRelease(
+    release("v1.0.0-rc.12", [], {
+      prerelease: true,
+      body: [
+        "**Release candidate.** Intro text.",
+        "",
+        "## What's changed",
+        "",
+        "- Installer does a thing (PR #119).",
+        "- Dashboard does another.",
+        "",
+        "<details>",
+        "<summary><b>Pull requests</b></summary>",
+        "",
+        "- [#119](https://github.com/yanlvl99/memory-sentry/pull/119) — chore: thing",
+        "",
+        "</details>",
+      ].join("\n"),
+    }),
+    "1.0.0-rc.11",
+    "x64",
+  );
+  assert.deepEqual(update?.notes, [
+    "Installer does a thing (PR #119).",
+    "Dashboard does another.",
+  ]);
 });
 
 test("cached updates are revalidated before use", () => {
@@ -286,11 +317,11 @@ test("update URLs cannot traverse out of the repository", () => {
 
 test("prerelease installs see prereleases, stable installs do not", () => {
   const list = [
-    release("v1.0.0-rc.13", [], { prerelease: true }),
+    release("v1.0.0-rc.12", [], { prerelease: true }),
+    release("v1.0.0-rc.11", [], { prerelease: true }),
     release("v0.9.0", [], { prerelease: false }),
-    release("v1.0.0-rc.14", [], { prerelease: true, draft: true }),
   ];
-  assert.equal(decodeReleases(list, "1.0.0-rc.12", "x64")?.version, "1.0.0-rc.13");
+  assert.equal(decodeReleases(list, "1.0.0-rc.11", "x64")?.version, "1.0.0-rc.12");
   assert.equal(decodeReleases(list, "0.9.0", "x64"), null);
 });
 
