@@ -399,7 +399,6 @@ export function localizeEvent(message: string): string {
     [/^Process discovery failed: /, "Não foi possível encontrar os processos do Spotify: "],
     [/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: "],
     [/; recovery was preserved\.$/, "; recuperação preservada."],
-    [/^Limits applied to (\d+) processes$/, "Limites aplicados a $1 processos"],
   ];
   return rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), message);
 }

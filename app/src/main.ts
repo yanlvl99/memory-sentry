@@ -8,11 +8,11 @@ import { h, React, type ReactElement } from "./react";
 
 export function render(): ReactElement | null {
   if (!React) {
-    console.error("[Memory Sentry] Spicetify React is not available. Reopen the app.");
+    console.error("[Memory Sentry] React unavailable.");
     return null;
   }
   if (!tokenInstalled()) {
-    console.error("[Memory Sentry] The installer did not finish. Run it again.");
+    console.error("[Memory Sentry] Installer incomplete.");
     return h(
       "main",
       { className: "mss-page" },

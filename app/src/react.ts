@@ -35,7 +35,7 @@ export const React: HostReact | null =
   typeof Spicetify !== "undefined" && Spicetify?.React ? Spicetify.React : null;
 
 function host(): HostReact {
-  if (!React) throw new Error("Spicetify React is not available.");
+  if (!React) throw new Error("React unavailable.");
   return React;
 }
 

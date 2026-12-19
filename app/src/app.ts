@@ -222,9 +222,6 @@ function cycleFocus(selector: string, delta: number): void {
 function focusSoon(id: string): void {
   setTimeout(() => document.getElementById(id)?.focus(), 0);
 }
-function countValue(count: number): string {
-  return fmt(count === 1 ? t.second : t.seconds, { value: formatInt(count) });
-}
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -664,11 +661,6 @@ export function App(): ReactElement {
     return true;
   }
 
-  function applyDebug(next: boolean): void {
-    setDebug(next);
-    store("mss.debugMode", next ? "1" : "0");
-  }
-
   const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
   const visibleUpdate = update && dismissedUpdate !== update.version ? update : null;
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
@@ -947,7 +939,7 @@ export function App(): ReactElement {
       : null,
     effectiveScreen === "diagnostics"
       ? panel(
-          h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
+          h(Diagnostics, { status, debug, onDebug: (next: boolean) => { setDebug(next); store("mss.debugMode", next ? "1" : "0"); }, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
         )
       : null,
     hover && hover.el.isConnected
@@ -1778,8 +1770,7 @@ function Settings(props: {
   onTrigger: (key: TriggerKey, value: boolean) => void;
   onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) => void;
 }): ReactElement {
-  const triggers = TRIGGER_KEYS.map((key) => ({ key, label: TRIGGER_LABELS[key] }));
-  const active = triggers.filter((x) => props.config[x.key]).length;
+  const active = TRIGGER_KEYS.filter((key) => props.config[key]).length;
   return h(
     "section",
     { className: "mss-section", "aria-labelledby": "mss-settings-title" },
@@ -1799,22 +1790,22 @@ function Settings(props: {
           "aria-label": t.optimizeWhen,
           "aria-describedby": "mss-setting-optimize-desc",
         },
-        triggers.map((trigger) => {
-          const on = props.config[trigger.key];
+        TRIGGER_KEYS.map((key) => {
+          const on = props.config[key];
           const locked = props.disabled || (on && active <= 1);
           return h(
             "button",
             {
-              key: trigger.key,
+              key,
               className: `mss-chip${on ? " mss-chip-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
               role: "checkbox",
               "aria-checked": on,
               "aria-disabled": locked || undefined,
               onClick: () => {
-                if (!locked) props.onTrigger(trigger.key, !on);
+                if (!locked) props.onTrigger(key, !on);
               },
             },
-            trigger.label,
+            TRIGGER_LABELS[key],
           );
         }),
       ),
@@ -1831,7 +1822,7 @@ function Settings(props: {
         step: 0.5,
         value: props.config.hiddenDelaySeconds,
         disabled: props.disabled,
-        format: countValue,
+        format: (value: number) => fmt(value === 1 ? t.second : t.seconds, { value: formatInt(value) }),
         onChange: (value: number) => props.onField("hiddenDelaySeconds", value),
       }),
     ),

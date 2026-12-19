@@ -84,7 +84,6 @@ export class ApiError extends Error {
 
   constructor(kind: ApiError["kind"], message: string, code: ErrorCode | null = null) {
     super(message);
-    this.name = "ApiError";
     this.kind = kind;
     this.code = code;
   }
@@ -93,7 +92,7 @@ export class ApiError extends Error {
 type Obj = Record<string, unknown>;
 
 function fail(path: string): never {
-  throw new ApiError("decode", `Unexpected server payload at ${path}.`);
+  throw new ApiError("decode", `Bad payload at ${path}.`);
 }
 function obj(value: unknown, path: string): Obj {
   if (typeof value !== "object" || value === null || Array.isArray(value)) fail(path);
@@ -124,9 +123,6 @@ function intIn(value: unknown, path: string, min: number, max: number): number {
 function numOrNullIn(value: unknown, path: string, min: number, max: number): number | null {
   return value === null ? null : numIn(value, path, min, max);
 }
-function strOrNull(value: unknown, path: string): string | null {
-  return value === null ? null : str(value, path);
-}
 function arr(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) fail(path);
   return value as unknown[];
@@ -134,7 +130,7 @@ function arr(value: unknown, path: string): unknown[] {
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
   const text = str(value, path);
   if (!(allowed as readonly string[]).includes(text))
-    throw new ApiError("incompatible", `Unknown value at ${path}: ${text}.`);
+    throw new ApiError("incompatible", `Unknown ${path}: ${text}.`);
   return text as T;
 }
 
@@ -165,10 +161,7 @@ export function checkResponse(payload: unknown): Obj {
   if (root["ok"] === false) throw decodeError(root, null);
   if (root["ok"] !== true) fail("$.ok");
   if (root["contractVersion"] !== API_VERSION) {
-    throw new ApiError(
-      "incompatible",
-      "The dashboard and the local server are from different versions.",
-    );
+    throw new ApiError("incompatible", "Dashboard/server version mismatch.");
   }
   return root;
 }
@@ -202,7 +195,7 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     pid: intIn(t["pid"], `${path}.pid`, 1, 4294967295),
     creation: str(t["creation"], `${path}.creation`),
     role: oneOf(t["role"], ROLES, `${path}.role`),
-    subLabel: strOrNull(t["subLabel"], `${path}.subLabel`),
+    subLabel: t["subLabel"] === null ? null : str(t["subLabel"], `${path}.subLabel`),
     workingSetMB: numOrNullIn(t["workingSetMB"], `${path}.workingSetMB`, 0, 1048576),
     privateWorkingSetMB: numOrNullIn(t["privateWorkingSetMB"], `${path}.privateWorkingSetMB`, 0, 1048576),
     cpuPercent: numOrNullIn(t["cpuPercent"], `${path}.cpuPercent`, 0, 100),
@@ -216,12 +209,6 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
   };
 }
 
-// Unknown architecture only loses the matching-installer shortcut.
-function architecture(value: unknown): Architecture {
-  const arch = str(value, "architecture");
-  return arch === "x64" || arch === "arm64" ? arch : "unknown";
-}
-
 export function decodeStatus(payload: unknown): Status {
   const root = checkResponse(payload);
   const helper = obj(root["helper"], "helper");
@@ -230,13 +217,15 @@ export function decodeStatus(payload: unknown): Status {
   const telemetry = obj(root["telemetry"], "telemetry");
   const config = decodeConfig(root["config"]);
   const version = str(helper["version"], "version");
+  // Unknown architecture only loses the matching-installer shortcut.
+  const arch = str(helper["architecture"], "architecture");
   if (!version) fail("version");
   const rawTargets = arr(memory["targets"], "targets");
   return {
     helper: {
       version,
       startedAt: str(helper["startedAt"], "startedAt"),
-      architecture: architecture(helper["architecture"]),
+      architecture: arch === "x64" || arch === "arm64" ? arch : "unknown",
     },
     spotify: {
       windowState: oneOf(spotify["windowState"], WINDOW_STATES, "windowState"),
