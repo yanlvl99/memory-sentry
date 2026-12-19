@@ -159,11 +159,11 @@
 .mss-up-head .mss-hint { margin-top: 4px; }
 .mss-up-head .mss-brand-mark { margin-top: -2px; }
 /* Long notes scroll inside their surface (Sparkle's update window keeps
-   a short notes viewport so the actions stay put): 264 px shows nine
-   24 px lines plus a cut tenth as the scroll affordance. */
+   a short notes viewport so the actions stay put): 244 px = 16 top padding
+   + nine 24 px lines + half the tenth line as the scroll affordance. */
 .mss-update-notes {
   margin: 0;
-  max-height: 264px;
+  max-height: 244px;
   padding: 16px 16px 16px 36px;
   border-radius: 8px;
   background: #1f1f1f;
@@ -189,7 +189,7 @@
   border-top: 1px solid var(--mss-border);
 }
 .mss-about-row .mss-hint { display: block; margin-top: 4px; }
-/* One axis 20 from the row top: label/text 20 line padded 6, 32 controls
+/* One axis 21 from the row top (1 border + 4 padding + 16): label/text 20 line padded 6, 32 controls
    flush, 24 switch margined 4 - all centres at 4 + 16 = 20. */
 .mss-about-row > span:first-child, .mss-about-row > .mss-num { padding-top: 6px; }
 .mss-about-row .mss-switch { margin-top: 4px; }
@@ -471,13 +471,13 @@
   background: #ffffff;
   font-weight: 600;
 }
-/* Fixed columns so both tracks align: end labels 76, value 88 - the longest
-   value, "60 segundos" at 600 14px, measures 85.6 px and overflowed 76 by
-   2 px in pt-BR. Track = 656 - 76 - 76 - 88 - 3*8 = 392. */
+/* Fixed columns so both tracks align: end labels 80 (longest measures
+   75.2 at 12px, 76 left 0.8 of font slack), value 88 (longest value
+   "60 segundos" measures 85.6 at 600 14px). Track = 656-80-80-88-24 = 384. */
 .mss-slider {
   margin-top: 4px;
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 76px 88px;
+  grid-template-columns: 80px minmax(0, 1fr) 80px 88px;
   align-items: center;
   gap: 8px;
 }
@@ -735,11 +735,14 @@
   .mss-setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 400px) {
+  /* Summary stacks in both languages: pt needs 367 of content side by
+     side, EN 328 - one breakpoint, no half-wrapped state. */
+  .mss-summary { flex-direction: column; align-items: flex-start; }
   .mss-mode { margin-top: 0; }
 }
 @media (max-width: 560px) {
   .mss-nav { gap: 2px; }
-  .mss-tab { padding: 0 4px; gap: 4px; }
+  .mss-tab { padding: 2px 4px 0; gap: 4px; }
   .mss-header { gap: 4px 12px; }
       .mss-summary { padding: 24px 0 16px; }
   .mss-backdrop { padding: 16px; }

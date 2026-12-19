@@ -107,8 +107,8 @@ shape: the product mark once (no name - the host already names the app),
 the new version as the only title, the installed-to-new jump and date as
 one muted line, plain-text release notes as published on GitHub - every
 line kept, never silently truncated - on a raised surface spanning the
-page column with a 264 px scroll viewport (nine 24 px lines plus a cut
-tenth as the affordance, keyboard-focusable region) so a long message
+page column with a 244 px scroll viewport (16 top padding, nine 24 px
+lines, half the tenth as the affordance, keyboard-focusable region) so a long message
 never pushes the actions away, then
 Download MSI (the installer matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
@@ -160,7 +160,7 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Table rows | 45 px role pitch, 49 px detail pitch, header 32 px, About 44 px | Desktop data-table density (44-48 px rows) |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch, 50% icon/dot | Fluent radius ramp; Spotify pill buttons, 8 px cards |
-| Slider | 76 px end labels, 88 px value, shared track | Longest value "60 segundos" measures 85.6 px at 600 14px, so 88 is the next 4 px step; end labels fit 76 at 12px; tracks align |
+| Slider | 80 px end labels, 88 px value, shared track | Longest value "60 segundos" measures 85.6 px at 600 14px, longest end label 75.2 px at 12px; both round up to the 4 px grid with font slack; tracks align |
 | Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Its own composition bar; `assets/memory-sentry-mark.svg` |
 | Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px | Each follows the content that stops fitting; tabs scroll, never wrap |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
@@ -200,15 +200,18 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
 - Settings: label 240 + 24 gap + control 656 = 920. Label first line
   centre is 6 + 10 = 16 from the row content top, where 6 = (32-20)/2;
   chip centre is 32/2 = 16, slider centre is 4 margin + 24/2 = 16 - all
-  three on the same axis. Chips are content-sized: label + 2*16 padding +
-  2 border (117.5/105.2/110.8 px EN measured), 8 gap, wrapping below the
-  width that fits them (320 px wraps the third chip, height stays 32).
-  Slider track = 656 - 76 - 76 - 88 - 3*8 = 392; narrow track =
-  content - 88 - 8 (352 at 480, 192 at 320).
+  three on the same axis. Chips are equal tracks: ceil4(widest label
+  83.8 + 2*12 padding + 2 border) = 112 each, group 3*112 + 2*8 = 352,
+  wrapping 2+1 below 352 + 32 page padding instead of squeezing (320 px,
+  height stays 32). Settings row pitch 79 EN; pt hints wrap in the 240
+  label column and the row is 95 - same axis, taller block. Slider
+  track = 656 - 80 - 80 - 88 - 3*8 = 384; narrow track = content - 88
+  - 8 (352 at 480, 192 at 320).
 - Switch 40x24, knob 18, inset 3: travel = 40 - 18 - 2*3 = 16.
 - About rows are 44 with the hairline as the top border of the next row
   (pitch 44); content at most 32, padding 4, so 32 + 8 + 1 = 41 < 44 and
-  single-line rows are all exactly 44. One axis 20 from the row top:
+  single-line rows are all exactly 44 (the two-line automatic-check row
+  is taller). One axis 21 from the row top (1 border + 4 padding + 16):
   label/text padded 6, 32 controls flush, 24 switch margined 4.
 - Diagnostics fields: 4 columns, (920 - 3*24)/4 = 212 each, pitch 236;
   field height 16 + 4 + 20 = 40. Table pitch 33 = 32 + 1, cell padding
@@ -220,9 +223,9 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   padding + 8 item padding + 16 check slot + 8 gap = 41 from the menu
   edge, where head, choice, custom field and hint all start. Process
   menu text column: 1 + 4 + 12 = 17. Choice pitch 40, item pitch 32.
-- Update notes viewport 264 = 32 padding + 9*24 lines + 16 of the tenth
-  line showing as the scroll affordance. Dialog 440 max, 24 padding,
-  content 392; checkbox 18 centred on the 20 line by (20-18)/2 = 1 margin.
+- Update notes viewport 244 = 16 top padding + 9*24 lines + half the
+  tenth line showing as the scroll affordance. Dialog 440 max, 24
+  padding, 1 border each side, content 390; checkbox 18 centred on the 20 line by (20-18)/2 = 1 margin.
 - Breakpoints follow the content that stops fitting, measured on the
   mock: About stacks at 767, the role grid goes two-line at 725 (name
   would fall under ~300 beside the fixed 388 of resident/limit/chevron/
@@ -246,9 +249,10 @@ header, role rows and detail rows, 45 px role pitch, 49 px detail pitch,
 switches. The diagnostics table is a labelled scroll region with edge
 shadows, a caption, numeric PID and no trailing cell padding.
 
-- Targets are at least 32 px tall except the switch and composition
-  segments at 24 (the switch label row and the role row beside the bar
-  carry the larger target), focus is a visible 2 px outline (never
+- Targets are at least 32 px tall except the switch (isolated 40x24),
+  the slider range (24) and composition segments (24 tall, width
+  proportional, a few px for the smallest process; the role row below
+  is the same action at 44), focus is a visible 2 px outline (never
   clipped by the composition bar), sliders and inputs carry labels and
   `aria-describedby` descriptions, and `prefers-reduced-motion` disables
   the spinner and transitions (WCAG 2.2 AA target size, focus visible and
