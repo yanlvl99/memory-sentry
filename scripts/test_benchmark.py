@@ -118,7 +118,7 @@ class CollectorSchemaTest(unittest.TestCase):
                 "$process.TotalProcessorTime.TotalSeconds",
                 "$target.Entry.PageFaults", "$capped",
                 "$memory.AvailableMBytes", "$memory.PagesInputPersec",
-                "$memory.PageReadsPersec"):
+                "$memory.PageReadsPersec", "0"):
             self.assertIn(f"Format-InvariantNumber {expression}", row)
             if expression != "$SweepLevelMb":  # also the if-condition
                 self.assertNotRegex(
