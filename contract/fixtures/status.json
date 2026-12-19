@@ -1,7 +1,7 @@
 {
   "ok": true,
   "contractVersion": 2,
-  "helper": { "version": "1.0.0", "startedAt": "2026-12-19T00:00:00Z", "architecture": "x64" },
+  "helper": { "version": "1.0.0", "startedAt": "2026-12-19T00:00:00Z", "architecture": "x64", "windowsVersion": "Windows 11 (build 26100)" },
   "spotify": {
     "windowState": "minimized",
     "hiddenSeconds": 12,
