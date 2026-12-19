@@ -2,7 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please do not publish exploit details for a live issue before maintainers have had a chance to investigate. Open a private vulnerability report through GitHub's **Security → Advisories** flow when it is available for this repository, or open a minimal public issue asking for a private reporting channel without including sensitive details.
+Please do not publish exploit details for a live issue before maintainers have had a chance to investigate. Report vulnerabilities privately through GitHub private vulnerability reporting: [Report a vulnerability](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
+
+For everything else, contact is through [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). For a bug report, paste the redacted diagnostic from the dashboard (Settings → About → Copy diagnostics); it contains no token, file paths, PIDs, track names or raw error text. Review any log file yourself before attaching it to a public issue.
 
 ## Security design
 
