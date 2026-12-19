@@ -230,9 +230,11 @@ snapshot: role/capped/pressure describe
 episode start, and a process born later stays unclassified and fails
 validation rather than inheriting a label.
 
-Smoke check first, on the operator machine: start playback, minimize
-Spotify, wait for the configured background delay, then collect ten
-seconds and join the start snapshot the collector saved:
+Smoke check first, in PowerShell at the repository root on the operator
+machine. With Memory Sentry enabled and the Minimized trigger on, start
+playback, minimize Spotify and wait until the dashboard shows the
+processes capped (the configured background delay has passed). Then
+collect ten seconds and join the start snapshot the collector saved:
 
 ```powershell
 Remove-Item smoke.csv, smoke.smoke-001.episode.status-*.json `
@@ -246,13 +248,20 @@ python scripts/benchmark.py join-status smoke.csv `
 python scripts/benchmark.py validate smoke-joined.csv
 ```
 
-The smoke passes when the collector prints both snapshot paths and
-validation accepts the joined rows; it is too short for `analyze
+The smoke passes only when the collector prints both snapshot paths,
+validation accepts the joined rows, `smoke-joined.csv` contains capped
+Spotify rows (`capped` = 1), and the end snapshot shows the same capped
+state as the start snapshot. It is too short for `analyze
 --require-complete`, which must still call it incomplete. Never copy,
-paste or commit `settings.json` to obtain a payload.
+paste or commit `settings.json` to obtain a payload, and treat the
+snapshots as local run data: a full status payload can carry recent
+events and window state, so do not publish it without redaction. If the
+end snapshot fails, the collector throws after sampling; the CSV exists
+but the run is inconclusive.
 
-A pilot or stage-2 episode uses the same flow at full duration, after
-the operator has set up the arm and scenario:
+One pilot or stage-2 episode uses the same flow at full duration,
+after the operator has set up the arm and scenario. This collects and
+joins one run only; it is not yet an analyzable block:
 
 ```powershell
 .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
@@ -262,8 +271,16 @@ python scripts/benchmark.py join-status run.csv `
   run.run-001.episode.status-start.json --run-id run-001 |
   Out-File -Encoding utf8 joined.csv
 python scripts/benchmark.py validate joined.csv
-python scripts/benchmark.py analyze --require-complete joined.csv
 ```
+
+Repeat collect + join for every run in the block, joining each B/C run
+with its own start snapshot into the same joined CSV (arm A has no
+snapshot and is already recorded uncapped), and keep each end snapshot
+with the run record, checking it shows the same capped state as the
+start or the run is dose-failed. Only when every arm of the block is
+joined does analysis run: `analyze --arms AC --require-complete
+joined.csv` for the pilot, `analyze --require-complete joined.csv` for
+stage 2.
 
 One collector invocation per run and phase; `run_id` is never reused,
 and sweep repetitions need distinct sessions. The episode starts at a
@@ -283,8 +300,7 @@ swept role is not capped at exactly the declared level on every sample
 Pareto picture). Dose is the episode-start status snapshot replicated
 over the window; a second payload saved at episode end goes in the run
 record and must show the same capped state, or the run is dose-failed
-and replaced. The pilot analyzes with `analyze --arms AC`; stage 2 with
-the default `--arms ABC`. An Audio sweep run also needs its track-skip
+and replaced. An Audio sweep run also needs its track-skip
 latency recorded. Return-to-focus runs declare their time out (10 min
 default cell) in the run record. The pressure scenario records the
 external workload and the observed available-memory band.
