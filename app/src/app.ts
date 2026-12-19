@@ -680,7 +680,7 @@ export function App(): ReactElement {
     ) : null,
     !detailEntry && !config.enabled
       ? banner(
-          cappedCount ? fmt(t.disabledRestoring, { count: cappedCount }) : t.disabledNote,
+          cappedCount === 1 ? t.disabledRestoringOne : cappedCount ? fmt(t.disabledRestoring, { count: cappedCount }) : t.disabledNote,
           "warn",
         )
       : null,

@@ -11,26 +11,26 @@ const en = {
   contact: "Report a problem",
   issues: "Issues",
   copyDiagnostic: "Copy diagnostics",
-  diagnosticCopied: "Diagnostic copied (no token, paths or track names).",
+  diagnosticCopied: "Diagnostic copied, without access keys, file paths or track names.",
   loading: "Contacting the local server…",
   connectionLost:
     "Connection lost. Values below are the last known state; retrying automatically.",
-  incompatibleTitle: "App and server versions do not match",
+  incompatibleTitle: "Update Memory Sentry to continue",
   incompatibleBody:
-    "This dashboard cannot read the local server. Reinstall the official setup so both sides update together, then reopen this page.",
-  tokenMissingTitle: "Memory Sentry was not finished installing",
+    "The dashboard and the local server are from different versions. Run the latest installer, then reopen Spotify.",
+  tokenMissingTitle: "Finish installing Memory Sentry",
   tokenMissingBody:
-    "The installer did not substitute the access token. Reinstall the official setup, then reopen this page.",
+    "The installer did not finish setting up the dashboard. Run the latest installer again, then reopen Spotify.",
   offlineTitle: "Memory Sentry server is not connected",
   offlineLead:
-    "The local Memory Sentry server could not be reached; Spicetify cannot apply the limits by itself.",
-  offlineStep1: "Install or repair the server with the official setup from GitHub Releases.",
+    "The local Memory Sentry server is not answering, so no limits can be applied right now.",
+  offlineStep1: "Install or repair the server with the latest installer from GitHub Releases.",
   offlineStep2:
     "It starts with Windows and runs in the background; if it is not running, run MemorySentry.exe from %LOCALAPPDATA%\Programs\MemorySentryForSpicetify.",
   offlineStep3:
     "If it still fails, open the installation guide or startup.log in the logs folder.",
   retry: "Retry now",
-  downloadSetup: "Download official setup",
+  downloadSetup: "Download installer",
   installGuide: "Installation guide",
   totalResident: "Resident",
   modeLabel: "Memory mode",
@@ -38,13 +38,15 @@ const en = {
   disabled: "Disabled",
   disabledNote:
     "Memory Sentry is off; limits are released and none will be applied.",
+  disabledRestoringOne:
+    "Memory Sentry is off and still releasing the limit on 1 process; no new limits will be applied.",
   disabledRestoring:
-    "Memory Sentry is off and still releasing limits on {count} process(es); no new limits will be applied.",
+    "Memory Sentry is off and still releasing limits on {count} processes; no new limits will be applied.",
   activated: "Memory Sentry activated",
   deactivated: "Memory Sentry deactivated",
   composition: "By process",
   noProcesses:
-    "No eligible processes detected. Open Spotify and wait for discovery.",
+    "Spotify processes have not appeared yet. Open Spotify and wait a moment.",
   roleColumn: "Role",
   memoryColumn: "Resident",
   limitColumn: "Limit / process",
@@ -53,8 +55,8 @@ const en = {
   manual: "Manual",
   manualLimit: "{role} role limit (MB)",
   limitRange: "{min}–{max} MB, whole numbers.",
-  limitApplied: "Fixed limit applied to this role.",
-  limitSaved: "Fixed limit saved; it applies in the next background episode.",
+  limitApplied: "Limit applied.",
+  limitSaved: "Limit saved. It applies while Spotify is in the background.",
   limitCleared: "Manual limit removed.",
   fromRole: "From role",
   capped: "Capped",
@@ -63,9 +65,9 @@ const en = {
   showProcesses: "Processes",
   copyPid: "Copy PID",
   tagLimit: "{role} {tag} limit (MB)",
-  trimThis: "Trim this process",
-  trimAllRole: "Trim all {role} processes",
-  trimDone: "Trimmed; no limit was applied.",
+  trimThis: "Free memory in this process",
+  trimAllRole: "Free memory in all {role} processes",
+  trimDone: "Memory freed; no limit was applied.",
   processActions: "Process actions",
   backToRoles: "Roles",
   allRoleProcesses: "All processes",
@@ -83,13 +85,13 @@ const en = {
   delay: "Delay",
   delayDesc: "Time in background before limits apply.",
   refresh: "Refresh",
-  refreshDesc: "How often memory is sampled.",
+  refreshDesc: "How often memory use is checked.",
   second: "{value} second",
   seconds: "{value} seconds",
   refreshValue: "{value} ms",
   lowLimitTitle: "Low limit warning · {role}",
   lowLimitWarning:
-    "The {capMB} MB limit is below this role's automatic floor ({defaultMB} MB) and may cause slowdowns or failures.",
+    "The {capMB} MB limit is below the usual automatic limit for this role ({defaultMB} MB) and may cause slowdowns or failures.",
   lowLimitWait: "You can proceed in {countdown}.",
   lowLimitReady: "You can apply the limit now.",
   ackLowLimit: "I understand; do not show this warning again.",
@@ -98,9 +100,9 @@ const en = {
   cancel: "Cancel",
   safetySummary: "Limits and risks",
   intro:
-    "One trim per background episode; each role is capped in every selected state. Disabled or foreground releases caps to the Windows defaults.",
+    "Limits apply only in the background states you selected. Bringing Spotify to the front, or turning Memory Sentry off, releases them.",
   safety:
-    "A low role limit can cause failures. It caps resident working set, not committed memory, and may not lower resident memory at once. Weak PCs may briefly show a black window on restore.",
+    "Very low limits can make Spotify slow or unstable. They limit resident memory, not committed memory, so resident use may not drop right away. On slower PCs, Spotify may briefly show a black window when it comes back.",
   debugMode: "Debug mode",
   on: "On",
   off: "Off",
@@ -113,7 +115,7 @@ const en = {
   started: "Started",
   windowState: "Window state",
   hiddenFor: "Hidden for",
-  clientFocus: "Client focus beacon",
+  clientFocus: "Spotify focus signal",
   systemRam: "System RAM (free / total)",
   pressure: "Memory pressure",
   pressureScarce: "Scarce",
@@ -136,7 +138,7 @@ const en = {
   updateTitle: "Version {version} is available",
   updateBody: "Download the installer, run it, then reopen Spotify.",
   updateNotes: "What changed",
-  downloadUpdate: "Download MSI ({arch})",
+  downloadUpdate: "Download installer ({arch})",
   viewRelease: "View release",
   updateLater: "Later",
   checkUpdates: "Check now",
@@ -170,28 +172,28 @@ const pt: Strings = {
   reconnecting: "Reconectando…",
   unavailable: "Servidor indisponível",
   contact: "Relatar um problema",
-  issues: "Issues no GitHub",
+  issues: "Issues",
   copyDiagnostic: "Copiar diagnóstico",
-  diagnosticCopied: "Diagnóstico copiado (sem token, caminhos nem faixas).",
+  diagnosticCopied: "Diagnóstico copiado, sem chaves de acesso, caminhos nem faixas.",
   loading: "Contatando o servidor local…",
   connectionLost:
     "Conexão perdida. Os valores abaixo são o último estado conhecido; tentando reconectar.",
-  incompatibleTitle: "As versões do app e do servidor não combinam",
+  incompatibleTitle: "Atualize o Memory Sentry para continuar",
   incompatibleBody:
-    "Este painel não consegue ler o servidor local. Reinstale o instalador oficial para os dois lados atualizarem juntos e reabra esta página.",
-  tokenMissingTitle: "A instalação do Memory Sentry não foi concluída",
+    "O painel e o servidor local são de versões diferentes. Execute o instalador mais recente e reabra o Spotify.",
+  tokenMissingTitle: "Termine de instalar o Memory Sentry",
   tokenMissingBody:
-    "O instalador não substituiu o token de acesso. Reinstale o instalador oficial e reabra esta página.",
+    "O instalador não terminou de configurar o painel. Execute o instalador mais recente de novo e reabra o Spotify.",
   offlineTitle: "O servidor do Memory Sentry não está conectado",
   offlineLead:
-    "O servidor local do Memory Sentry não respondeu; o Spicetify não aplica os limites sozinho.",
-  offlineStep1: "Instale ou repare o servidor com o instalador oficial em GitHub Releases.",
+    "O servidor local do Memory Sentry não está respondendo, então nenhum limite pode ser aplicado agora.",
+  offlineStep1: "Instale ou repare o servidor com o instalador mais recente em GitHub Releases.",
   offlineStep2:
     "Ele inicia com o Windows e roda em segundo plano; se não estiver rodando, execute o MemorySentry.exe em %LOCALAPPDATA%\Programs\MemorySentryForSpicetify.",
   offlineStep3:
     "Se ainda falhar, abra o guia de instalação ou o startup.log na pasta de logs.",
   retry: "Tentar novamente",
-  downloadSetup: "Baixar instalador oficial",
+  downloadSetup: "Baixar instalador",
   installGuide: "Guia de instalação",
   totalResident: "Residente",
   modeLabel: "Modo de memória",
@@ -199,13 +201,15 @@ const pt: Strings = {
   disabled: "Desativado",
   disabledNote:
     "O Memory Sentry está desativado; os limites foram liberados e nenhum será aplicado.",
+  disabledRestoringOne:
+    "O Memory Sentry está desativado e ainda liberando o limite de 1 processo; nenhum novo limite será aplicado.",
   disabledRestoring:
-    "O Memory Sentry está desativado e ainda liberando limites de {count} processo(s); nenhum novo limite será aplicado.",
+    "O Memory Sentry está desativado e ainda liberando limites de {count} processos; nenhum novo limite será aplicado.",
   activated: "Memory Sentry ativado",
   deactivated: "Memory Sentry desativado",
   composition: "Por processo",
   noProcesses:
-    "Nenhum processo elegível detectado. Abra o Spotify e aguarde a descoberta.",
+    "Os processos do Spotify ainda não apareceram. Abra o Spotify e aguarde um instante.",
   roleColumn: "Papel",
   memoryColumn: "Residente",
   limitColumn: "Limite / processo",
@@ -214,8 +218,8 @@ const pt: Strings = {
   manual: "Manual",
   manualLimit: "Limite do papel {role} (MB)",
   limitRange: "{min}–{max} MB, números inteiros.",
-  limitApplied: "Limite fixo aplicado a este papel.",
-  limitSaved: "Limite fixo salvo; aplica no próximo episódio em segundo plano.",
+  limitApplied: "Limite aplicado.",
+  limitSaved: "Limite salvo. Ele vale enquanto o Spotify estiver em segundo plano.",
   limitCleared: "Limite manual removido.",
   fromRole: "Do papel",
   capped: "Limitado",
@@ -224,9 +228,9 @@ const pt: Strings = {
   showProcesses: "Processos",
   copyPid: "Copiar PID",
   tagLimit: "Limite de {role} {tag} (MB)",
-  trimThis: "Trim só deste processo",
-  trimAllRole: "Trim em todos · {role}",
-  trimDone: "Trim feito; nenhum limite foi aplicado.",
+  trimThis: "Liberar memória deste processo",
+  trimAllRole: "Liberar memória de todos · {role}",
+  trimDone: "Memória liberada; nenhum limite foi aplicado.",
   processActions: "Ações do processo",
   backToRoles: "Papéis",
   allRoleProcesses: "Todos os processos",
@@ -244,13 +248,13 @@ const pt: Strings = {
   delay: "Atraso",
   delayDesc: "Tempo em segundo plano antes dos limites.",
   refresh: "Atualização",
-  refreshDesc: "De quanto em quanto tempo a memória é amostrada.",
+  refreshDesc: "De quanto em quanto tempo o uso de memória é conferido.",
   second: "{value} segundo",
   seconds: "{value} segundos",
   refreshValue: "{value} ms",
   lowLimitTitle: "Aviso de limite baixo · {role}",
   lowLimitWarning:
-    "O limite de {capMB} MB é menor que o piso automático deste papel ({defaultMB} MB) e pode causar lentidão ou falhas.",
+    "O limite de {capMB} MB é menor que o limite automático usual deste papel ({defaultMB} MB) e pode causar lentidão ou falhas.",
   lowLimitWait: "Você poderá prosseguir em {countdown}.",
   lowLimitReady: "Você já pode aplicar o limite.",
   ackLowLimit: "Entendo; não mostrar mais este aviso.",
@@ -259,9 +263,9 @@ const pt: Strings = {
   cancel: "Cancelar",
   safetySummary: "Limites e riscos",
   intro:
-    "Um trim por episódio em segundo plano; cada papel é limitado em todo estado selecionado. Desativado ou em primeiro plano libera os tetos aos padrões do Windows.",
+    "Os limites valem só nos estados em segundo plano que você selecionou. Trazer o Spotify para a frente, ou desativar o Memory Sentry, libera todos.",
   safety:
-    "Um limite baixo por papel pode causar falhas. Ele limita o working set residente, não a memória commitada, e pode não reduzir a residente de imediato. PCs fracos podem mostrar janela preta breve ao restaurar.",
+    "Limites muito baixos podem deixar o Spotify lento ou instável. Eles limitam a memória residente, não a commitada, então o uso residente pode não cair na hora. Em PCs mais fracos, o Spotify pode mostrar uma janela preta breve ao voltar.",
   debugMode: "Modo debug",
   on: "Ligado",
   off: "Desligado",
@@ -274,7 +278,7 @@ const pt: Strings = {
   started: "Iniciado em",
   windowState: "Estado da janela",
   hiddenFor: "Oculto há",
-  clientFocus: "Beacon de foco do cliente",
+  clientFocus: "Sinal de foco do Spotify",
   systemRam: "RAM do sistema (livre / total)",
   pressure: "Pressão de memória",
   pressureScarce: "Escassa",
@@ -297,7 +301,7 @@ const pt: Strings = {
   updateTitle: "Versão {version} disponível",
   updateBody: "Baixe o instalador, execute e reabra o Spotify.",
   updateNotes: "O que mudou",
-  downloadUpdate: "Baixar MSI ({arch})",
+  downloadUpdate: "Baixar instalador ({arch})",
   viewRelease: "Ver release",
   updateLater: "Depois",
   checkUpdates: "Verificar agora",
@@ -389,7 +393,7 @@ export function localizeEvent(message: string): string {
     .replace(/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2).")
     .replace(/^Memory Sentry is disabled; retrying restoration of (\d+).*$/, "Desativado; tentando restaurar $1 limite(s) restante(s).")
     .replace(/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)")
-    .replace(/^Process discovery failed: /, "Falha na descoberta de processos: ")
+    .replace(/^Process discovery failed: /, Não foi possível encontrar os processos do Spotify: ")
     .replace(/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: ")
     .replace(/; recovery was preserved\.$/, "; recuperação preservada.")
     .replace(/^Limits applied to (\d+) processes$/, "Limites aplicados a $1 processos");

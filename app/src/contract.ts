@@ -179,7 +179,7 @@ export function checkContract(payload: unknown): Obj {
   if (root["contractVersion"] !== CONTRACT_VERSION) {
     throw new ApiError(
       "incompatible",
-      `Server contract ${String(root["contractVersion"])} is not supported by this app (expects ${CONTRACT_VERSION}).`,
+      "The dashboard and the local server are from different versions.",
     );
   }
   return root;
