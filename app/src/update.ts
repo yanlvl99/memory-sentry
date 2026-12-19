@@ -190,7 +190,7 @@ async function fetchJson(url: string): Promise<unknown> {
     credentials: "omit",
     headers: { Accept: "application/vnd.github+json" },
   });
-  if (!response.ok) throw new Error(`GitHub responded ${response.status}.`);
+  if (!response.ok) throw new Error(`GitHub ${response.status}`);
   return await response.json();
 }
 
