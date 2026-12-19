@@ -612,10 +612,21 @@ def main(argv=None):
                 rows = list(reader)
             try:
                 status = json.loads(Path(args.status_json).read_text("utf-8"))
-                pressure = status["memory"]["pressureLevel"]
-                # Binary stratum: scarce vs not scarce (normal/plentiful).
-                if pressure not in ("scarce", "normal", "plentiful"):
-                    raise ValueError(f"pressureLevel {pressure!r}")
+                # Binary stratum. Current payloads say scarce/normal/
+                # plentiful; frozen rc.11 says low/normal/high for
+                # availability, or none/low/medium/critical when its
+                # pressure sample is missing. Its "low" is therefore
+                # read as scarce availability, matching the enum path
+                # that is set once the monitor has sampled pressure.
+                pressure = {
+                    "scarce": "scarce", "low": "scarce",
+                    "medium": "scarce", "critical": "scarce",
+                    "normal": "normal", "plentiful": "normal",
+                    "high": "normal", "none": "normal",
+                }.get(status["memory"]["pressureLevel"])
+                if pressure is None:
+                    raise ValueError(
+                        f"pressureLevel {status['memory']['pressureLevel']!r}")
                 targets = {}
                 for t in status["memory"]["targets"]:
                     if t["role"] not in ROLES \
@@ -640,8 +651,7 @@ def main(argv=None):
             for row in rows:
                 if row["run_id"] != args.run_id:
                     continue
-                row["pressure"] = ("scarce" if pressure == "scarce"
-                                   else "normal")
+                row["pressure"] = pressure
                 target = targets.get((row["pid"], row["creation_time"]))
                 if target and row["process_name"] == "Spotify" \
                         and row["phase"] == "episode":

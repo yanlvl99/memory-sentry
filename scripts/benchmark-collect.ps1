@@ -93,7 +93,8 @@ function Save-StatusSnapshot([string]$settingsPath, [string]$destination) {
     } catch { throw 'Memory Sentry status payload is invalid.' }
     if ($payload.Contains($token) -or -not $status.memory -or
         $status.memory.pressureLevel -notin
-          @('scarce', 'normal', 'plentiful') -or
+          @('scarce', 'normal', 'plentiful', 'low', 'high',
+            'none', 'medium', 'critical') -or
         $null -eq $status.memory.targets) {
       throw 'Memory Sentry status payload is invalid.'
     }
