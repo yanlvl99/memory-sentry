@@ -378,3 +378,12 @@ export function decodeError(payload: unknown, status: number | null): ApiError {
   }
   return new ApiError("http", message, code, status);
 }
+
+/** Tag cap wins over role cap; neither means automatic. */
+export function effectiveCapMB(target: Target): number | null {
+  return target.tagManualCapMB ?? target.roleManualCapMB;
+}
+
+export function scopeKey(role: Role, tag?: string): string {
+  return tag ? `${role}:${tag}` : role;
+}

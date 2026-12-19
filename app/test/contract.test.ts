@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { clearManualCap, setManualCap, trimProcess, trimRole } from "../src/api";
 import {
   ApiError,
+  effectiveCapMB,
+  scopeKey,
   decodeActionResponse,
   decodeConfigResponse,
   decodeError,
@@ -191,4 +194,37 @@ test("prerelease installs see prereleases, stable installs do not", () => {
   ];
   assert.equal(decodeReleases(list, "1.0.0-rc.12")?.version, "1.0.0-rc.13");
   assert.equal(decodeReleases(list, "0.9.0"), null);
+});
+
+test("action bodies carry scope exactly", async () => {
+  const bodies: unknown[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    bodies.push(JSON.parse(init?.body ?? "null"));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, contractVersion: 1, status: fixture("status.json") }),
+    };
+  }) as typeof fetch;
+  try {
+    await setManualCap("Renderer", 80, "#7");
+    await setManualCap("Renderer", 40);
+    await clearManualCap("Renderer", "#7");
+    await trimProcess(4311, "123");
+    await trimRole("Renderer");
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(bodies, [
+    { action: "setManualCap", role: "Renderer", capMB: 80, tag: "#7" },
+    { action: "setManualCap", role: "Renderer", capMB: 40 },
+    { action: "clearManualCap", role: "Renderer", tag: "#7" },
+    { action: "trimProcess", pid: 4311, creation: "123" },
+    { action: "trimRole", role: "Renderer" },
+  ]);
+  const target = decodeStatus(fixture("status.json")).memory.targets[2]!;
+  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40 }), 40);
+  assert.equal(scopeKey("Renderer", "#7"), "Renderer:#7");
+  assert.ok(scopeKey("Renderer", "#7") !== scopeKey("Renderer", "#3"));
 });

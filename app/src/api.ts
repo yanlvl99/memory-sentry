@@ -72,11 +72,11 @@ async function action(body: Record<string, unknown>): Promise<Status> {
 }
 
 export function setManualCap(role: Role, capMB: number, tag?: string): Promise<Status> {
-  return action({ action: "setManualCap", role, capMB, ...(tag ? { tag } : {}) });
+  return action({ action: "setManualCap", role, capMB, ...(tag !== undefined ? { tag } : {}) });
 }
 
 export function clearManualCap(role: Role, tag?: string): Promise<Status> {
-  return action({ action: "clearManualCap", role, ...(tag ? { tag } : {}) });
+  return action({ action: "clearManualCap", role, ...(tag !== undefined ? { tag } : {}) });
 }
 
 /** Manual trim frees resident pages only; it never applies a cap. */

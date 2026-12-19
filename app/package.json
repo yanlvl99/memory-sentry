@@ -5,7 +5,7 @@
   "description": "Memory Sentry Spicetify Custom App (TypeScript source, bundled to index.js)",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "esbuild test/contract.test.ts --bundle --platform=node --format=esm --outfile=.test-dist/contract.test.mjs && node --test .test-dist/contract.test.mjs",
+    "test": "esbuild test/contract.test.ts --bundle --platform=node --format=esm --define:MSS_TOKEN=\"\\\"test\\\"\" --outfile=.test-dist/contract.test.mjs && node --test .test-dist/contract.test.mjs",
     "build": "node build.mjs"
   },
   "devDependencies": {

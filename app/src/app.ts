@@ -15,7 +15,7 @@ import {
   trimProcess,
   trimRole,
 } from "./api";
-import { ApiError, type Config, type Role, type Status, type Target } from "./contract";
+import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, reasonLabel, roleLabel, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement } from "./react";
 import { fetchLatestUpdate, type UpdateInfo } from "./update";
@@ -58,12 +58,6 @@ function roleState(processes: Target[]): { text: string; tone: string } {
   if (capped === processes.length) return { text: t.capped, tone: "on" };
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
-}
-function effectiveCapMB(target: Target): number | null {
-  return target.tagManualCapMB ?? target.roleManualCapMB;
-}
-function scopeKey(role: Role, tag?: string): string {
-  return tag ? `${role}:${tag}` : role;
 }
 function extLabel(label: string): string {
   return `${label} (${t.opensNewTab})`;
@@ -792,41 +786,19 @@ export function App(): ReactElement {
             menu.target
               ? h("div", { className: "mss-menu-head mss-num" }, `PID ${menu.target.pid}`)
               : null,
-            [
-              ...(menu.target
-                ? [{ label: t.copyPid, run: () => void copyWithFeedback(String(menu.target!.pid)) }]
-                : []),
-              ...(status.legacyServer
-                ? []
-                : [
-                    ...(menu.target
-                      ? [{
-                          label: t.trimThis,
-                          run: () => void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone),
-                        }]
-                      : []),
-                    {
-                      label: fmt(t.trimAllRole, { role: roleLabel(menu.role) }),
-                      run: () => void runAction(() => trimRole(menu.role), () => t.trimDone),
-                    },
-                  ]),
-            ].map((item) =>
-              h(
-                "button",
-                {
-                  type: "button",
-                  key: item.label,
-                  role: "menuitem",
-                  tabIndex: -1,
-                  className: "mss-menu-item",
-                  onClick: () => {
-                    item.run();
-                    closeMenu();
-                  },
-                },
-                item.label,
-              ),
-            ),
+            menu.target
+              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
+                  onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, t.copyPid)
+              : null,
+            !status.legacyServer && menu.target
+              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
+                  onClick: () => { void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
+              : null,
+            !status.legacyServer
+              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
+                  onClick: () => { void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
+                  fmt(t.trimAllRole, { role: roleLabel(menu.role) }))
+              : null,
           ),
         )
       : null,
@@ -1487,6 +1459,16 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const state = roleState(props.processes);
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const controlsDisabled = !props.editable || props.busy;
+  const editor: EditorProps = {
+    policy: props.policy,
+    manualInputs: props.manualInputs,
+    manualInvalid: props.manualInvalid,
+    onInput: props.onInput,
+    onFocusInput: props.onFocusInput,
+    onCommit: props.onCommit,
+    onPin: props.onPin,
+    onClear: props.onClear,
+  };
   // The limit column shows caps actually in force; tags can differ.
   const shown = [...new Set(props.processes.map((p) => p.limitMB ?? effectiveCapMB(p)))];
   const anyManual = props.processes.some((p) => effectiveCapMB(p) !== null);
@@ -1541,7 +1523,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
             { className: "mss-limit-controls" },
             h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
             h(LimitEditor, {
-              ...props,
+              ...editor,
               disabled: controlsDisabled,
               target: first,
               shownMB: first.roleManualCapMB ?? first.defaultCapMB,
@@ -1592,7 +1574,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                     "span",
                     { className: "mss-process-limit" },
                     h(LimitEditor, {
-                      ...props,
+                      ...editor,
                       disabled: controlsDisabled || props.status.legacyServer,
                       target: process,
                       shownMB: effectiveCapMB(process) ?? process.defaultCapMB,
