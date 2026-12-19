@@ -152,7 +152,7 @@
 /* Update screen. */
 .mss-update { padding: 24px 0 8px; }
 .mss-update .mss-h3 { margin-top: 32px; }
-.mss-up-head { display: flex; gap: 16px; align-items: flex-start; }
+.mss-up-head { display: flex; gap: 12px; align-items: flex-start; }
 .mss-up-head .mss-hint { margin-top: 4px; }
 /* Long notes scroll inside their surface (Sparkle's update window keeps
    a short notes viewport so the actions stay put): 264 px shows nine
@@ -181,7 +181,7 @@
   align-items: center;
   gap: 8px 24px;
   min-height: 44px;
-  padding: 8px 0;
+  padding: 4px 0;
   border-top: 1px solid var(--mss-border);
 }
 .mss-about-row .mss-hint { display: block; margin-top: 4px; }
@@ -282,7 +282,7 @@
 .mss-role-row,
 .mss-process {
   display: grid;
-  grid-template-columns: minmax(144px, 1fr) 88px 248px 32px;
+  grid-template-columns: minmax(144px, 1fr) 88px 220px 32px;
   grid-template-areas: "name resident limit chevron";
   align-items: center;
   gap: 8px 16px;
@@ -468,12 +468,13 @@
   background: #ffffff;
   font-weight: 600;
 }
-/* Fixed 76 px end/value columns so both slider tracks start and end aligned
-   and the longest end labels ("60 segundos", "10.000 ms") fit untruncated. */
+/* Fixed columns so both tracks align: end labels 76, value 88 - the longest
+   value, "60 segundos" at 600 14px, measures 85.6 px and overflowed 76 by
+   2 px in pt-BR. Track = 656 - 76 - 76 - 88 - 3*8 = 392. */
 .mss-slider {
   margin-top: 4px;
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 76px 76px;
+  grid-template-columns: 76px minmax(0, 1fr) 76px 88px;
   align-items: center;
   gap: 8px;
 }
@@ -595,11 +596,12 @@
   gap: 16px 24px;
   margin-top: 8px;
 }
-.mss-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mss-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mss-field span { font-size: 12px; line-height: 16px; color: var(--mss-muted); }
 .mss-field strong { font-size: 14px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
 .mss-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.mss-filter { width: auto; flex: 1 1 220px; max-width: 360px; }
+.mss-filter { width: auto; flex: 1 1 224px; max-width: 352px; }
+.mss-filter-row > span:empty { display: none; }
 /* Scrollable table region: edge shadows appear only while more columns are
    off-screen (local/scroll background attachment trick). */
 .mss-table-wrap {
@@ -666,7 +668,7 @@
   min-height: 32px;
   padding: 0;
   font-size: 20px;
-  line-height: 28px;
+  line-height: 32px;
   font-weight: 600;
   color: #ffffff;
   cursor: pointer;
@@ -740,7 +742,7 @@
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-update { padding-top: 24px; }
   .mss-mode { margin-top: 0; }
-  .mss-slider { grid-template-columns: minmax(0, 1fr) 76px; }
+  .mss-slider { grid-template-columns: minmax(0, 1fr) 88px; }
   .mss-slider-end { display: none; }
   .mss-filter { max-width: none; }
 }
@@ -777,10 +779,11 @@
 .mss-detail-list { border-top: 1px solid var(--mss-border); }
 .mss-detail-row {
   display: grid;
-  grid-template-columns: minmax(144px, 1fr) 88px 248px 32px;
+  grid-template-columns: minmax(144px, 1fr) 88px 220px 32px;
   grid-template-areas: "name resident limit chevron";
   align-items: center; gap: 8px 16px;
-  min-height: 48px; padding: 8px 0;
+  /* 48 exactly: 36 button centred + 1 border; padding would add to 53. */
+  min-height: 48px; padding: 0;
   border-bottom: 1px solid var(--mss-border);
 }
 .mss-detail-scope .mss-detail-name { font-weight: 700; }
@@ -801,7 +804,7 @@
 .mss-menu-item .mss-icon { flex: none; color: var(--mss-muted); }
 .mss-limit-menu { width: 264px; padding: 8px; }
 .mss-limit-menu .mss-menu-head { padding: 4px 8px 8px 32px; font-weight: 600; color: #ffffff; }
-.mss-limit-custom .mss-hint { padding-left: 24px; }
+
 .mss-limit-field input::-webkit-outer-spin-button, .mss-limit-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .mss-limit-field input { -moz-appearance: textfield; appearance: textfield; }
 .mss-menu-choice { min-height: 40px; padding: 8px; border-radius: 6px; }
@@ -811,7 +814,7 @@
 .mss-limit-custom {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   align-items: center; gap: 8px;
-  margin-top: 8px; padding: 12px 8px 4px;
+  margin-top: 8px; padding: 12px 8px 4px 32px;
   border-top: 1px solid var(--mss-border);
 }
 .mss-limit-field { display: inline-flex; align-items: center; gap: 8px; }
