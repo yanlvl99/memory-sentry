@@ -489,8 +489,9 @@ export function App(): ReactElement {
   }, []);
 
   function announce(text: string, error = false): void {
-    if (notify(text, error)) setMessage(null);
-    else setMessage({ text, error });
+    // A success toast never erases a save/action error banner.
+    const shown = notify(text, error);
+    setMessage((prev) => (!error && prev?.error ? prev : shown ? null : { text, error }));
   }
 
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {

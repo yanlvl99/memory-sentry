@@ -67,7 +67,11 @@ export function useRef<T>(initial: T): { current: T } {
 export const Fragment: symbol = React ? React.Fragment : Symbol("fragment");
 
 export function notify(text: string, isError = false): boolean {
-  if (typeof Spicetify === "undefined" || !Spicetify?.showNotification) return false;
-  Spicetify.showNotification(text, isError, isError ? 8000 : 4000);
-  return true;
+  try {
+    if (typeof Spicetify === "undefined" || !Spicetify?.showNotification) return false;
+    Spicetify.showNotification(text, isError, isError ? 8000 : 4000);
+    return true;
+  } catch {
+    return false;
+  }
 }

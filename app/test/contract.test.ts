@@ -13,6 +13,7 @@ import {
   decodeError,
   decodeStatus,
 } from "../src/contract";
+import { notify } from "../src/react";
 import { decodeRelease, decodeReleases, isNewerVersion, validCachedUpdate } from "../src/update";
 
 type Obj = Record<string, unknown>;
@@ -293,4 +294,25 @@ test("action bodies carry scope exactly", async () => {
     },
   ]);
   assert.ok(scopeKey("Renderer", "#7") !== scopeKey("Renderer", "#3"));
+});
+
+test("notify falls back when the host is missing, incomplete or throws", () => {
+  const host = globalThis as { Spicetify?: unknown };
+  const original = host.Spicetify;
+  try {
+    delete host.Spicetify;
+    assert.equal(notify("hi"), false);
+    host.Spicetify = {};
+    assert.equal(notify("hi"), false);
+    const calls: unknown[][] = [];
+    host.Spicetify = { showNotification: (...args: unknown[]) => calls.push(args) };
+    assert.equal(notify("done"), true);
+    assert.equal(notify("bad", true), true);
+    assert.deepEqual(calls, [["done", false, 4000], ["bad", true, 8000]]);
+    host.Spicetify = { showNotification: () => { throw new Error("host"); } };
+    assert.equal(notify("hi"), false);
+  } finally {
+    if (original === undefined) delete host.Spicetify;
+    else host.Spicetify = original;
+  }
 });
