@@ -114,8 +114,7 @@ C−B describes product generations, never the effect of a floor alone.
   order cycles through all six permutations, shuffled by the recorded
   seed (`scripts/benchmark.py plan`), so each arm occupies each position
   equally over six blocks; cells interleave instead of running scenario
-  by scenario. A is one variant per dataset (disabled-and-verified or
-  uninstalled, declared in the run record), never mixed.
+  by scenario. A is server-not-running only, declared in the run record.
 - **Cache strata, never mixed.** Warm: Spotify already open and used in
   the scenario state. Cold: Spotify process restarted before the run,
   first playback of that process, no standby purge (purging would move

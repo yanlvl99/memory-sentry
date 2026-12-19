@@ -106,10 +106,11 @@ try {
         $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
           -Filter "IDProcess=$($target.Entry.ProcessId)" -ErrorAction SilentlyContinue
         $privateWs = if ($perf) { $perf.WorkingSetPrivate / 1MB } else { '' }
-        # FILETIME (100 ns since 1601), the server payload's creation format.
-        $creation = if ($target.Entry.CreationDate) {
-          $target.Entry.CreationDate.ToFileTimeUtc()
-        } else { '' }
+        # Exact FILETIME from GetProcessTimes via StartTime, matching the
+        # server payload; CIM CreationDate only has microsecond precision.
+        $creation = try { $process.StartTime.ToFileTimeUtc() }
+          catch { if ($target.Entry.CreationDate) {
+            $target.Entry.CreationDate.ToFileTimeUtc() } else { '' } }
         $capped = if ($Arm -eq 'A' -and $target.Name -eq 'Spotify') { 0 } else { '' }
         $row = @(
           $RunId, $Session, $timestamp, $tick, $Arm, $Scenario, $Cache,
