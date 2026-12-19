@@ -663,4 +663,6 @@ test("narrow layout clips neither limit nor slider", () => {
   assert.ok(css.includes("flex-wrap: wrap"));
   assert.ok(css.includes("minmax(0, 80px) minmax(48px, 1fr) minmax(0, 80px) 100px"));
   assert.ok(css.includes("@container (max-width: 331px)"));
+  assert.ok(css.includes("align-items: center;\n  gap: 8px 24px;\n  padding: 16px 0;"));
+  assert.ok(css.includes("justify-content: center; gap: 8px; }"));
 });

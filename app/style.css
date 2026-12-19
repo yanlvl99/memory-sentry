@@ -410,15 +410,14 @@
 .mss-setting {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
+  align-items: center;
   gap: 8px 24px;
   padding: 16px 0;
   border-top: 1px solid var(--mss-border);
 }
 .mss-setting-label { flex: 1 1 200px; max-width: 240px; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
-.mss-setting .mss-setting-label { padding-top: 6px; }
-.mss-chips { flex: 2 1 240px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, 112px); gap: 8px; }
+.mss-chips { flex: 2 1 240px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, 112px); justify-content: center; gap: 8px; }
 .mss-chip {
   display: inline-flex;
   align-items: center;
