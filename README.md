@@ -23,7 +23,7 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 
 - **Per-process limits:** Monitors Spotify's process tree instead of treating the application as one process.
 - **Episode control:** See the [episode policy](docs/SERVER.md#current-behavior).
-- **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, in the tray, or in any combination of those states.
+- **Background triggers:** Choose whether optimization runs when Spotify is out of focus, minimized, in the tray, or in any combination of those states.
 
 ## Requirements
 

@@ -23,7 +23,7 @@ O painel é integrado ao Spotify pelo Spicetify. Um processo Rust separado, por 
 
 - **Limites por processo:** monitora a árvore de processos do Spotify em vez de tratar o aplicativo como um processo só.
 - **Controle por episódio:** veja a [política de episódio](docs/SERVER.md#current-behavior).
-- **Gatilhos de segundo plano:** escolha se a otimização roda com o Spotify atrás de outra janela, minimizado, na bandeja, ou em qualquer combinação desses estados.
+- **Gatilhos de segundo plano:** escolha se a otimização roda com o Spotify fora de foco, minimizado, na bandeja, ou em qualquer combinação desses estados.
 
 ## Requisitos
 
