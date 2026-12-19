@@ -98,39 +98,43 @@ function obj(value: unknown, path: string): Obj {
   if (typeof value !== "object" || value === null || Array.isArray(value)) fail(path);
   return value as Obj;
 }
-function str(value: unknown, path: string): string {
-  if (typeof value !== "string") fail(path);
-  return value as string;
+// Field readers take the parent object, key and parent path, so call sites
+// name each field once and error paths stay exact.
+function str(value: Obj, key: string, path: string): string {
+  const field = value[key];
+  if (typeof field !== "string") fail(`${path}.${key}`);
+  return field;
 }
-function bool(value: unknown, path: string): boolean {
-  if (typeof value !== "boolean") fail(path);
-  return value as boolean;
+function bool(value: Obj, key: string, path: string): boolean {
+  const field = value[key];
+  if (typeof field !== "boolean") fail(`${path}.${key}`);
+  return field;
 }
-function num(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) fail(path);
-  return value as number;
+function numIn(value: Obj, key: string, path: string, min: number, max: number): number {
+  const field = value[key];
+  if (typeof field !== "number" || !Number.isFinite(field) || field < min || field > max)
+    fail(`${path}.${key}`);
+  return field as number;
 }
-function numIn(value: unknown, path: string, min: number, max: number): number {
-  const n = num(value, path);
-  if (n < min || n > max) fail(path);
+function intIn(value: Obj, key: string, path: string, min: number, max: number): number {
+  const n = numIn(value, key, path, min, max);
+  if (!Number.isInteger(n)) fail(`${path}.${key}`);
   return n;
 }
-function intIn(value: unknown, path: string, min: number, max: number): number {
-  const n = numIn(value, path, min, max);
-  if (!Number.isInteger(n)) fail(path);
-  return n;
+function numOrNullIn(
+  value: Obj, key: string, path: string, min: number, max: number,
+): number | null {
+  return value[key] === null ? null : numIn(value, key, path, min, max);
 }
-function numOrNullIn(value: unknown, path: string, min: number, max: number): number | null {
-  return value === null ? null : numIn(value, path, min, max);
+function arr(value: Obj, key: string, path: string): unknown[] {
+  const field = value[key];
+  if (!Array.isArray(field)) fail(`${path}.${key}`);
+  return field;
 }
-function arr(value: unknown, path: string): unknown[] {
-  if (!Array.isArray(value)) fail(path);
-  return value as unknown[];
-}
-function oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
-  const text = str(value, path);
+function oneOf<T extends string>(value: Obj, key: string, allowed: readonly T[], path: string): T {
+  const text = str(value, key, path);
   if (!(allowed as readonly string[]).includes(text))
-    throw new ApiError("incompatible", `Unknown ${path}: ${text}.`);
+    throw new ApiError("incompatible", `Unknown ${path}.${key}: ${text}.`);
   return text as T;
 }
 
@@ -169,43 +173,43 @@ export function checkResponse(payload: unknown): Obj {
 function decodeConfig(value: unknown, path = "config"): Config {
   const c = obj(value, path);
   const policy = obj(c["policy"], `${path}.policy`);
-  const minMB = intIn(policy["minMB"], `${path}.policy.minMB`, 1, 65536);
+  const minMB = intIn(policy, "minMB", `${path}.policy`, 1, 65536);
   const config: Config = {
-    enabled: bool(c["enabled"], `${path}.enabled`),
+    enabled: bool(c, "enabled", path),
     // Server clamps (Runtime.rs): delay 0.5-60 s, refresh 250-10000 ms.
-    hiddenDelaySeconds: numIn(c["hiddenDelaySeconds"], `${path}.hiddenDelaySeconds`, 0.5, 60),
-    refreshIntervalMs: intIn(c["refreshIntervalMs"], `${path}.refreshIntervalMs`, 250, 10000),
-    optimizeWhenBackground: bool(c["optimizeWhenBackground"], `${path}.optimizeWhenBackground`),
-    optimizeWhenMinimized: bool(c["optimizeWhenMinimized"], `${path}.optimizeWhenMinimized`),
-    optimizeWhenHidden: bool(c["optimizeWhenHidden"], `${path}.optimizeWhenHidden`),
-    policy: { minMB, maxMB: intIn(policy["maxMB"], `${path}.policy.maxMB`, minMB, 65536) },
+    hiddenDelaySeconds: numIn(c, "hiddenDelaySeconds", path, 0.5, 60),
+    refreshIntervalMs: intIn(c, "refreshIntervalMs", path, 250, 10000),
+    optimizeWhenBackground: bool(c, "optimizeWhenBackground", path),
+    optimizeWhenMinimized: bool(c, "optimizeWhenMinimized", path),
+    optimizeWhenHidden: bool(c, "optimizeWhenHidden", path),
+    policy: { minMB, maxMB: intIn(policy, "maxMB", `${path}.policy`, minMB, 65536) },
   };
   if (!config.optimizeWhenBackground && !config.optimizeWhenMinimized && !config.optimizeWhenHidden)
     fail(path);
   return config;
 }
 
-function capOrNull(value: unknown, path: string, policy: Config["policy"]): number | null {
-  return value === null ? null : intIn(value, path, policy.minMB, policy.maxMB);
+function capOrNull(value: Obj, key: string, path: string, policy: Config["policy"]): number | null {
+  return value[key] === null ? null : intIn(value, key, path, policy.minMB, policy.maxMB);
 }
 
 function decodeTarget(value: unknown, path: string, policy: Config["policy"]): Target {
   const t = obj(value, path);
   return {
-    pid: intIn(t["pid"], `${path}.pid`, 1, 4294967295),
-    creation: str(t["creation"], `${path}.creation`),
-    role: oneOf(t["role"], ROLES, `${path}.role`),
-    subLabel: t["subLabel"] === null ? null : str(t["subLabel"], `${path}.subLabel`),
-    workingSetMB: numOrNullIn(t["workingSetMB"], `${path}.workingSetMB`, 0, 1048576),
-    privateWorkingSetMB: numOrNullIn(t["privateWorkingSetMB"], `${path}.privateWorkingSetMB`, 0, 1048576),
-    cpuPercent: numOrNullIn(t["cpuPercent"], `${path}.cpuPercent`, 0, 100),
-    pageFaultsPerSec: numOrNullIn(t["pageFaultsPerSec"], `${path}.pageFaultsPerSec`, 0, Infinity),
-    capped: bool(t["capped"], `${path}.capped`),
-    manual: bool(t["manual"], `${path}.manual`),
-    limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
-    roleManualCapMB: capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy),
-    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
-    defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
+    pid: intIn(t, "pid", path, 1, 4294967295),
+    creation: str(t, "creation", path),
+    role: oneOf(t, "role", ROLES, path),
+    subLabel: t["subLabel"] === null ? null : str(t, "subLabel", path),
+    workingSetMB: numOrNullIn(t, "workingSetMB", path, 0, 1048576),
+    privateWorkingSetMB: numOrNullIn(t, "privateWorkingSetMB", path, 0, 1048576),
+    cpuPercent: numOrNullIn(t, "cpuPercent", path, 0, 100),
+    pageFaultsPerSec: numOrNullIn(t, "pageFaultsPerSec", path, 0, Infinity),
+    capped: bool(t, "capped", path),
+    manual: bool(t, "manual", path),
+    limitMB: t["limitMB"] === null ? null : intIn(t, "limitMB", path, 1, policy.maxMB),
+    roleManualCapMB: capOrNull(t, "roleManualCapMB", path, policy),
+    tagManualCapMB: capOrNull(t, "tagManualCapMB", path, policy),
+    defaultCapMB: intIn(t, "defaultCapMB", path, 1, policy.maxMB),
   };
 }
 
@@ -216,65 +220,46 @@ export function decodeStatus(payload: unknown): Status {
   const memory = obj(root["memory"], "memory");
   const telemetry = obj(root["telemetry"], "telemetry");
   const config = decodeConfig(root["config"]);
-  const version = str(helper["version"], "version");
+  const version = str(helper, "version", "helper");
   // Unknown architecture only loses the matching-installer shortcut.
-  const arch = str(helper["architecture"], "architecture");
-  if (!version) fail("version");
-  const rawTargets = arr(memory["targets"], "targets");
+  const arch = str(helper, "architecture", "helper");
+  if (!version) fail("helper.version");
+  const rawTargets = arr(memory, "targets", "memory");
   return {
     helper: {
       version,
-      startedAt: str(helper["startedAt"], "startedAt"),
+      startedAt: str(helper, "startedAt", "helper"),
       architecture: arch === "x64" || arch === "arm64" ? arch : "unknown",
     },
     spotify: {
-      windowState: oneOf(spotify["windowState"], WINDOW_STATES, "windowState"),
-      hiddenSeconds: numIn(spotify["hiddenSeconds"], "hiddenSeconds", 0, Infinity),
-      clientForeground: bool(spotify["clientForeground"], "clientForeground"),
-      clientStateAgeSeconds: numOrNullIn(
-        spotify["clientStateAgeSeconds"],
-        "clientStateAgeSeconds",
-        0,
-        Infinity,
-      ),
+      windowState: oneOf(spotify, "windowState", WINDOW_STATES, "spotify"),
+      hiddenSeconds: numIn(spotify, "hiddenSeconds", "spotify", 0, Infinity),
+      clientForeground: bool(spotify, "clientForeground", "spotify"),
+      clientStateAgeSeconds: numOrNullIn(spotify, "clientStateAgeSeconds", "spotify", 0, Infinity),
     },
     config,
     memory: {
-      privateWorkingSet: bool(memory["privateWorkingSet"], "privateWorkingSet"),
-      systemTotalMB: numIn(memory["systemTotalMB"], "systemTotalMB", 0, 1048576),
-      systemAvailableMB: numIn(memory["systemAvailableMB"], "systemAvailableMB", 0, 1048576),
-      pressureLevel: oneOf(
-        memory["pressureLevel"],
-        ["scarce", "normal", "plentiful"] as const,
-        "pressureLevel",
-      ),
+      privateWorkingSet: bool(memory, "privateWorkingSet", "memory"),
+      systemTotalMB: numIn(memory, "systemTotalMB", "memory", 0, 1048576),
+      systemAvailableMB: numIn(memory, "systemAvailableMB", "memory", 0, 1048576),
+      pressureLevel: oneOf(memory, "pressureLevel", ["scarce", "normal", "plentiful"] as const, "memory"),
       targets: rawTargets.map((t, i) =>
         decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
     telemetry: {
-      lastRestoreDurationMs: numOrNullIn(
-        telemetry["lastRestoreDurationMs"],
-        "lastRestoreDurationMs",
-        0,
-        Infinity,
-      ),
-      lastRestoreRestored: intIn(telemetry["lastRestoreRestored"], "lastRestoreRestored", 0, 100000),
-      lastRestoreFailures: intIn(telemetry["lastRestoreFailures"], "lastRestoreFailures", 0, 100000),
-      pageFaultsPerSecond: numOrNullIn(
-        telemetry["pageFaultsPerSecond"],
-        "pageFaultsPerSecond",
-        0,
-        Infinity,
-      ),
+      lastRestoreDurationMs: numOrNullIn(telemetry, "lastRestoreDurationMs", "telemetry", 0, Infinity),
+      lastRestoreRestored: intIn(telemetry, "lastRestoreRestored", "telemetry", 0, 100000),
+      lastRestoreFailures: intIn(telemetry, "lastRestoreFailures", "telemetry", 0, 100000),
+      pageFaultsPerSecond: numOrNullIn(telemetry, "pageFaultsPerSecond", "telemetry", 0, Infinity),
     },
-    lastError: str(root["lastError"], "lastError"),
-    recentEvents: arr(root["recentEvents"], "recentEvents").map((value, i) => {
+    lastError: str(root, "lastError", "$"),
+    recentEvents: arr(root, "recentEvents", "$").map((value, i) => {
       const e = obj(value, `recentEvents[${i}]`);
       return {
-        time: str(e["time"], `events[${i}].time`),
-        level: oneOf(e["level"], ["info", "warn", "error"] as const, `events[${i}].level`),
-        message: str(e["message"], `events[${i}].message`),
+        time: str(e, "time", `events[${i}]`),
+        level: oneOf(e, "level", ["info", "warn", "error"] as const, `events[${i}]`),
+        message: str(e, "message", `events[${i}]`),
       };
     }),
   };
