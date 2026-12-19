@@ -252,6 +252,31 @@ mod tests {
     }
 
     #[test]
+    fn installer_kills_installed_copy_and_spares_namesake() {
+        let base = std::env::temp_dir().join(format!("mss-installer-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let spawn = |dir: &str| {
+            let dir = base.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("MemorySentry.exe");
+            std::fs::copy(r"C:\Windows\System32\ping.exe", &exe).unwrap();
+            let child = std::process::Command::new(&exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            (exe, child)
+        };
+        let (installed, mut installed_child) = spawn("installed");
+        let (_, mut namesake) = spawn("elsewhere");
+        let result = force_terminate_installed_process(&installed);
+        let installed_gone = installed_child.try_wait().unwrap().is_some();
+        let namesake_alive = namesake.try_wait().unwrap().is_none();
+        let _ = namesake.kill();
+        let _ = namesake.wait();
+        let _ = installed_child.kill();
+        let _ = installed_child.wait();
+        let _ = std::fs::remove_dir_all(&base);
+        result.expect("installed copy terminates, no survivor");
+        assert!(installed_gone && namesake_alive);
+    }
+
+    #[test]
     fn image_path_match_normalizes_case_slashes_and_verbatim_prefix() {
         let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
         for actual in [

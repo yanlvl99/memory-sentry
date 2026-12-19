@@ -560,6 +560,26 @@ mod tests {
     }
 
     #[test]
+    fn trim_retry_skips_active_audio() {
+        let base = std::env::temp_dir().join(format!("mss-audio-retry-{}-{}", std::process::id(), now_ms()));
+        let mut state = build_state(base.clone(), test_settings());
+        state.window_state = episode::WindowState::Minimized;
+        state.root_pid = Some(1);
+        let mut main = scanned(1, Some("spotify.exe"));
+        main.info.parent_pid = 0;
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
+        renderer.info.parent_pid = 1;
+        renderer.is_audio = true;
+        state.processes = vec![main, renderer];
+        state.snapshot_ok = true;
+        state.snapshot_captured_at_ms = 10_000;
+        state.pending_actions.push((episode::Action::Trim { id: episode::ProcessId { pid: 2, creation_time: 100 } }, 10_000));
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
+        assert!(state.pending_actions.is_empty() && state.last_action.is_none());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn execute_action_trims_caps_and_reports_refused_instances() {
         let base = std::env::temp_dir().join(format!("mss-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
@@ -1118,6 +1138,22 @@ accept_snapshot(&mut state, Vec::new(), now);
         let payload = status_payload(&state);
         assert!(payload.contains("\"pageFaultsPerSec\":15.000"), "{payload}");
         assert!(!payload.contains("demandP95MB") && !payload.contains("adaptive"), "{payload}");
+        state.samples.insert(episode::ProcessId { pid: 99, creation_time: 1 }, Sample::default());
+        accept_snapshot(&mut state, vec![row(1_000.0, 130)], 12_000);
+        assert_eq!(state.samples.len(), 1, "stale samples are retained out");
+        let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
+        let mut live = scanned(me.pid, Some("spotify.exe"));
+        live.info.id = me;
+        state.processes = vec![live];
+        state.root_pid = Some(me.pid);
+        let now = now_ms();
+        state.last_status_request_ms = now;
+        monitor_pass(&mut state, now);
+        assert!(state.processes[0].metrics.is_some(), "inspect fills metrics");
+        state.last_status_request_ms = now + 2_000;
+        monitor_pass(&mut state, now + 2_000);
+        assert_eq!(state.telemetry.sample_interval_ms, Some(2_000));
+        assert!(state.telemetry.page_fault_delta.is_some());
     }
     #[test]
     fn memory_pressure_mapping_fallback_thresholds_and_payload_scale() {
@@ -1514,6 +1550,16 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":null,"defaultCapMB":16"#), "main: {payload}");
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && payload.contains(r#""errorCode":-1"#), "unmeasured: {payload}");
+        for process in &mut state.processes {
+            process.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
+        }
+        state.telemetry.page_fault_delta = Some(9);
+        state.telemetry.page_faults_per_second = Some(4.5);
+        state.telemetry.sample_interval_ms = Some(2_000);
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#) && payload.contains(r#""errorCode":0"#), "measured: {payload}");
+        assert!(payload.contains(r#""pageFaultDelta":9,"pageFaultsPerSecond":4.500,"sampleIntervalMs":2000"#), "telemetry: {payload}");
         let _ = fs::remove_dir_all(base);
     }
 }
