@@ -15,7 +15,7 @@ import {
 import { ApiError, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, notify, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
-import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update";
+import { decodeUpdateCache, fetchLatestUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
@@ -506,18 +506,9 @@ export function App(): ReactElement {
     announce(ok ? success : t.copyFailed, !ok);
   }
 
-  function cachedUpdate(installed: string, architecture: string): { update: UpdateInfo | null; fresh: boolean } | null {
+  function cachedUpdate(installed: string, architecture: string) {
     try {
-      const raw = JSON.parse(stored("mss.updateCache")) as {
-        at?: number;
-        installed?: string;
-        update?: UpdateInfo | null;
-      };
-      if (raw.installed !== installed || typeof raw.at !== "number") return null;
-      const fresh = Date.now() - raw.at < 86400000;
-      if (!raw.update) return { update: null, fresh };
-      const update = validCachedUpdate(raw.update, installed, architecture);
-      return update ? { update, fresh } : null;
+      return decodeUpdateCache(JSON.parse(stored("mss.updateCache")), installed, architecture, Date.now());
     } catch {
       return null;
     }

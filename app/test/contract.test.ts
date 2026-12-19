@@ -14,7 +14,7 @@ import {
   decodeStatus,
 } from "../src/contract";
 import { notify } from "../src/react";
-import { decodeRelease, decodeReleases, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
+import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
 
 type Obj = Record<string, unknown>;
 
@@ -409,4 +409,24 @@ test("a fresh release is bound like a cached one", () => {
   const unknown = fallback([`${REPO}/releases/download/v1.0.0/app-unknown.msi`], "unknown");
   assert.equal(unknown?.downloadUrl, unknown?.url);
   assert.equal(unknown?.architecture, "unknown");
+});
+
+test("a future or infinite cache timestamp is rejected, not fresh forever", () => {
+  const now = 1_800_000_000_000;
+  const cache = (at: unknown) => ({ at, installed: "0.9.0", update: null });
+  for (const at of [now + 1, Infinity, -Infinity, NaN, 0, -1, "now", undefined]) {
+    assert.equal(decodeUpdateCache(cache(at), "0.9.0", "x64", now), null, String(at));
+  }
+  // JSON.parse turns 1e999 into Infinity; that path is rejected too.
+  assert.equal(
+    decodeUpdateCache(JSON.parse('{"at":1e999,"installed":"0.9.0","update":null}'), "0.9.0", "x64", now),
+    null,
+  );
+  assert.deepEqual(decodeUpdateCache(cache(now), "0.9.0", "x64", now), { update: null, fresh: true });
+  assert.deepEqual(
+    decodeUpdateCache(cache(now - 86400000), "0.9.0", "x64", now),
+    { update: null, fresh: false },
+  );
+  assert.equal(decodeUpdateCache(cache(now), "1.0.0", "x64", now), null);
+  assert.equal(decodeUpdateCache(null, "0.9.0", "x64", now), null);
 });

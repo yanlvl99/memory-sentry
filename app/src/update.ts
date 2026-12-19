@@ -194,6 +194,24 @@ export function validCachedUpdate(
   };
 }
 
+/** The stored cache envelope is untrusted too: a future or infinite
+ * timestamp would otherwise read as fresh forever. */
+export function decodeUpdateCache(
+  value: unknown,
+  installed: string,
+  architecture: string,
+  now: number,
+): { update: UpdateInfo | null; fresh: boolean } | null {
+  const cache = record(value);
+  const at = cache?.["at"];
+  if (!cache || cache["installed"] !== installed) return null;
+  if (typeof at !== "number" || !Number.isFinite(at) || at <= 0 || at > now) return null;
+  const fresh = now - at < 86400000;
+  if (!cache["update"]) return { update: null, fresh };
+  const update = validCachedUpdate(cache["update"], installed, architecture);
+  return update ? { update, fresh } : null;
+}
+
 async function fetchJson(url: string): Promise<unknown> {
   return fetchWithTimeout(url, {
     cache: "no-store",
