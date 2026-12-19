@@ -206,7 +206,7 @@ const pt: Strings = {
   enabled: "Ativado",
   disabled: "Desativado",
   disabledNote:
-    "O Memory Sentry está desativado; os limites foram liberados e nenhum será aplicado.",
+    "O Memory Sentry está desativado; os limites foram liberados e nenhum novo limite será aplicado.",
   disabledRestoringOne:
     "O Memory Sentry está desativado e ainda liberando o limite de 1 processo; nenhum novo limite será aplicado.",
   disabledRestoring:
@@ -230,7 +230,7 @@ const pt: Strings = {
   fromRole: "Do papel",
   capped: "Limitado",
   notApplied: "Não aplicado",
-  partlyApplied: "Parcial",
+  partlyApplied: "Parcialmente aplicado",
   showProcesses: "Processos",
   copyPid: "Copiar PID",
   tagLimit: "Limite de {role} {tag} (MB)",
@@ -270,7 +270,7 @@ const pt: Strings = {
   intro:
     "Os limites valem só nos estados em segundo plano que você selecionou. Trazer o Spotify para a frente, ou desativar o Memory Sentry, libera todos.",
   safety:
-    "Limites muito baixos podem deixar o Spotify lento ou instável. Eles limitam a memória residente, não a commitada, então o uso residente pode não cair na hora. Em PCs mais fracos, o Spotify pode mostrar uma janela preta breve ao voltar.",
+    "Limites muito baixos podem deixar o Spotify lento ou instável. Eles limitam a memória residente, não a confirmada, então o uso residente pode não cair na hora. Em PCs mais fracos, o Spotify pode mostrar uma janela preta breve ao voltar.",
   debugMode: "Modo debug",
   on: "Ligado",
   off: "Desligado",
