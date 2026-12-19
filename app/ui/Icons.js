@@ -1,7 +1,5 @@
 // Lucide-style icon set (https://lucide.dev, ISC licence) inlined so the Custom App bundle
-// carries no external dependency. Every icon shares a 24x24 viewBox and stroke="currentColor"
-// so the parent button controls size and colour through CSS. Icons are declared as raw SVG
-// markup fragments in MSS_ICON_BODY; nothing else needs to change.
+// carries no external dependency.
 const MSS_ICON_BODY = {
   disabled: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
   auto: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/>',

@@ -61,8 +61,7 @@ function tx(key, vars = {}) {
   for (const [name, replace] of Object.entries(vars)) value = value.replaceAll(`{${name}}`, String(replace));
   return value;
 }
-// Server event messages are emitted in English and never re-read here: this function rewrites only
-// the strings the current server actually produces. Everything else passes through unchanged.
+// Server event messages are emitted in English and never re-read here: this function rewrites only the strings the current server actually produces.
 function MSSLocalizeEvent(message) {
   if (!MSS_PT || typeof message !== 'string') return message;
   // "Settings updated: ..." is the only message emitted by the current server this rewrites.
@@ -70,8 +69,7 @@ function MSSLocalizeEvent(message) {
   if (updated.test(message)) return message.replace(updated, 'Configurações atualizadas: ');
   return message;
 }
-// Shared screen wording so the same state reads the same everywhere:
-// RolePanel shows the extra "over limit" state, Diagnostics passes the raw server text.
+// Shared screen wording so the same state reads the same everywhere: RolePanel shows the extra "over limit" state, Diagnostics passes the raw server.
 function MSSProcessTag(process, over) {
   if (over) return tx('tagOver');
   if (process.manual) return tx('tagManual');

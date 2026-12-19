@@ -1,6 +1,4 @@
-// The role group drawer. Clicking a legend pill (or a bar segment) opens the whole role and
-// lists every process in it. The manual limit is per role: editing any row
-// sets the value for every process of that role.
+// The role group drawer.
 function MSSRolePanel(props) {
   const { role, processes, debug, memory, config, manualInputs, busy, manualReady, onCopy, onInput, onSchedule, onClear, onPin, onClose } = props;
   const canEdit = manualReady && config.enabled && !busy;
@@ -17,11 +15,7 @@ function MSSRolePanel(props) {
       const defaultMB = process.defaultCapMB;
       const displayedMemoryMB = memory.privateWorkingSet ? process.privateWorkingSetMB : process.workingSetMB;
       const memoryMB = Number(displayedMemoryMB || 0);
-      // "pinned" is the SAVED intent (settings manual cap): it drives the segment control so a
-      // focused user can still edit/release the pin. The status TAG, however, must reflect the LIVE
-      // applied state (process.manual): in the foreground every limit is restored, so a saved pin
-      // that is not currently applied should read the same "Sem limite" as an automatic process,
-      // never a misleading "Manual". (Keeps parity with the Hero hover readout.)
+      // "pinned" is the SAVED intent (settings manual cap): it drives the segment control so a focused user can still edit/release the pin.
       const pinned = process.manualCapMB != null;
       const ceilingMB = MSSCeilingMB(process, defaultMB);
       const over = ceilingMB != null && memoryMB > ceilingMB;

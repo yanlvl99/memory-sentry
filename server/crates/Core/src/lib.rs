@@ -1,22 +1,13 @@
 //! Platform-independent policy for the Memory Sentry server.
-//!
-//! No Win32 side effects: the episode policy and the small shared helpers
-//! are unit-testable on any runner. Role classification comes from the
-//! MemLeash application profile the server builds; this crate only decides
-//! what limit each classified role gets.
 
 pub mod episode;
 
-/// Hard technical floor for a working-set limit. Below a few megabytes a
-/// Chromium process only produces faults, so this keeps limits out of
-/// degenerate values.
+/// Hard technical floor for a working-set limit.
 pub const MIN_CAP_MB: u32 = 4;
 /// Upper bound for a manual per-role limit.
 pub const MAX_CAP_MB: u32 = 64;
 
-/// Coarse system memory pressure, mirroring the Windows Low/High memory resource notifications:
-/// `High` means plenty of free memory, `Low` means the OS is asking applications to shrink, and
-/// `Normal` is the band between them.
+/// Coarse system memory pressure, mirroring the Windows Low/High memory resource notifications: `High` means plenty of free memory, `Low` means the.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryPressure {
     High,
@@ -36,8 +27,7 @@ pub enum ProcessRole {
 }
 
 impl ProcessRole {
-    /// Stable machine-readable role name: the persisted manual-limit key and
-    /// the label the status API reports, byte-identical across versions.
+    /// Stable machine-readable role name: the persisted manual-limit key and the label the status API reports, byte-identical across versions.
     pub fn label(self) -> &'static str {
         match self {
             Self::Main => "Main",
@@ -76,9 +66,7 @@ pub fn estimate_cpu_percent(
     Some(((elapsed_cpu / elapsed_ms as f64) * 100.0).clamp(0.0, 100.0))
 }
 
-/// Faults counted between two readings of the Windows counter. That counter is a 32-bit DWORD, so a
-/// reading smaller than the previous one means it wrapped past its maximum; the delta is reconstructed
-/// across that boundary instead of reading as a negative (and therefore huge) drop.
+/// Faults counted between two readings of the Windows counter.
 pub fn faults_since(previous_faults: u64, current_faults: u64) -> u64 {
     if current_faults >= previous_faults {
         current_faults - previous_faults
@@ -87,11 +75,7 @@ pub fn faults_since(previous_faults: u64, current_faults: u64) -> u64 {
     }
 }
 
-/// Faults per second for the window that actually separates two readings. Callers must pass the age of
-/// the reading they divided against: the fast memory refresh and the slower process snapshot each
-/// advance the shared baseline, so dividing by a nominal window dilutes the reading whenever the other
-/// sampler moved the counter in between. `None` when the age is unknown, which callers treat as "no
-/// fault pressure" rather than as zero.
+/// Faults per second for the window that actually separates two readings.
 pub fn estimate_faults_per_second(
     previous_faults: u64,
     current_faults: u64,

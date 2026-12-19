@@ -1,6 +1,4 @@
-// Settings card. Every row is a reusable MSSSettingRow (label | control, vertically centered) so the
-// card stays consistent and adding a setting is one call. Controls are shared widgets: MSSChip for
-// the multi-select triggers and MSSSlider for continuous numeric values.
+// Settings card.
 function Settings(props) {
   const { config, saving, helperRunning, status, onField, onTrigger, activeTriggers } = props;
   const controlDisabled = saving || !helperRunning || !config.enabled;

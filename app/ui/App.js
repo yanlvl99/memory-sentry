@@ -1,11 +1,4 @@
-// MSSApp: state, effects and imperative handlers, then compose the four screen cards
-// (TopBar, Hero, Settings, Diagnostics) plus the fine print. Kept imperative because the
-// low-limit warning modal uses direct DOM (Spicetify's PopupModal does not accept a vnode)
-// and the polling loop needs a stable effect closure — both stay here, in one file.
-// A cheap stability signature for the polled /api/status payload: everything the dashboard renders,
-// minus the volatile per-poll timestamp (memory.sampledAt) that changes on every request even when
-// nothing else did. When two consecutive polls share this signature the visible data is identical, so
-// the caller skips setState and an idle tab avoids rebuilding the whole vnode tree for no reason.
+// MSSApp: state, effects and imperative handlers, then compose the four screen cards (TopBar, Hero, Settings, Diagnostics) plus the fine print.
 function mssStatusSignature(data) {
   if (!data || typeof data !== 'object') return '';
   try {
@@ -43,17 +36,11 @@ function MSSApp() {
   const [manualMessage, setManualMessage] = R.useState(null);
   const [reloadNonce, setReloadNonce] = R.useState(0);
   const [reconnecting, setReconnecting] = R.useState(false);
-  // Connection health is a three-state signal, not a boolean (presence/heartbeat guidance): 'online'
-  // (last poll ok), 'lost' (we connected before but the last polls failed - transient drop) and
-  // 'missing' (never reached the server this session - it is not installed/running). A single failed
-  // poll must NOT flip the whole dashboard to the setup screen, so we only escalate after tracking
-  // whether we ever connected. everConnected/failCount are refs so the backoff loop reads fresh values
-  // without re-subscribing the effect.
+  // Connection health is a three-state signal, not a boolean (presence/heartbeat guidance): 'online' (last poll ok), 'lost' (we connected before but.
   const [connection, setConnection] = R.useState('unknown');
   const everConnected = R.useRef(false);
   const failCount = R.useRef(0);
-  // Signature of the last status we rendered; a poll whose signature matches leaves the state
-  // untouched so an idle dashboard does not re-render. Reset on (re)connect transitions.
+  // Signature of the last status we rendered; a poll whose signature matches leaves the state untouched so an idle dashboard does not re-render.
   const lastStatusSig = R.useRef(null);
 
   function applyDebug(next) {
@@ -115,8 +102,7 @@ function MSSApp() {
       try {
         const data = await MSSRequest('/api/status');
         if (!alive) return;
-        // Skip the re-render entirely when the payload is materially unchanged; error/connection
-        // state still updates so a recovery is reflected even if the numbers did not move.
+        // Skip the re-render entirely when the payload is materially unchanged; error/connection state still updates so a recovery is reflected even if the.
         const sig = mssStatusSignature(data);
         if (sig === null || sig !== lastStatusSig.current) {
           lastStatusSig.current = sig;
@@ -134,24 +120,19 @@ function MSSApp() {
           setError(tx('statusError') + ' [' + detail + ']');
           setReconnecting(false);
           failCount.current += 1;
-          // Never reached the server this session -> 'missing' (setup screen), but only after a few
-          // consecutive failures so a slow logon-startup or a single blip does not flash the "not
-          // installed" screen. Reached it before and now failing -> 'lost' (keep the dashboard with the
-          // last data + a reconnect banner). 'unknown' means still loading, not offline.
+          // Never reached the server this session -> 'missing' (setup screen), but only after a few consecutive failures so a slow logon-startup or a single.
           if (everConnected.current) setConnection('lost');
           else setConnection(failCount.current >= 3 ? 'missing' : 'unknown');
         }
       }
     }
     const isVisible = () => document.visibilityState !== 'hidden';
-    // The visible poll cadence is the SAME setting the server uses for its watched memory refresh
-    // (refresh_interval_ms, clamped identically to 250-10000 on the server). One setting drives both.
+    // The visible poll cadence is the SAME setting the server uses for its watched memory refresh (refresh_interval_ms, clamped identically to 250-10000.
     const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 700));
     let timer = 0;
     let inFlight = false;
     async function tick() {
-      // Never overlap: a visibility change or a slow fetch could otherwise start a second concurrent
-      // tick, and both would schedule a timer, doubling the poll rate. Skip if one is already running.
+      // Never overlap: a visibility change or a slow fetch could otherwise start a second concurrent tick, and both would schedule a timer, doubling the.
       if (inFlight) return;
       inFlight = true;
       if (timer) { window.clearTimeout(timer); timer = 0; }
@@ -161,9 +142,7 @@ function MSSApp() {
         inFlight = false;
       }
       if (!alive) return;
-      // Normal cadence while healthy; exponential backoff (capped at 10s) after failures so a down
-      // server is not hammered. A self-rescheduling timeout (not setInterval) lets the delay change
-      // per attempt, which a fixed interval cannot.
+      // Normal cadence while healthy; exponential backoff (capped at 10s) after failures so a down server is not hammered.
       const base = isVisible() ? visibleMs : 4000;
       const delay = failCount.current > 0 ? Math.min(10000, base * 2 ** Math.min(failCount.current, 4)) : base;
       timer = window.setTimeout(tick, delay);
@@ -177,12 +156,7 @@ function MSSApp() {
     return () => { alive = false; if (timer) window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [settingsLoaded, reloadNonce, config.refreshIntervalMs]);
 
-  // Foreground beacon. The server's OS-level window enumeration can transiently miss the titled Spotify
-  // window (a tray hide/show, a DWM transition, focus briefly held by a modal), which used to strand a
-  // capped process even while the user was actively using Spotify. The renderer knows focus and
-  // visibility directly and for free, so it pushes a tiny beacon on every change; the server restores
-  // limits while the beacon stays fresh. Event-driven rather than polled, so it fires the instant focus
-  // returns and still fires under Chromium background throttling (which slows timers, not events).
+  // Foreground beacon.
   R.useEffect(() => {
     function beacon() {
       const focused = document.hasFocus();
@@ -391,9 +365,7 @@ function MSSApp() {
   function scheduleManualLimit(process, key, value) {
     const timers = manualApplyTimers.current;
     if (!manualInputOrigins.current.has(key)) {
-      // Seed the pre-edit origin from SERVER truth, not the visible draft: manualInputs now carries
-      // every keystroke, so an in-progress or abandoned draft must never become the origin the
-      // warning modal restores or the pin action prefers.
+      // Seed the pre-edit origin from SERVER truth, not the visible draft: manualInputs now carries every keystroke, so an in-progress or abandoned draft.
       manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultCapMB));
     }
     if (timers.has(key)) window.clearTimeout(timers.get(key));
@@ -405,8 +377,7 @@ function MSSApp() {
       if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
         const origin = manualInputOrigins.current.get(key);
         manualInputOrigins.current.delete(key);
-        // Roll the draft back to the last applied truth so a rejected number never lingers as the
-        // displayed value or the next session's origin.
+        // Roll the draft back to the last applied truth so a rejected number never lingers as the displayed value or the next session's origin.
         setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultCapMB) }));
         setManualMessage({ text: tx('limitRange'), error: true });
         return;
@@ -431,8 +402,7 @@ function MSSApp() {
       return;
     }
     if (capMB === process.manualCapMB) return;
-    // No hidden exception at the role default: typing it saves an explicit
-    // manual limit; clearing is the Auto segment's job.
+    // No hidden exception at the role default: typing it saves an explicit manual limit; clearing is the Auto segment's job.
     if (capMB < defaultMB && window.localStorage.getItem('mss.skipLowLimit') !== '1') {
       const readyAt = performance.now() + 5000;
       setManualWarning({ key, pid: process.pid, creation: process.creation, role: process.role, capMB, defaultMB, previousValue: String(previousValue ?? process.manualCapMB ?? defaultMB), readyAt });
@@ -479,9 +449,7 @@ function MSSApp() {
   const capsEditable = config.enabled === true;
   const serverLabel = MSSServerLabel(status?.helper);
   const cappedCount = targets.filter(target => target.capped).length;
-  // Only a server we have NEVER reached this session shows the full setup screen. A server that was
-  // connected and then dropped keeps the dashboard (last known data) with a non-blocking banner, so a
-  // momentary hiccup does not throw away the view or claim the app is not installed.
+  // Only a server we have NEVER reached this session shows the full setup screen.
   const serverMissing = connection === 'missing';
   const connectionLost = connection === 'lost' || (status != null && !helperRunning);
 
@@ -515,8 +483,6 @@ function MSSApp() {
 }
 
 // Dedicated full-screen empty state shown when the local Memory Sentry server cannot be reached.
-// Explains why a separate per-user process is required, surfaces the raw diagnostic in a monospace
-// block, offers a numbered recovery path, and probes the connection again on demand.
 function MSSServerOffline(props) {
   const { error, reconnecting, onRetry } = props;
   return h('section', { className: 'mss-offline', role: 'alert' },

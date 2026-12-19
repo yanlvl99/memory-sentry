@@ -1,6 +1,4 @@
-//! Loopback-only HTTP/1.1 API for the dashboard: request framing, trusted-origin and bearer-token checks,
-//! the status/config payload serializers and the per-connection handler. It reads and mutates the
-//! shared state and delegates to the persistence and monitor helpers that remain in the parent.
+//! Loopback-only HTTP/1.1 API for the dashboard: request framing, trusted-origin and bearer-token checks, the status/config payload serializers and.
 
 use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
@@ -24,15 +22,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             .processes
             .iter()
             .all(|p| p.metrics.and_then(|m| m.private_working_set_mb).is_some());
-    let displayed_memory_mb = |process: &memleash::ScannedProcess| {
-        process.metrics.and_then(|metrics| {
-            if private_working_set_available {
-                metrics.private_working_set_mb
-            } else {
-                Some(metrics.working_set_mb)
-            }
-        })
-    };
     let capped_count = state
         .active_caps
         .values()
@@ -44,9 +33,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         })
         .count();
 
-    // Assemble the per-process JSON straight into one buffer (comma-separated) rather than building
-    // a String per process into a Vec and then joining: this path runs on every dashboard poll and
-    // scales with the Spotify process count, so avoiding the O(n) intermediate allocations matters.
+    // Assemble the per-process JSON straight into one buffer (comma-separated) rather than building a String per process into a Vec and then joining:.
     let mut targets_buf = String::new();
     for (p, role) in targets.iter() {
         let record = state.active_caps.get(&p.info.id.pid).filter(|r| r.creation == p.info.id.creation_time);
@@ -116,8 +103,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         0
     };
-    // How stale the last dashboard focus/visibility beacon is, surfaced in Debug so the foreground
-    // restore path can be verified on a real machine. Null until the renderer has reported once.
+    // How stale the last dashboard focus/visibility beacon is, surfaced in Debug so the foreground restore path can be verified on a real machine.
     let client_state_age_seconds = if state.client_state_at_ms > 0 {
         Some(now_ms().saturating_sub(state.client_state_at_ms) / 1000)
     } else {
@@ -129,8 +115,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         load_percent: 0,
     });
 let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
-    // One pressure scale everywhere: the same reading the episode policy
-    // acts on, named by availability so it cannot be read backwards.
+    // One pressure scale everywhere: the same reading the episode policy acts on, named by availability so it cannot be read backwards.
     let pressure_str = match state.current_pressure {
         MemoryPressure::Low => "scarce",
         MemoryPressure::Normal => "normal",
@@ -340,9 +325,7 @@ pub(crate) fn write_http_response(
     let cors = origin.filter(|value| trusted_origin(value)).map(|value| format!(
         "Access-Control-Allow-Origin: {value}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 300\r\nVary: Origin\r\n"
     )).unwrap_or_default();
-    // The response head and body go out as two writes instead of one formatted copy of the whole
-    // exchange: the payload is rebuilt per poll and copying ~15 KB into a second String only to
-    // write it once is pure transient allocation. The bytes on the wire are identical.
+    // The response head and body go out as two writes instead of one formatted copy of the whole exchange: the payload is rebuilt per poll and copying.
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n",
         body.len(), cors
@@ -360,9 +343,7 @@ fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<String,
             "Enable Memory Sentry before {action} a manual role limit."
         ));
     }
-    // Manual limits are per role. A bare role label is accepted under
-    // either key; a per-process identity (Renderer:#7) is rejected, not
-    // silently widened to the whole role.
+    // Manual limits are per role.
     let role = parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
         .filter(|value| ProcessRole::from_label(value).is_some())
@@ -396,8 +377,7 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Reconcile now; the pass itself only caps while a trigger holds, so a
-    // foreground process is never capped from here.
+    // Reconcile now; the pass itself only caps while a trigger holds, so a foreground process is never capped from here.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -412,8 +392,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Reconcile now: back to the automatic floor, or released where no cap
-    // applies; the pass only acts while a trigger holds.
+    // Reconcile now: back to the automatic floor, or released where no cap applies; the pass only acts while a trigger holds.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -423,8 +402,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
     }
-    // Dead keys from older dashboards (autoOptimize, customMode, trimToCap)
-    // are ignored, not errors.
+    // Dead keys from older dashboards (autoOptimize, customMode, trimToCap) are ignored, not errors.
     if let Some(value) = parse_json_bool(body, "optimizeWhenBackground") {
         next.optimize_when_background = value;
     }
@@ -445,8 +423,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         .clamp(250, 10_000);
 
     let disabling = state.settings.enabled && !next.enabled;
-    // Write before assigning: a failed write leaves the live settings
-    // untouched, never diverged from what is on disk.
+    // Write before assigning: a failed write leaves the live settings untouched, never diverged from what is on disk.
     write_settings(&state.settings_path, &next)?;
     state.settings = next;
     log_event(
@@ -462,13 +439,10 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         "info",
     );
     if disabling {
-        // Release now rather than on the next poll; a failure stays in the
-        // recovery records and the monitor keeps retrying while disabled.
+        // Release now rather than on the next poll; a failure stays in the recovery records and the monitor keeps retrying while disabled.
         let (_, failed) = restore_all(state, "plugin disabled");
         if failed > 0 {
-            // Queue the retry explicitly: the disabled observe only emits
-            // ReleaseAll while the policy still tracks caps, and an orphan
-            // record (capped bookkeeping already empty) would never retry.
+            // Queue the retry explicitly: the disabled observe only emits ReleaseAll while the policy still tracks caps, and an orphan record (capped.
             queue_retry(state, episode::Action::ReleaseAll, now_ms());
             log_event(
                 state,
@@ -506,21 +480,10 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             }
         }
         "shutdown" => {
-            // Only a partial shutdown (server keeps running) forgets the
-            // released caps in the policy; a full shutdown leaves the
-            // episode alone and asks the monitor loop to exit, so no pass
-            // can re-cap before it does.
+            // Only a partial shutdown (server keeps running) forgets the released caps in the policy; a full shutdown leaves the episode alone and asks the.
             let result = restore_all(state, "installer shutdown request");
             if result.1 > 0 {
-                // A partial shutdown leaves this server running: caps just
-                // released outside the policy must not stay "applied" in
-                // its bookkeeping, or the episode would never re-apply
-                // them. The trim stands, so the next pass re-caps without
-                // re-trimming; records whose release failed re-pin at the
-                // desired value. The failed records get an explicit retry:
-                // forget_caps empties the bookkeeping the next observe
-                // would need to emit ReleaseAll on its own, and the
-                // selective retry never lifts a cap re-applied meanwhile.
+                // A partial shutdown leaves this server running: caps just released outside the policy must not stay "applied" in its bookkeeping, or the episode.
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());
             } else {
@@ -546,22 +509,13 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
     }
 }
 
-/// The dashboard renderer reports focus/visibility the instant either
-/// changes. A fresh "focused and on-screen" beacon lets a genuinely
-/// foreground Spotify always restore its limits, even when the server's
-/// own window enumeration is mid-transition and unknown (the bug that
-/// left a capped process stuck while the user was actively using
-/// Spotify). Focused alone is not foreground: a focused window off-screen
-/// (tray) must not read as foreground. This path only releases limits; it
-/// never caps, so it cannot violate the foreground invariant.
+/// The dashboard renderer reports focus/visibility the instant either changes.
 pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
     let focused = parse_json_bool(body, "focused").unwrap_or(false);
     let visible = parse_json_bool(body, "visible").unwrap_or(false);
     state.client_foreground = focused && visible;
     state.client_state_at_ms = now;
-    // Act now rather than waiting for the next poll, so the ceiling lifts
-    // the moment focus returns. The restore inside is throttled and
-    // idempotent, so a burst of events is harmless.
+    // Act now rather than waiting for the next poll, so the ceiling lifts the moment focus returns.
     maybe_episode_optimize(state, now, memory_pressure());
 }
 
@@ -697,19 +651,13 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
         .port;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("Could not bind local API on 127.0.0.1:{port}: {error}"))?;
-    // Blocking accept instead of a 20 ms nonblocking poll: the old loop woke ~50 times a second
-    // forever (and took the state lock on every wake) just to look for a connection and re-check
-    // the shutdown flag. A parked accept() costs nothing until one arrives, and the shutdown path
-    // never depended on this thread: the handler sets shutdown_requested, the monitor loop breaks
-    // within its 100 ms cadence, and process exit reaps the parked accept (which also unbinds the
-    // port, as the old break did, a few milliseconds later at exit).
+    // Blocking accept instead of a 20 ms nonblocking poll: the old loop woke ~50 times a second forever (and took the state lock on every wake) just to.
     thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
                     let clone = Arc::clone(&shared);
-                    // Modest explicit stack: the handler is shallow (no recursion) and every payload
-                    // lives on the heap, so each transient connection thread reserves less memory.
+                    // Modest explicit stack: the handler is shallow (no recursion) and every payload lives on the heap, so each transient connection thread reserves.
                     let _ = thread::Builder::new()
                         .stack_size(512 * 1024)
                         .spawn(move || handle_http_request(stream, clone));
@@ -722,8 +670,7 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
     Ok(())
 }
 
-/// One loopback request to a running server instance, shared by the launcher health check and
-/// the setup shutdown request. Returns the raw response; callers judge the status line.
+/// One loopback request to a running server instance, shared by the launcher health check and the setup shutdown request.
 pub(crate) fn loopback_request(
     port: u16,
     token: &str,
@@ -783,8 +730,7 @@ pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // shortcut: socket-level framing limits (16 KiB headers / 32 KiB body) are only exercised in
-    // live debug runs — these tests cover the pure request-trust helpers.
+    // shortcut: socket-level framing limits (16 KiB headers / 32 KiB body) are only exercised in live debug runs — these tests cover the pure.
 
     #[test]
     fn json_quote_escapes_every_response_breaking_character() {

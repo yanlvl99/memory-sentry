@@ -1,10 +1,4 @@
-// Diagnostics console: the debug switch plus, when enabled, a tabbed read-only view of everything
-// the local server reports. All fields already exist in /api/status, so this is display-only (no
-// server change). Redesigned after the Android Settings guidelines: a glanceable
-// overview with the current values inline, related fields grouped under a heading + divider, a text
-// filter and a severity filter instead of one overwhelming stack, numeric columns right-aligned, and
-// progressive disclosure for the raw payload. The status.lastError notice stays outside the debug
-// gate because an active error must remain visible even in normal mode.
+// Diagnostics console: the debug switch plus, when enabled, a tabbed read-only view of everything the local server reports.
 const MSS_DEBUG_TABS = ['overview', 'processes', 'activity', 'advanced'];
 function MSSDebugField(label, value, mono) {
   return h('div', { className: 'mss-diag-cell' }, h('span', null, label), h('strong', { className: mono ? 'mss-mono' : undefined }, value));
@@ -26,9 +20,7 @@ function Diagnostics(props) {
   const [tab, setTab] = R.useState('overview');
   const [filter, setFilter] = R.useState('');
   const [severity, setSeverity] = R.useState('all');
-  // Master-detail: the compact row keeps the glanceable memory picture; the forensic fields
-  // (identity, creation, pin, faults, error) open in an expandable detail row so
-  // the wide monospace values never push the table outside the card.
+  // Master-detail: the compact row keeps the glanceable memory picture; the forensic fields (identity, creation, pin, faults, error) open in an.
   const [expanded, setExpanded] = R.useState({});
   const toggleRow = (id) => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   const num = (v, suffix = '') => (v == null ? '—' : `${v}${suffix}`);
@@ -71,7 +63,6 @@ function Diagnostics(props) {
   );
 
   // Compact columns: role, PID and the memory numbers you read at a glance.
-  // Everything else lives in the detail row.
   const compactCols = [
     { label: tx('colRole'), num: false },
     { label: 'PID', num: false },

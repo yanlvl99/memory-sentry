@@ -1,7 +1,4 @@
 //! Command-line entry point for the Memory Sentry server.
-//!
-//! Windows 10 and Windows 11 desktop editions only. The platform-independent
-//! policy remains testable cross-platform, but Win32 operations fail closed off Windows.
 
 #[cfg(windows)]
 mod Runtime;
@@ -81,8 +78,7 @@ fn run_self_test() -> Result<(), String> {
         return Err("faults_since wraparound delta wrong".to_string());
     }
 
-    // Episode policy: minimized under normal pressure trims and caps once;
-    // foreground releases; active audio is never touched.
+    // Episode policy: minimized under normal pressure trims and caps once; foreground releases; active audio is never touched.
     let renderer = episode::Process {
         id: episode::ProcessId { pid: 2, creation_time: 7 },
         role: ProcessRole::Renderer,

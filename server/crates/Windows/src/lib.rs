@@ -1,12 +1,6 @@
-//! Win32 primitives the server still owns: setup helpers (arch and OS
-//! checks, single-instance lock, token generation). Discovery (including
-//! the installer's process enumeration, image-path match and forced stop),
-//! command lines, memory counters, working-set mutation, window
-//! enumeration and classification, foreground and audio detection live in
-//! the MemLeash library; nothing here changes another process's limits.
+//! Win32 primitives the server still owns: setup helpers (arch and OS checks, single-instance lock, token generation).
 
-// The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows). Off
-// Windows it compiles to an empty crate, mirroring the previous `#[cfg(windows)] mod platform`.
+// The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows).
 #![cfg(windows)]
 
 use std::ffi::c_void;
@@ -46,8 +40,7 @@ struct SystemInfo {
     processor_revision: u16,
 }
 
-// GetNativeSystemInfo fills wProcessorArchitecture with the PROCESSOR_ARCHITECTURE_* values
-// (not the IMAGE_FILE_MACHINE_* PE-header constants): AMD64 is 9 and ARM64 is 12.
+// GetNativeSystemInfo fills wProcessorArchitecture with the PROCESSOR_ARCHITECTURE_* values (not the IMAGE_FILE_MACHINE_* PE-header constants):.
 const PROCESSOR_ARCHITECTURE_AMD64: u16 = 9;
 const PROCESSOR_ARCHITECTURE_ARM64: u16 = 12;
 
@@ -77,9 +70,7 @@ fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-/// Clear the inherit flag on our stdout/stderr so a detached child we spawn (the monitor) does not
-/// inherit the installer custom action's output pipe. Without this, the child keeps the pipe's write
-/// end open after the parent exits, so the waiting custom action never sees EOF and the setup hangs.
+/// Clear the inherit flag on our stdout/stderr so a detached child we spawn (the monitor) does not inherit the installer custom action's output pipe.
 pub fn detach_stdio_from_children() {
     const STD_OUTPUT_HANDLE: i32 = -11;
     const STD_ERROR_HANDLE: i32 = -12;
@@ -105,9 +96,7 @@ pub fn random_token() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Returns the machine's native CPU architecture as "x64" or "arm64" (or a labeled unsupported
-/// value). GetNativeSystemInfo reports the real hardware architecture even for an emulated process,
-/// so this is the correct basis for rejecting a mismatched installer.
+/// Returns the machine's native CPU architecture as "x64" or "arm64" (or a labeled unsupported value).
 pub fn native_arch() -> Result<String, String> {
     let mut info = SystemInfo::default();
     unsafe { GetNativeSystemInfo(&mut info) };
@@ -169,8 +158,6 @@ pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
 }
 
 /// Running processes whose image path matches `installed_exe`, excluding this process.
-/// Fail-closed: an unreadable same-name process or image path (other than exited/reused)
-/// is an error, never "nothing to stop" while it may hold the executable and mutex.
 fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {
     let exe_name = installed_exe
         .file_name()
@@ -204,9 +191,7 @@ fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>,
     Ok(installed)
 }
 
-/// Terminate every running instance of the installed server, identity revalidated by
-/// MemLeash on the terminating handle; a survivor is an error so callers refuse to
-/// replace a locked executable. Never touches this process.
+/// Terminate every running instance of the installed server, identity revalidated by MemLeash on the terminating handle; a survivor is an error so.
 pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
     for id in installed_processes(installed_exe)? {
         memleash::terminate(id, 1, Duration::from_secs(3))
@@ -235,8 +220,7 @@ impl Drop for SingleInstanceGuard {
 }
 
 pub fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
-    // The mutex name is a stable cross-version identifier. Do not rename it: an older
-    // build that is still running must keep new instances from starting a second monitor.
+    // The mutex name is a stable cross-version identifier.
     let name: Vec<u16> = "Local\\MemorySentry-Companion".encode_utf16().chain(std::iter::once(0)).collect();
     unsafe { SetLastError(0); }
     let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
@@ -256,9 +240,7 @@ mod tests {
 
     #[test]
     fn native_arch_resolves_to_a_supported_64_bit_family() {
-        // Guards the GetNativeSystemInfo mapping: comparing wProcessorArchitecture against the
-        // wrong constant family (IMAGE_FILE_MACHINE_* instead of PROCESSOR_ARCHITECTURE_*) would
-        // make every real machine look "unsupported" and wrongly block valid installs.
+        // Guards the GetNativeSystemInfo mapping: comparing wProcessorArchitecture against the wrong constant family (IMAGE_FILE_MACHINE_* instead of.
         let arch = native_arch().expect("native architecture is readable");
         assert!(
             arch == "x64" || arch == "arm64",

@@ -1,7 +1,4 @@
-//! Install, configuration, autostart and upgrade operations for the Memory Sentry server. These
-//! are the CLI-time entry points (configure / swap / pre-uninstall / restore-limits / check-os)
-//! plus Spicetify integration. They reuse the shared runtime state and persistence helpers that
-//! remain in the parent module (visible to descendants through `use super::*;`).
+//! Install, configuration, autostart and upgrade operations for the Memory Sentry server.
 
 use super::*;
 use memory_sentry_windows as windows;
@@ -36,9 +33,7 @@ fn write_configured_app(index_path: &Path, token: &str) -> Result<(), String> {
     replace_file(&temp, index_path)
 }
 
-/// Rewrites only the token declaration. A placeholder that happens to appear outside
-/// `const MSS_TOKEN = '__MSS_TOKEN__'` stays untouched - that is the failure mode that used to
-/// blank the dashboard on install, so a stray literal fails closed instead of being substituted.
+/// Rewrites only the token declaration.
 fn replace_token_declaration(source: &str, token: &str) -> Result<String, String> {
     const DECLARATION: &str = "const MSS_TOKEN = '__MSS_TOKEN__'";
     let start = source.find(DECLARATION).ok_or_else(|| {
@@ -53,8 +48,7 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-/// Expands `%NAME%` references in a registry value using the process
-/// environment (e.g. `%USERPROFILE%` in a user PATH entry).
+/// Expands `%NAME%` references in a registry value using the process environment (e.g.
 fn expand_env_vars(value: &str) -> String {
     let mut expanded = String::with_capacity(value.len());
     let mut rest = value;
@@ -76,12 +70,7 @@ fn expand_env_vars(value: &str) -> String {
     expanded
 }
 
-/// Reads the `Path` value of a registry key with `reg query`, returning its
-/// folders in order. The MSI `ConfigureApp` action runs under the Windows
-/// Installer service, whose environment was built before the user installed
-/// Spicetify, so the PATH the installer process sees can be stale — the
-/// registry holds the current one. Missing keys or unreadable values yield
-/// an empty list.
+/// Reads the `Path` value of a registry key with `reg query`, returning its folders in order.
 fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
     let output = Command::new("reg")
         .args(["query", &format!("{hive}\\{key}"), "/v", "Path"])
@@ -117,16 +106,12 @@ fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<Pat
     candidate.is_file().then_some(candidate)
 }
 
-/// Locates `spicetify.exe`, returning the path found and every location that
-/// was checked (used in the error message so `setup.log` shows where the
-/// installer looked instead of only repeating that it was not found).
+/// Locates `spicetify.exe`, returning the path found and every location that was checked (used in the error message so `setup.log` shows where the.
 fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
-    // Candidate locations in the order they are checked; the checked list feeds the error
-    // message so setup.log shows where the installer looked.
+    // Candidate locations in the order they are checked; the checked list feeds the error message so setup.log shows where the installer looked.
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    // PATH from the process environment first, then from the registry — a
-    // process started before Spicetify was installed keeps a stale copy.
+    // PATH from the process environment first, then from the registry — a process started before Spicetify was installed keeps a stale copy.
     let mut folders: Vec<PathBuf> = std::env::var("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -158,10 +143,7 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
                 .join("Links")
                 .join("spicetify.exe"),
         );
-        // WinGet portable packages extract under
-        // `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per
-        // version, so sweep the folders with that prefix. Some portable zips
-        // extract one folder deep.
+        // WinGet portable packages extract under `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per version, so sweep the folders with that.
         let packages = root.join("Microsoft").join("WinGet").join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -283,9 +265,7 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
     }
 }
 
-/// Best-effort removal of the pre-split Custom App so an upgrade does not leave a duplicate
-/// sidebar icon. It drops the old `custom_apps` entry and deletes the old folder; the pending
-/// `spicetify apply` refreshes the client. Missing entries are ignored.
+/// Best-effort removal of the pre-split Custom App so an upgrade does not leave a duplicate sidebar icon.
 fn cleanup_legacy_custom_app(cli: &Path) {
     let removal = format!("{LEGACY_APP_NAME}-");
     let _ = Command::new(cli)
@@ -304,9 +284,7 @@ fn cleanup_legacy_custom_app(cli: &Path) {
 
 pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let (os_name, build) = windows::detect_supported_client_os()?;
-    // Reject a mismatched-architecture installer (e.g. the x64 package chosen on an ARM64 PC that
-    // cannot emulate it) before touching any file. The MSI ConfigureApp custom action runs with
-    // Return="check", so returning Err rolls the whole install back with this message.
+    // Reject a mismatched-architecture installer (e.g.
     let built_arch = match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",
@@ -326,8 +304,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let data = data_dir()?;
     let legacy = install_dir()?;
     let settings_path = data.join("settings.json");
-    // Tolerate a stray wrapping quote or trailing backslash from the caller's command line so a
-    // well-intentioned path never looks like a missing package.
+    // Tolerate a stray wrapping quote or trailing backslash from the caller's command line so a well-intentioned path never looks like a missing package.
     let app_dir = PathBuf::from(app_dir_arg.trim().trim_matches('"').trim_end_matches('\\'));
     let index_path = app_dir.join("index.js");
     if !index_path.is_file() || !app_dir.join("manifest.json").is_file() {
@@ -356,28 +333,20 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
         }
         cleanup_legacy_node_files(&legacy)?;
     } else if legacy_helper.exists() {
-        // No legacy backup means the previous helper is idle; stop only this project's
-        // matching Node process and remove its now-obsolete runtime files.
+        // No legacy backup means the previous helper is idle; stop only this project's matching Node process and remove its now-obsolete runtime files.
         cleanup_legacy_node_files(&legacy)?;
     }
 
-    // Carry the previous single-directory settings/logs into the data folder before reading them,
-    // so an upgrade keeps the user's configuration. Copy-only and idempotent; the installer removes
-    // the legacy folder afterwards.
+    // Carry the previous single-directory settings/logs into the data folder before reading them, so an upgrade keeps the user's configuration.
     migrate_legacy_layout()?;
 
-    // One settings parser for setup and the monitor. A readable file keeps
-    // every field that parses (saved port, caps, usage, floors, toggles);
-    // only an invalid token is replaced, by the one already in the Custom
-    // App or a fresh one, so app and server agree. Defaults are only for a
-    // file that cannot be read at all.
+    // One settings parser for setup and the monitor.
     let settings = settings_for_setup(&settings_path, || {
         load_app_token(&index_path).map(Ok).unwrap_or_else(windows::random_token)
     })?;
     write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
-    // Start the local API before "spicetify apply" restarts Spotify, so the
-    // Custom App does not race server startup during its first render.
+    // Start the local API before "spicetify apply" restarts Spotify, so the Custom App does not race server startup during its first render.
     let cli = configure_spicetify(APP_NAME)?;
     cleanup_legacy_custom_app(&cli);
     if let Err(error) = launch_monitor() {
@@ -532,8 +501,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
         cleanup_legacy_node_files(&legacy)?;
     }
 
-    // Ask a running instance of the server to restore limits and exit. This is best-effort: an
-    // unreadable settings file must not block the forced stop that follows.
+    // Ask a running instance of the server to restore limits and exit.
     if settings_path.is_file() {
         if let Ok(settings) = load_settings(&settings_path) {
             let _ = request_shutdown(settings.port, &settings.token);
@@ -541,9 +509,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
         thread::sleep(Duration::from_millis(400));
     }
 
-    // Stop any running server before migrating data or replacing files, matching either the old
-    // single-directory executable or the new program-directory executable so a lingering
-    // pre-split process releases its file lock and the single-instance mutex.
+    // Stop any running server before migrating data or replacing files, matching either the old single-directory executable or the new program-directory.
     let old_exe = legacy.join("MemorySentry.exe");
     let installed_exe = program.join("MemorySentry.exe");
     windows::force_terminate_installed_process(&old_exe)?;
@@ -571,8 +537,6 @@ pub fn prepare_upgrade() -> Result<(), String> {
 }
 
 /// Replace the installed server with a new build while Spotify keeps running.
-/// The running instance restores its limits and exits, the new executable is put in
-/// place, and the monitor is relaunched; the plugin reconnects on its next poll.
 pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
     let source = PathBuf::from(new_exe_arg);
     if !source.is_file() {
@@ -643,8 +607,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
 }
 
 pub fn pre_uninstall() -> Result<(), String> {
-    // Do not make the user close Spotify just to uninstall. Restore and stop the helper first,
-    // remove its logon launch registration, then let spicetify apply refresh/restart Spotify.
+    // Do not make the user close Spotify just to uninstall.
     let base = data_dir()?;
     prepare_upgrade()?;
     unregister_startup()?;

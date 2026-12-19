@@ -1,5 +1,4 @@
 // Memory Sentry dashboard core: shared constants and the MSS namespace.
-// Spicetify concatenates manifest subfiles in the declared order, so keep this file first.
 const MSSReact = typeof Spicetify !== 'undefined' ? Spicetify.React : null;
 const h = MSSReact ? MSSReact.createElement : null;
 const MSS_API = 'http://127.0.0.1:38472';
@@ -12,9 +11,7 @@ const MSS_PT = MSS_LOCALE === 'pt-BR';
 // Presence marker: the entry point bails when the window global is missing (bundle mismatch).
 window.MSS = window.MSS || {};
 
-// One normalizer for dashboard config coming from any direction (initial state, GET status
-// payload, POST config response) so the copies cannot drift. `previous` seeds the fields the
-// server may omit (a partial POST response) — it defaults to the built-in defaults.
+// One normalizer for dashboard config coming from any direction (initial state, GET status payload, POST config response) so the copies cannot drift.
 const MSS_CONFIG_DEFAULTS = { enabled: true, hiddenDelaySeconds: 2, refreshIntervalMs: 700, optimizeWhenBackground: true, optimizeWhenMinimized: true, optimizeWhenHidden: true };
 function MSSNormalizeConfig(raw, previous) {
   const r = (raw && typeof raw === 'object') ? raw : {};

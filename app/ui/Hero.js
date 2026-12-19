@@ -1,7 +1,4 @@
-// The hero card. Everything the tool "is" lives here: the composition bar, the mode picker
-// (which now travels with the bar because they describe the same object), the hover readout,
-// the role legend, and the expandable role panel. App.js passes the derived values; Hero just
-// arranges them.
+// The hero card.
 function Hero(props) {
   const {
     status, config, memory, spotify, debug, saving, busy, helperRunning,
@@ -15,9 +12,7 @@ function Hero(props) {
   const isEnabled = config.enabled;
   const isDisabled = !config.enabled;
 
-  // A renderer sub-label is a live disambiguator only: the Chromium id is a per-session counter
-  // that resets each launch, so it means nothing for a lone renderer. Utilities keep their stable
-  // service name (network/media/...) unconditionally.
+  // A renderer sub-label is a live disambiguator only: the Chromium id is a per-session counter that resets each launch, so it means nothing for a.
   const rendererCount = targets.filter(t => t.role === 'Renderer').length;
   const subFor = p => (p.subLabel && !(p.role === 'Renderer' && rendererCount < 2)) ? p.subLabel : null;
 
