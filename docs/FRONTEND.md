@@ -74,11 +74,11 @@ The summary keeps the composition bar: a 24 px stacked bar, one segment
 per process in role order, segments identified by the matching role dots
 in the table below rather than a separate legend, each segment opening
 its role. Around it, the generated-UI tells are removed: no uppercase
-eyebrow over the total (sentence-case label, 32 px total), no green
+eyebrow over the total (sentence-case label, 28 px total), no green
 segmented mode or green-tinted chips (white selected, like the host), no
 state column shouting green for the normal case (muted text; colour only
 for over-limit/not-applied exceptions), no side-stripe banners, no
-instructional hint under the bar, no circled chevrons, and section
+instructional hint around the bar, no circled chevrons, and section
 headings in sentence case at 20 px. Settings keep their one-line
 descriptions in a fixed 240 px label column with controls on one shared
 track; the expanded role panel is a flat 8 px surface, not a bordered
@@ -105,7 +105,7 @@ No invented numbers. Every measure comes from the host or a cited system:
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
 
 Alignment is measured on the rendered mock, not eyeballed: page content
-872 px inside the 920 px column (24 px padding each side), header, summary,
+fills the 920 px column (page padding sits outside it), header, summary,
 bar, table and settings sharing the same left and right edges, Resident
 and Limit columns at the same x in header, role rows and expanded process
 rows, 44 px role rows, 24 px composition bar, 32 px chips/inputs/segmented
