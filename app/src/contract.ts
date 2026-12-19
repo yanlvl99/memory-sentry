@@ -81,19 +81,12 @@ export interface Status {
 export class ApiError extends Error {
   readonly kind: "network" | "http" | "incompatible" | "decode";
   readonly code: ErrorCode | null;
-  readonly status: number | null;
 
-  constructor(
-    kind: ApiError["kind"],
-    message: string,
-    code: ErrorCode | null = null,
-    status: number | null = null,
-  ) {
+  constructor(kind: ApiError["kind"], message: string, code: ErrorCode | null = null) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.code = code;
-    this.status = status;
   }
 }
 
@@ -322,10 +315,10 @@ export function decodeError(payload: unknown, status: number | null): ApiError {
       root["contractVersion"] !== undefined &&
       root["contractVersion"] !== API_VERSION
     ) {
-      return new ApiError("incompatible", message, code, status);
+      return new ApiError("incompatible", message, code);
     }
   }
-  return new ApiError("http", message, code, status);
+  return new ApiError("http", message, code);
 }
 
 export function scopeKey(role: Role, tag?: string): string {

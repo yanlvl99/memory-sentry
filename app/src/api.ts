@@ -23,13 +23,20 @@ export function tokenInstalled(): boolean {
   return typeof MSS_TOKEN === "string" && !MSS_TOKEN.startsWith("__MSS");
 }
 
-async function request(path: string, body?: unknown): Promise<unknown> {
-  let response: Response;
+export async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    response = await fetch(`${API}${path}`, {
-      signal: controller.signal,
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function request(path: string, body?: unknown): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${API}${path}`, {
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
       mode: "cors",
@@ -42,8 +49,6 @@ async function request(path: string, body?: unknown): Promise<unknown> {
     });
   } catch (err) {
     throw new ApiError("network", err instanceof Error ? err.message : String(err));
-  } finally {
-    clearTimeout(timer);
   }
   let payload: unknown = null;
   try {

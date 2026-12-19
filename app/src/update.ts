@@ -1,4 +1,4 @@
-import { REPO_URL } from "./api";
+import { fetchWithTimeout, REPO_URL } from "./api";
 
 export interface UpdateInfo {
   version: string;
@@ -166,20 +166,13 @@ export function validCachedUpdate(value: unknown, currentVersion: string): Updat
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch(url, {
-      cache: "no-store",
-      credentials: "omit",
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`GitHub responded ${response.status}.`);
-    return await response.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  const response = await fetchWithTimeout(url, {
+    cache: "no-store",
+    credentials: "omit",
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!response.ok) throw new Error(`GitHub responded ${response.status}.`);
+  return await response.json();
 }
 
 export async function fetchLatestUpdate(

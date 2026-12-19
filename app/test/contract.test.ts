@@ -101,7 +101,6 @@ test("error fixture becomes a typed ApiError", () => {
   assert.ok(err instanceof ApiError);
   assert.equal(err.kind, "http");
   assert.equal(err.code, "bad_request");
-  assert.equal(err.status, 400);
 });
 
 test("action response decodes the nested status", () => {
