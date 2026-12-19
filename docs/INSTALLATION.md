@@ -1,6 +1,6 @@
 # Installation guide
 
-**Supported systems: Windows 10 and Windows 11 desktop editions, x64.** An ARM64 installer is published, but it has not been tested on real ARM64 hardware and ARM64 is not a supported configuration; use it at your own risk.
+**Supported systems: Windows 10 and Windows 11 desktop editions, x64.** An ARM64 installer is published, but it has not been tested on real ARM64 hardware and ARM64 is not a supported configuration; use it at your own risk. If you try it, please [open an issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked or what error you hit.
 
 **Spicetify is required by the current release.** [Spotify Desktop](https://open.spotify.com/download) and [Spicetify CLI](https://spicetify.app/) must be installed for the same Windows user. The plugin is a Spicetify Custom App; the separate Memory Sentry server performs Windows process-memory management.
 
