@@ -111,15 +111,13 @@
   min-width: 0;
   flex-wrap: nowrap;
   gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow-x: hidden;
   background:
     linear-gradient(to right, #121212 30%, transparent) left / 32px 100% no-repeat local,
     linear-gradient(to left, #121212 30%, transparent) right / 32px 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
 }
-.mss-nav::-webkit-scrollbar { display: none; }
 .mss-nav-more {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
@@ -718,9 +716,10 @@
   .mss-mode { margin-top: 0; }
 }
 @media (max-width: 560px) {
-  .mss-nav { gap: 2px; }
+  .mss-nav { order: 2; flex-basis: 100%; gap: 2px; }
   .mss-tab { padding: 2px 4px 0; gap: 4px; }
-  .mss-header { gap: 4px 12px; }
+  .mss-header { flex-wrap: wrap; gap: 4px 12px; }
+  .mss-header-actions { order: 1; margin-left: auto; }
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-slider { grid-template-columns: minmax(0, 1fr) 100px; }
