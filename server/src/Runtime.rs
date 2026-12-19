@@ -134,7 +134,7 @@ struct Event {
     message: String,
 }
 
-#[derive(Clone, Debug)]
+#[cfg(test)]
 struct LastAction {
     failures: Vec<String>,
 }
@@ -184,6 +184,7 @@ pub(crate) struct AppState {
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,
+    #[cfg(test)]
     last_action: Option<LastAction>,
     shutdown_requested: bool,
     current_pressure: MemoryPressure,
