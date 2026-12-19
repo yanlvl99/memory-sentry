@@ -746,6 +746,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
   const pinned = first.manualCapMB !== null;
   const tag = tagFor(first, residentMB(props.status, first));
   const inputId = `mss-limit-${props.role}`;
+  const limitText = `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
   return h(
     "div",
     { className: "mss-role" },
@@ -772,106 +773,124 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
         h("span", { className: "mss-chevron", "aria-hidden": "true" }, props.expanded ? "▾" : "▸"),
       ),
       h("span", { className: "mss-num mss-strong" }, `${formatMB(total)} MB`),
-      h("span", null, h("span", { className: `mss-tag mss-tag-${tag.tone}` }, tag.text)),
-      h(
-        "span",
-        { className: "mss-role-limit" },
-        props.editable
-          ? h(
-              Fragment,
-              null,
-              h(
-                "span",
-                { className: "mss-mode mss-mode-sm", role: "group", "aria-label": `${t.limitColumn}: ${roleLabel(props.role)}` },
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: `mss-seg-btn${!pinned ? " mss-on" : ""}`,
-                    "aria-pressed": !pinned,
-                    disabled: props.busy,
-                    onClick: () => {
-                      if (pinned) props.onClear();
-                    },
-                  },
-                  t.automatic,
-                ),
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: `mss-seg-btn${pinned ? " mss-on" : ""}`,
-                    "aria-pressed": pinned,
-                    disabled: props.busy,
-                    onClick: () => {
-                      if (!pinned) props.onPin();
-                    },
-                  },
-                  t.manual,
-                ),
-              ),
-              pinned
-                ? h(
-                    "span",
-                    { className: "mss-limit-input" },
-                    h("label", { className: "mss-sr-only", htmlFor: inputId },
-                      fmt(t.manualLimit, { role: roleLabel(props.role) })),
-                    h("input", {
-                      id: inputId,
-                      className: "mss-input",
-                      type: "number",
-                      min: props.policy.minMB,
-                      max: props.policy.maxMB,
-                      step: 1,
-                      value: props.inputValue,
-                      disabled: props.busy,
-                      onChange: (event: { target: { value: string } }) =>
-                        props.onInput(event.target.value),
-                    }),
-                    h("span", { className: "mss-muted" }, "MB"),
-                  )
-                : h(
-                    "span",
-                    { className: "mss-muted mss-num" },
-                    `${first.defaultCapMB} MB`,
-                  ),
-            )
-          : h(
-              "span",
-              { className: "mss-muted mss-num" },
-              first.limitMB !== null ? `${formatMB(first.limitMB)} MB` : "—",
-            ),
-      ),
+      h("span", { className: `mss-tag mss-tag-${tag.tone}` }, tag.text),
+      h("span", { className: "mss-num mss-role-limit-text" }, limitText),
     ),
     props.expanded
       ? h(
           "div",
-          { className: "mss-processes" },
+          { className: "mss-role-detail" },
+          props.editable
+            ? h(
+                "div",
+                { className: "mss-limit-controls" },
+                h("span", { className: "mss-limit-label" }, t.limitColumn),
+                h(
+                  "span",
+                  { className: "mss-mode mss-mode-sm", role: "group", "aria-label": `${t.limitColumn}: ${roleLabel(props.role)}` },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: `mss-seg-btn${!pinned ? " mss-on" : ""}`,
+                      "aria-pressed": !pinned,
+                      disabled: props.busy,
+                      onClick: () => {
+                        if (pinned) props.onClear();
+                      },
+                    },
+                    t.automatic,
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: `mss-seg-btn${pinned ? " mss-on" : ""}`,
+                      "aria-pressed": pinned,
+                      disabled: props.busy,
+                      onClick: () => {
+                        if (!pinned) props.onPin();
+                      },
+                    },
+                    t.manual,
+                  ),
+                ),
+                pinned
+                  ? h(
+                      "span",
+                      { className: "mss-limit-input" },
+                      h("label", { className: "mss-sr-only", htmlFor: inputId },
+                        fmt(t.manualLimit, { role: roleLabel(props.role) })),
+                      h("input", {
+                        id: inputId,
+                        className: "mss-input",
+                        type: "number",
+                        min: props.policy.minMB,
+                        max: props.policy.maxMB,
+                        step: 1,
+                        value: props.inputValue,
+                        disabled: props.busy,
+                        "aria-describedby": `${inputId}-range`,
+                        onChange: (event: { target: { value: string } }) =>
+                          props.onInput(event.target.value),
+                      }),
+                      h("span", { className: "mss-muted" }, "MB"),
+                      h(
+                        "span",
+                        { id: `${inputId}-range`, className: "mss-hint mss-num" },
+                        fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB }),
+                      ),
+                    )
+                  : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
+              )
+            : null,
+          h(
+            "div",
+            { className: "mss-process-head", "aria-hidden": "true" },
+            h("span", null, t.pidColumn),
+            h("span", { className: "mss-num" }, t.memoryColumn),
+            h("span", null, t.stateColumn),
+            h("span", { className: "mss-num" }, t.limitColumn),
+            h("span", null, ""),
+          ),
           props.processes.map((process) => {
             const mb = residentMB(props.status, process);
             const processTag = tagFor(process, mb);
             return h(
               "div",
               { className: "mss-process", key: `${process.pid}:${process.creation}` },
-              h("span", { className: "mss-num" }, String(process.pid)),
-              process.subLabel ? h("span", { className: "mss-muted" }, process.subLabel) : null,
+              h(
+                "span",
+                { className: "mss-num" },
+                String(process.pid),
+                process.subLabel ? h("span", { className: "mss-muted" }, ` ${process.subLabel}`) : null,
+              ),
               h("span", { className: "mss-num" }, `${formatMB(mb)} MB`),
-              props.debug && process.cpuPercent !== null
-                ? h(
-                    "span",
-                    { className: "mss-muted mss-num" },
-                    `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`,
-                  )
-                : null,
               h("span", { className: `mss-tag mss-tag-${processTag.tone}` }, processTag.text),
               h(
-                "button",
-                {
-                  type: "button",
-                  className: "mss-link-btn",
-                  onClick: () => copyText(String(process.pid)),
-                },
-                t.copyPid,
+                "span",
+                { className: "mss-num" },
+                process.limitMB !== null ? `${formatMB(process.limitMB)} MB` : "—",
+              ),
+              h(
+                "span",
+                { className: "mss-process-actions" },
+                props.debug && process.cpuPercent !== null
+                  ? h(
+                      "span",
+                      { className: "mss-muted mss-num" },
+                      `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`,
+                    )
+                  : null,
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "mss-link-btn",
+                    onClick: () => copyText(String(process.pid)),
+                  },
+                  t.copyPid,
+                ),
               ),
             );
           }),
@@ -903,7 +922,6 @@ function Settings(props: {
         "div",
         null,
         h("h2", { id: "mss-settings-title", className: "mss-h2" }, t.settingsTitle),
-        h("div", { className: "mss-hint" }, t.settingsHint),
       ),
       h(
         "span",
@@ -1002,6 +1020,7 @@ function Slider(props: {
   return h(
     "div",
     { className: "mss-slider" },
+    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.min)),
     h("input", {
       className: "mss-range",
       type: "range",
@@ -1017,6 +1036,7 @@ function Slider(props: {
       onKeyUp: commit,
       onBlur: commit,
     }),
+    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.max)),
     h("span", { className: "mss-slider-value mss-num" }, props.format(draft)),
   );
 }
@@ -1058,7 +1078,6 @@ function Diagnostics(props: {
         "div",
         null,
         h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
-        h("div", { className: "mss-hint" }, t.debugHint),
       ),
       h(
         "button",
