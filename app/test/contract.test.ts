@@ -203,11 +203,40 @@ test("a draft release is ignored, and notes are capped", () => {
   );
   assert.equal(many?.notes.length, 50);
   const longLine = decodeRelease(
-    release("v9.0.0", [], { body: `- ${"x".repeat(600)}` }),
+    release("v9.0.0", [], { body: `- ${"x".repeat(2100)}` }),
     "1.0.0",
     "x64",
   );
-  assert.equal(longLine?.notes[0]?.length, 500);
+  assert.equal(longLine?.notes[0]?.length, 2000);
+});
+
+test("release notes are the changelog bullets, not the folded pull requests", () => {
+  const update = decodeRelease(
+    release("v1.0.0-rc.13", [], {
+      prerelease: true,
+      body: [
+        "**Release candidate.** Intro text.",
+        "",
+        "## What's changed",
+        "",
+        "- Installer does a thing (PR #119).",
+        "- Dashboard does another.",
+        "",
+        "<details>",
+        "<summary><b>Pull requests</b></summary>",
+        "",
+        "- [#119](https://github.com/yanlvl99/memory-sentry/pull/119) — chore: thing",
+        "",
+        "</details>",
+      ].join("\n"),
+    }),
+    "1.0.0-rc.12",
+    "x64",
+  );
+  assert.deepEqual(update?.notes, [
+    "Installer does a thing (PR #119).",
+    "Dashboard does another.",
+  ]);
 });
 
 test("cached updates are revalidated before use", () => {
