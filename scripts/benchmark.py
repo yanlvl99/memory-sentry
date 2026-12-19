@@ -76,6 +76,8 @@ def read_rows(path):
         rows = list(reader)
     run_meta = {}
     seen_samples = set()
+    seen_events = set()
+    tick_stamps = {}
     for number, row in enumerate(rows, 2):
         if None in row or row.get(None):
             raise ValueError(f"line {number}: extra fields")
@@ -84,6 +86,11 @@ def read_rows(path):
         if row["pid"] and sample_key in seen_samples:
             raise ValueError(f"line {number}: duplicate sample {sample_key}")
         seen_samples.add(sample_key)
+        event_key = (row["run_id"], row["tick"], row["phase"],
+                     row["event"], row["event_value_ms"])
+        if row["event"] and event_key in seen_events:
+            raise ValueError(f"line {number}: duplicate event {event_key}")
+        seen_events.add(event_key)
         def fail(message):
             raise ValueError(f"line {number}: {message}")
         if row["arm"] not in ARMS:
@@ -108,6 +115,33 @@ def read_rows(path):
             fail("sweep_role and sweep_level_mb come together")
         if row["sweep_role"] and row["arm"] != "C":
             fail("floor sweep runs on arm C only")
+        if row["sweep_role"]:
+            if row["sweep_role"] not in ("Main", "GPU", "Renderer",
+                                         "Utility", "Helper", "Crashpad",
+                                         "Audio"):
+                fail("unknown sweep_role")
+            if not (0 < float(row["sweep_level_mb"]) <= 46):
+                fail("sweep level must be within 1-46 MB")
+            if row["scenario"] not in ("playing-minimized",
+                                       "paused-minimized",
+                                       "memory-pressure"):
+                fail("sweep scenario must be a sweep scenario")
+            if row["cache"] != "warm":
+                fail("sweep runs warm cache only")
+            if row["scenario"] == "memory-pressure" \
+                    and row["pressure"] != "scarce":
+                fail("scarcity sweep needs scarce pressure")
+        if row["arm"] == "A" and row["process_name"] == "MemorySentry":
+            fail("arm A has no Memory Sentry server")
+        if row["phase"] == "episode" and row["pid"]:
+            for column in ("timestamp_ms", "cpu_seconds", "page_faults",
+                           "private_ws_mb"):
+                if row[column] == "":
+                    fail(f"episode sample needs {column}")
+            stamp_key = (row["run_id"], row["tick"])
+            if tick_stamps.setdefault(stamp_key, row["timestamp_ms"]) \
+                    != row["timestamp_ms"]:
+                fail("one tick, one timestamp")
         if row["phase"] == "episode" and row["process_name"] == "Spotify" \
                 and row["capped"] not in ("0", "1"):
             fail("Spotify episode sample needs known capped state; "
@@ -181,10 +215,10 @@ def _delta_rate(rows, column, window_minutes):
         process_rows.sort(key=lambda r: float(r["timestamp_ms"]))
         if len(process_rows) < 2:
             return None
-        delta = (float(process_rows[-1][column])
-                 - float(process_rows[0][column]))
-        if delta < 0:
+        values = [float(r[column]) for r in process_rows]
+        if any(b < a for a, b in zip(values, values[1:])):
             return None
+        delta = values[-1] - values[0]
         total += delta
     return total / window_minutes
 
@@ -432,10 +466,13 @@ def main(argv=None):
         if args.command == "plan":
             if args.blocks < 1:
                 parser.error("--blocks must be at least 1")
+            if args.blocks % 6:
+                parser.error("--blocks must be a multiple of six "
+                             "for position balance")
             rows = plan(args.blocks, args.seed,
-                        args.scenario or [s for s in SCENARIOS
-                                          ],
-                        args.cache or list(CACHES))
+                        list(dict.fromkeys(args.scenario
+                                           or ["playing-minimized"])),
+                        list(dict.fromkeys(args.cache or ["warm"])))
             writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
@@ -468,6 +505,13 @@ def main(argv=None):
                     row["capped"] = "1" if target["capped"] else "0"
                     row["cap_mb"] = ("" if target.get("limitMB") is None
                                      else str(target["limitMB"]))
+            unmatched = [r["pid"] for r in rows
+                         if r["run_id"] == args.run_id
+                         and r["process_name"] == "Spotify"
+                         and r["phase"] == "episode" and not r["role"]]
+            if unmatched:
+                raise ValueError(
+                    f"no status target for Spotify pids {sorted(set(unmatched))}")
             writer = csv.DictWriter(sys.stdout, fieldnames=COLUMNS)
             writer.writeheader()
             writer.writerows(rows)

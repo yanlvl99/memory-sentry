@@ -103,5 +103,45 @@ class CollectorSchemaTest(unittest.TestCase):
         self.assertEqual(header.split(","), COLUMNS)
 
 
+
+class IntegrityTest(unittest.TestCase):
+    def _write(self, rows):
+        import csv
+        import tempfile
+        from benchmark import COLUMNS
+        handle = tempfile.NamedTemporaryFile(
+            "w", newline="", suffix=".csv", delete=False)
+        writer = csv.DictWriter(handle, fieldnames=COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+        handle.close()
+        return handle.name
+
+    def test_duplicate_event_and_bogus_sweep_rejected(self):
+        rows = read_rows(FIXTURE)
+        event = next(r for r in rows if r["event"] == "release")
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows + [dict(event)]))
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C":
+                row["sweep_role"] = "Bogus"
+                row["sweep_level_mb"] = "999"
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows))
+
+    def test_plan_default_is_primary_cell(self):
+        from benchmark import main
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["plan", "--blocks", "6", "--seed", "1"]), 0)
+        lines = out.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 1 + 18)
+        self.assertTrue(all("playing-minimized,warm" in line
+                            for line in lines[1:]))
+
+
 if __name__ == "__main__":
     unittest.main()
