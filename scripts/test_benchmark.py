@@ -310,8 +310,12 @@ class IntegrityTest(unittest.TestCase):
         result = analyze(sweep)
         self.assertTrue(any("cap at the declared level" in str(i)
                             for i in result["incomplete"]))
-        self.assertTrue(any(i.get("repetitions") == 1
+        # Dose-failed runs count no repetition and enter no metric.
+        self.assertTrue(any(i.get("repetitions") == 0
                             for i in result["incomplete"]))
+        cell = result["floor_sweep"][
+            "playing-minimized|normal|Renderer|16|warm"]
+        self.assertNotIn("private_ws_mb", cell)
         rows = read_rows(FIXTURE)
         for row in rows:  # compress every episode to one second
             if row["timestamp_ms"] not in ("0", ""):
@@ -400,6 +404,30 @@ class IntegrityTest(unittest.TestCase):
         result = analyze(rows)
         self.assertTrue(any("cap at the declared level" in str(i)
                             for i in result["incomplete"]))
+
+    def test_binary_release_and_error_events_validate(self):
+        rows = read_rows(FIXTURE)
+        base = dict(rows[0], run_id="ev1", session="ev1", phase="return",
+                    arm="C", scenario="playing-minimized", cache="warm",
+                    pid="", creation_time="", process_name="Spotify",
+                    role="Renderer", sweep_role="Renderer",
+                    sweep_level_mb="32", capped="", cap_mb="",
+                    private_ws_mb="", working_set_mb="", commit_mb="",
+                    cpu_seconds="", page_faults="", available_mb="",
+                    pages_input_per_sec="", page_reads_per_sec="",
+                    event="release", event_value_ms="")
+        error = dict(base, phase="episode", process_name="",
+                     event="error", tick="1000", timestamp_ms="120000")
+        import csv
+        import tempfile
+        from benchmark import COLUMNS
+        with tempfile.NamedTemporaryFile(
+                "w", newline="", suffix=".csv", delete=False) as handle:
+            writer = csv.DictWriter(handle, fieldnames=COLUMNS)
+            writer.writeheader()
+            writer.writerows([base, error])
+            path = handle.name
+        self.assertEqual(len(read_rows(path)), 2)
 
     def test_excluded_sweep_safety_stays_on_the_level(self):
         rows = read_rows(FIXTURE)

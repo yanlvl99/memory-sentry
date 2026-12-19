@@ -189,8 +189,8 @@ def read_rows(path):
                 and row["arm"] in ("B", "C") and not row["role"]:
             fail("B/C Spotify episode sample needs a joined role; "
                  "arm A has no payload and stays unclassified")
-        if row["event"] == "release" and not row["event_value_ms"]:
-            fail("release event needs event_value_ms")
+        # event_value_ms may be empty: a binary released-by-T check
+        # claims no latency.
         if row["excluded"] not in ("0", "1"):
             fail("excluded must be 0 or 1")
         if row["excluded"] == "1" and not row["exclusion_reason"]:
@@ -478,6 +478,9 @@ def analyze(rows, synthetic=False, arms=ARMS):
             continue
         key = (run["scenario"], run["pressure"], run["sweep_role"],
                run["sweep_level_mb"], run["cache"])
+        sweep[key]  # dose-failed cell stays visible as incomplete
+        if not run["dose_ok"]:
+            continue
         sweep_counts[key].add(run["session"])
         for metric in METRICS + ("release_latency_ms", "sweep_role_ws_mb"):
             if run[metric] is not None:
@@ -503,8 +506,7 @@ def analyze(rows, synthetic=False, arms=ARMS):
         if run["sweep_role"] and (run["returns"] == 0 or any(
                 run[m] is None for m in
                 ("private_ws_mb", "sweep_role_ws_mb",
-                 "induced_cpu_s_per_min", "page_faults_per_min",
-                 "release_latency_ms"))):
+                 "induced_cpu_s_per_min", "page_faults_per_min"))):
             sweep_incomplete.append({
                 "sweep_run": run["sweep_role"],
                 "level": run["sweep_level_mb"],
