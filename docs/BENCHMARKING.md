@@ -49,6 +49,11 @@ floor; they are experimental levels, not claims:
 | Crashpad | 4, 8 |
 | Audio (active session) | 28, 36, 40, 46 |
 
+The Audio sweep sets the manual Audio role limit; a process with an
+active audio session is classified Audio whatever its label, so in
+playing scenarios the Renderer sweep does not reach the playing renderer
+and the run record states the role composition actually observed.
+
 Levels above the automatic ceiling (46 MB) are not candidates: adopting
 one would reopen that decision, so the sweep does not test them. Each
 level runs in the playing-minimized and paused-minimized scenarios, warm
@@ -66,9 +71,18 @@ return-to-focus latency and residual caps, and for Audio also track-skip
 latency and glitches. A level that produces a residual cap, an audio
 glitch or a hang is rejected outright, whatever RAM it saves.
 
-After the pilot: freeze candidate floors, block count and guardrail
-thresholds (induced CPU, faults, release latency, server overhead) in this
-document, with Yan's approval, **before** stage 2 starts.
+The pilot also runs paired A/C blocks in the primary cell (same design
+as stage 2, fewer blocks) purely to estimate paired-difference variance;
+sweep variance alone cannot size stage 2. After the pilot: freeze
+candidate floors, guardrail thresholds (induced CPU, faults, release
+latency, server overhead) and the meaningful effect size in this
+document, with Yan's approval, **before** stage 2 starts. Block count is
+the smallest multiple of six whose expected bootstrap interval half-width
+for the primary median difference, simulated from pilot paired
+differences, is below that effect size. Stage 2 succeeds when the
+primary interval excludes zero in the favorable direction and every
+guardrail holds; residual caps and glitches report count/denominator
+with the rule-of-three upper bound when the count is zero.
 
 ### Stage 2 — confirmatory benchmark (A/B/C)
 
@@ -160,10 +174,21 @@ status payload saved beside the run, joined by pid + creation_time + tick.
 
 ```powershell
 .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
-  -Cache warm -Block 1 -Sequence 2 -DurationSeconds 120 -Out run.csv
-python scripts/benchmark.py validate run.csv
-python scripts/benchmark.py analyze --require-complete run.csv
+  -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
+  -DurationSeconds 120 -Out run.csv
+# Save the dashboard status payload beside the run, then join role/tag/capped:
+python scripts/benchmark.py join-status run.csv status.json --run-id run-001 > joined.csv
+python scripts/benchmark.py validate joined.csv
+python scripts/benchmark.py analyze --require-complete joined.csv
 ```
+
+One collector invocation per run and phase; `run_id` is never reused.
+Episode duration is 120 s for every arm of a block, starting after the
+background delay has elapsed and the cap state is visible in the status
+payload. Return-to-focus runs declare their time out (10 min default
+cell) in the run record. The pressure scenario records the external
+workload and the observed available-memory band; a scarcity sweep run
+only counts when the joined status payload reports `scarce`.
 
 CI runs only the harness tests and the synthetic fixture
 (`scripts/fixtures/benchmark-synthetic.csv`, test data, not a result).
