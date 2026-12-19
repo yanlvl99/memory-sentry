@@ -106,34 +106,40 @@ class CollectorSchemaTest(unittest.TestCase):
         # pt-BR writes 108,9375 for a double; in a comma CSV that is
         # an extra field. Every numeric cell must go through the
         # invariant formatter, never bare interpolation.
-        import re
         text = (Path(__file__).parent / "benchmark-collect.ps1").read_text()
         self.assertIn("[Globalization.CultureInfo]::InvariantCulture", text)
         row = text.split("$row = @(", 1)[1].split(") -join ','", 1)[0]
-        # Column order: swapping two formatted cells must fail too.
-        expressions = (
-            "$timestamp", "$tick", "$Block", "$Sequence",
-            "$target.Entry.ProcessId", "$creation", "$SweepLevelMb",
-            "$privateWs", "($process.WorkingSet64 / 1MB)",
-            "($process.PrivateMemorySize64 / 1MB)",
-            "$process.TotalProcessorTime.TotalSeconds",
-            "$target.Entry.PageFaults", "$capped",
-            "$memory.AvailableMBytes", "$memory.PagesInputPersec",
-            "$memory.PageReadsPersec", "0")
-        positions = []
-        for expression in expressions:
-            formatted = f"Format-InvariantNumber {expression}"
-            self.assertIn(formatted, row)
-            positions.append(row.index(formatted))
-            if expression != "$SweepLevelMb":  # also the if-condition
-                self.assertNotRegex(
-                    row, rf"(?<!Format-InvariantNumber )"
-                         rf"{re.escape(expression)}\s*[,)]")
-        self.assertEqual(positions, sorted(positions))
-        # The primary metric's source, not just its cell.
-        self.assertIn("$privateWs = if ($perf) "
-                      "{ $perf.WorkingSetPrivate / 1MB }", text)
-
+        # The whole 32-cell sequence, in column order: swapping,
+        # dropping or adding a cell must fail, not just unwrapping.
+        self.assertEqual(" ".join(row.split()), (
+            "$RunId, $Session, (Format-InvariantNumber $timestamp), "
+            "(Format-InvariantNumber $tick), $Arm, $Scenario, $Cache, "
+            "(Format-InvariantNumber $Block), "
+            "(Format-InvariantNumber $Sequence), $Phase, "
+            "(Format-InvariantNumber $target.Entry.ProcessId), "
+            "(Format-InvariantNumber $creation), $target.Name, '', '', "
+            "$SweepRole, $(if ($SweepLevelMb) { "
+            "Format-InvariantNumber $SweepLevelMb } else { '' }), '', "
+            "(Format-InvariantNumber $privateWs), "
+            "(Format-InvariantNumber ($process.WorkingSet64 / 1MB)), "
+            "(Format-InvariantNumber ($process.PrivateMemorySize64 / 1MB)), "
+            "(Format-InvariantNumber "
+            "$process.TotalProcessorTime.TotalSeconds), "
+            "(Format-InvariantNumber $target.Entry.PageFaults), "
+            "(Format-InvariantNumber $capped), '', "
+            "(Format-InvariantNumber $memory.AvailableMBytes), "
+            "(Format-InvariantNumber $memory.PagesInputPersec), "
+            "(Format-InvariantNumber $memory.PageReadsPersec), "
+            "'', '', (Format-InvariantNumber 0), ''"))
+        # Sources feeding the cells, each assigned exactly once.
+        for assignment in (
+                "$process = Get-Process -Id $target.Entry.ProcessId",
+                '-Filter "IDProcess=$($target.Entry.ProcessId)"',
+                "$privateWs = if ($perf) "
+                "{ $perf.WorkingSetPrivate / 1MB } else { '' }",
+                "$creation = try { $process.StartTime.ToFileTimeUtc() }",
+                "$target.Entry.CreationDate.ToFileTimeUtc()"):
+            self.assertEqual(text.count(assignment), 1, assignment)
 
 
 class IntegrityTest(unittest.TestCase):
