@@ -1367,9 +1367,7 @@ function UpdateScreen(props: {
   onLater: () => void;
 }): ReactElement {
   const { update } = props;
-  const published = update.publishedAt
-    ? new Date(update.publishedAt).toLocaleDateString(locale)
-    : "";
+  const published = new Date(update.publishedAt).toLocaleDateString(locale);
   const [notesRef, notesOverflow] = useOverflow([update.notes.length]);
   const downloadLabel =
     update.architecture === "unknown"
@@ -1389,7 +1387,7 @@ function UpdateScreen(props: {
         h(
           "div",
           { className: "mss-hint mss-num" },
-          `v${props.current} → v${update.version}` + (published ? ` · ${published}` : ""),
+          `v${props.current} → v${update.version} · ${published}`,
         ),
       ),
     ),

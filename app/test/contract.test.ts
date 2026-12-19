@@ -46,6 +46,7 @@ function release(tag: string, assets: string[] = [], extra: Obj = {}): Obj {
   return {
     tag_name: tag,
     html_url: `${REPO}/releases/tag/${tag}`,
+    published_at: "2026-12-20T00:00:00Z",
     assets: assets.map((name) => ({
       browser_download_url: `${REPO}/releases/download/${tag}/${name}`,
     })),
@@ -210,7 +211,7 @@ test("cached updates are revalidated before use", () => {
     notes: ["a"],
     url: `${REPO}/releases/tag/v1.0.0`,
     downloadUrl: `${REPO}/releases/download/v1.0.0/app-x64.msi`,
-    publishedAt: "",
+    publishedAt: "2026-12-20T00:00:00Z",
   };
   assert.equal(validCachedUpdate(good, "0.9.0", "x64")?.version, "1.0.0");
   assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0", "x64"), null);
@@ -246,6 +247,13 @@ test("cached updates are revalidated before use", () => {
   const unknown = { ...good, architecture: "unknown", downloadUrl: good.url };
   assert.equal(validCachedUpdate(unknown, "0.9.0", "unknown")?.version, "1.0.0");
   assert.equal(validCachedUpdate({ ...unknown, downloadUrl: good.downloadUrl }, "0.9.0", "unknown"), null);
+  assert.equal(validCachedUpdate({ ...good, publishedAt: "not a date" }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate({ ...good, publishedAt: "" }, "0.9.0", "x64"), null);
+  // Tag form must match between the page and the download.
+  assert.equal(
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/1.0.0/app-x64.msi` }, "0.9.0", "x64"),
+    null,
+  );
 });
 
 test("update URLs cannot traverse out of the repository", () => {
@@ -366,4 +374,39 @@ test("the fetch timeout covers a stalled body, local and GitHub", async () => {
     mock.timers.reset();
     globalThis.fetch = original;
   }
+});
+
+test("a fresh release is bound like a cached one", () => {
+  // The page must name this version, inside the repository.
+  for (const html_url of [
+    `${REPO}/releases/tag/v9.9.9`,
+    `${REPO}/issues/1`,
+    `${REPO}/releases/tag/v1.0.0?x=1`,
+  ]) {
+    assert.equal(decodeRelease({ ...release("v1.0.0"), html_url }, "0.9.0", "x64"), null);
+  }
+  // published_at must be a real date.
+  for (const published_at of ["", "not a date", "2026-13-40T00:00:00Z", undefined]) {
+    assert.equal(decodeRelease({ ...release("v1.0.0"), published_at }, "0.9.0", "x64"), null);
+  }
+  // Assets outside this tag/architecture fall back to the release page.
+  const fallback = (assets: string[], architecture = "x64") =>
+    decodeRelease(release("v1.0.0", [], {
+      assets: assets.map((browser_download_url) => ({ browser_download_url })),
+    }), "0.9.0", architecture);
+  for (const asset of [
+    `${REPO}/releases/download/v9.9.9/app-x64.msi`,
+    `${REPO}/releases/download/1.0.0/app-x64.msi`,
+    `${REPO}/releases/download/v1.0.0/app-arm64.msi`,
+    `${REPO}/releases/download/v1.0.0/app-x64.msi?x=1`,
+    `${REPO}/releases/download/v1.0.0/sub/app-x64.msi`,
+    `${REPO}/releases/download/v1.0.0/-x64.msi`,
+  ]) {
+    const update = fallback([asset]);
+    assert.equal(update?.downloadUrl, update?.url, asset);
+  }
+  // Unknown architecture never offers an installer, even a matching name.
+  const unknown = fallback([`${REPO}/releases/download/v1.0.0/app-unknown.msi`], "unknown");
+  assert.equal(unknown?.downloadUrl, unknown?.url);
+  assert.equal(unknown?.architecture, "unknown");
 });

@@ -63,8 +63,10 @@ or the release page when that asset is missing or the architecture is unknown), 
 Later, which dismisses that version. Settings > About shows the installed version, a manual check
 and the automatic-check switch. A prerelease install reads the `/releases` list and falls back to
 `/releases/latest`; a stable install reads `/releases/latest` only. Results are cached in
-`localStorage` for 24 h per installed version and re-checked against that version and architecture
-before use. Nothing downloads or installs by itself.
+`localStorage` for 24 h per installed version. Fresh and cached results pass the same check
+before use: the release page names that version, the download is that page or the
+matching-architecture MSI under the same tag (the page when the architecture is unknown), and
+the published date is a real date. Nothing downloads or installs by itself.
 
 ## Measured scale
 

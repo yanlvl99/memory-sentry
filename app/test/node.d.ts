@@ -1,7 +1,7 @@
 // Minimal Node typings for the test file, so the app needs no @types/node.
 declare module "node:assert/strict" {
   const assert: {
-    equal(actual: unknown, expected: unknown): void;
+    equal(actual: unknown, expected: unknown, message?: string): void;
     deepEqual(actual: unknown, expected: unknown): void;
     match(actual: string, expected: RegExp): void;
     ok(value: unknown): void;

@@ -96,6 +96,25 @@ function isPrerelease(version: string): boolean {
   return (parseVersion(version)?.pre.length ?? 0) > 0;
 }
 
+// Fresh and cached updates share one binding: the release page names this
+// version, and the download is that page or the matching-architecture MSI
+// under the same tag (the page when the architecture is unknown).
+function boundUrls(version: string, architecture: string, url: string, downloadUrl: string): boolean {
+  const tag = url === `${REPO_URL}/releases/tag/v${version}` ? `v${version}`
+    : url === `${REPO_URL}/releases/tag/${version}` ? version : null;
+  if (!tag) return false;
+  if (downloadUrl === url) return true;
+  if (architecture !== "x64" && architecture !== "arm64") return false;
+  const prefix = `${REPO_URL}/releases/download/${tag}/`;
+  const file = downloadUrl.startsWith(prefix) ? downloadUrl.slice(prefix.length) : "";
+  return file.length > architecture.length + 5 &&
+    file.endsWith(`-${architecture}.msi`) && !/[/?#]/.test(file);
+}
+
+function validPublishedAt(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+}
+
 export function decodeRelease(
   payload: unknown,
   currentVersion: string,
@@ -105,8 +124,10 @@ export function decodeRelease(
   if (!release || release["draft"] === true) return null;
   const version = text(release["tag_name"]).replace(/^v/, "");
   const url = repoUrl(text(release["html_url"]));
-  if (!version || !url) return null;
+  const publishedAt = text(release["published_at"]);
+  if (!version || !url || !validPublishedAt(publishedAt)) return null;
   if (!isNewerVersion(version, currentVersion)) return null;
+  if (!boundUrls(version, architecture, url, url)) return null;
   const assets = Array.isArray(release["assets"]) ? release["assets"] : [];
   // Matching architecture only; otherwise fall back to the release page.
   const msi = assets
@@ -115,7 +136,7 @@ export function decodeRelease(
     .map((asset) => repoUrl(text(asset["browser_download_url"])))
     .find(
       (href): href is string =>
-        href !== null && href.toLowerCase().endsWith(`-${architecture.toLowerCase()}.msi`),
+        href !== null && href !== url && boundUrls(version, architecture, url, href),
     );
   return {
     version,
@@ -123,7 +144,7 @@ export function decodeRelease(
     notes: noteLines(text(release["body"])),
     url,
     downloadUrl: msi ?? url,
-    publishedAt: text(release["published_at"]),
+    publishedAt,
   };
 }
 
@@ -159,19 +180,8 @@ export function validCachedUpdate(
   if (!version || !isNewerVersion(version, currentVersion)) return null;
   if (text(update["architecture"]) !== architecture) return null;
   if (!url || !downloadUrl) return null;
-  // The cached links must name this version: the release page, or the
-  // matching-architecture MSI under that release (page when unknown).
-  const tag = `${REPO_URL}/releases/tag/`;
-  if (url !== `${tag}v${version}` && url !== `${tag}${version}`) return null;
-  const asset = [`v${version}`, version]
-    .map((v) => `${REPO_URL}/releases/download/${v}/`)
-    .find((prefix) => downloadUrl.startsWith(prefix));
-  const file = asset ? downloadUrl.slice(asset.length) : "";
-  const msi =
-    (architecture === "x64" || architecture === "arm64") &&
-    file.endsWith(`-${architecture}.msi`) &&
-    !/[/?#]/.test(file);
-  if (downloadUrl !== url && !msi) return null;
+  if (!boundUrls(version, architecture, url, downloadUrl)) return null;
+  if (!validPublishedAt(text(update["publishedAt"]))) return null;
   if (!Array.isArray(update["notes"]) || !update["notes"].every((n) => typeof n === "string"))
     return null;
   return {
