@@ -15,6 +15,7 @@
 - MemLeash (pinned `f7bec6a`) now provides discovery, classification, window state, pin/trim/release, pressure and installer process handling; the local equivalents are removed. Installer termination revalidates PID + creation time and fails closed on unreadable same-name processes.
 - Dashboard/API: the local API contract is now version 2, so a dashboard and server from different releases stop with a version-mismatch screen instead of misreading each other. Adaptive fields and the unused `restoreNow` action are gone; manual caps take a role or tag, targets report `roleManualCapMB`/`tagManualCapMB`, `trimProcess`/`trimRole` trim on request, and pressure uses one scale (`scarce`/`normal`/`plentiful`). A partly-failed shutdown leaves the server running and re-applies still-desired caps.
 - Removed the package validator, nightly workflow, debug console/API and Spicetify Marketplace listing; installation is the official per-user MSI (PR #119).
+- Release bodies now carry the version's changelog section with every merged pull request folded into a details block at the end, and the update screen reads those changelog bullets as its notes.
 
 ## 1.0.0-rc.11 — Spicetify detection fix
 
