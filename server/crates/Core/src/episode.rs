@@ -7,7 +7,6 @@ use crate::{MemoryPressure, ProcessRole, MIN_CAP_MB};
 /// Provisional background delay before the episode action, to be calibrated.
 pub(crate) const PROVISIONAL_BACKGROUND_DELAY_MS: u64 = 2_000;
 
-/// Window state as observed by the caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowState {
     Foreground,
@@ -17,7 +16,6 @@ pub enum WindowState {
     Unknown,
 }
 
-/// Which background states start an episode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Triggers {
     on_minimize: bool,
@@ -26,7 +24,7 @@ pub struct Triggers {
 }
 
 impl Triggers {
-    /// `None` when nothing is selected: an episode policy with no trigger is invalid configuration, and the caller decides the fallback.
+    /// `None` when no trigger is selected.
     pub fn new(on_minimize: bool, on_unfocus: bool, on_tray: bool) -> Option<Self> {
         (on_minimize || on_unfocus || on_tray).then_some(Self {
             on_minimize,
@@ -35,19 +33,16 @@ impl Triggers {
         })
     }
 
-    /// Minimized window: hidden, so trim plus the role-floor cap.
     #[cfg(test)]
     fn on_minimize(self) -> bool {
         self.on_minimize
     }
 
-    /// Visible but unfocused window: automatic action is trim-only.
     #[cfg(test)]
     fn on_unfocus(self) -> bool {
         self.on_unfocus
     }
 
-    /// Hidden in the tray: trim plus the role-floor cap.
     #[cfg(test)]
     fn on_tray(self) -> bool {
         self.on_tray
@@ -73,7 +68,6 @@ impl Default for Triggers {
     }
 }
 
-/// User configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Config {
     pub enabled: bool,
@@ -94,7 +88,6 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Builds a configuration without manual limits; add them with `with_manual_cap`.
     pub fn new(enabled: bool, triggers: Triggers, background_delay_ms: u64) -> Self {
         Self {
             enabled,
@@ -104,12 +97,10 @@ impl Config {
         }
     }
 
-    /// Whether this configuration starts an episode in `window`.
     pub fn triggered(&self, window: WindowState) -> bool {
         self.enabled && self.triggers.includes(window)
     }
 
-    /// Sets or clears the manual limit for a role.
     pub fn with_manual_cap(mut self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
         self.manual_caps_mb[role as usize] = cap_mb.map(|cap| cap.max(MIN_CAP_MB));
         self
@@ -120,7 +111,6 @@ impl Config {
     }
 }
 
-/// Provisional automatic floor per role under normal pressure.
 pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
     match role {
         ProcessRole::Main | ProcessRole::Renderer => 16,
@@ -131,7 +121,6 @@ pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
     }
 }
 
-/// Provisional minimum floor per role when memory is scarce.
 pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
     match role {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
@@ -140,7 +129,6 @@ pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
     }
 }
 
-/// Action order when memory is scarce: housekeeping roles first, so if the caller stops or fails mid-batch, the expendable processes were already.
 fn housekeeping_order(role: ProcessRole) -> usize {
     match role {
         ProcessRole::Crashpad => 0,
@@ -153,14 +141,12 @@ fn housekeeping_order(role: ProcessRole) -> usize {
     }
 }
 
-/// One process instance: PID plus creation time.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ProcessId {
     pub pid: u32,
     pub creation_time: u64,
 }
 
-/// One classified process in an observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Process {
     pub id: ProcessId,
@@ -185,7 +171,6 @@ pub enum Action {
         id: ProcessId,
         cap_mb: u32,
     },
-    /// Cap without trimming: pressure escalation or a state change after the episode's single trim already happened.
     Cap {
         id: ProcessId,
         cap_mb: u32,
@@ -201,7 +186,6 @@ struct Episode {
     pending_since_ms: Option<u64>,
     level: Option<MemoryPressure>,
     trimmed: BTreeSet<ProcessId>,
-    /// Cap currently applied per process, so a desired-cap change (pressure escalation, manual limit edited mid-episode) reconciles exactly.
     capped: BTreeMap<ProcessId, u32>,
 }
 
@@ -218,17 +202,14 @@ impl Policy {
         }
     }
 
-    /// Replaces the configuration without disturbing a running episode: the pending delay, the single trim, and applied caps all carry over.
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
     }
 
-    /// Cap this episode currently wants on `id`, if any.
     pub fn desired_cap(&self, id: ProcessId) -> Option<u32> {
         self.episode.capped.get(&id).copied()
     }
 
-    /// Release caps on processes now playing audio without a full observation, for passes where the caller's process list is too stale to feed as targets.
     pub fn release_active_audio(&mut self, processes: &[Process]) -> Vec<Action> {
         processes
             .iter()
@@ -238,7 +219,6 @@ impl Policy {
             .collect()
     }
 
-    /// Forget every applied cap after the caller released them outside the policy (an installer shutdown request that only partly succeeded and left the.
     pub fn forget_caps(&mut self) {
         self.episode.capped.clear();
     }
@@ -246,7 +226,6 @@ impl Policy {
     pub fn observe(&mut self, observation: Observation<'_>) -> Vec<Action> {
         let triggered = self.config.enabled && self.config.triggers.includes(observation.window);
         if !triggered {
-            // Foreground, unknown, unselected state, or disabled: release whatever this episode capped and forget the episode.
             let had_caps = !self.episode.capped.is_empty();
             self.episode = Episode::default();
             return if had_caps {
@@ -260,20 +239,17 @@ impl Policy {
             .episode
             .pending_since_ms
             .get_or_insert(observation.now_ms);
-        // The delay gates only the first action.
         if self.episode.level.is_none()
             && observation.now_ms.saturating_sub(since) < self.config.background_delay_ms
         {
             return Vec::new();
         }
 
-        // Tighten-only pressure level for the whole episode.
         let level = self.episode.level.map_or(observation.pressure, |current| {
             current.max(observation.pressure)
         });
         self.episode.level = Some(level);
 
-        // A capped process absent from the observation is released, not forgotten: the policy applied that cap, and silently dropping the bookkeeping would.
         let present: BTreeSet<ProcessId> = observation.processes.iter().map(|p| p.id).collect();
         let mut actions = Vec::new();
         self.episode.capped.retain(|id, _| {
@@ -286,21 +262,18 @@ impl Policy {
         self.episode.trimmed.retain(|id| present.contains(id));
 
         let visible = observation.window == WindowState::VisibleBackground;
-        // Under scarcity the action order is part of the contract: housekeeping first.
         let mut ordered: Vec<&Process> = observation.processes.iter().collect();
         if level == MemoryPressure::Low {
             ordered.sort_by_key(|process| housekeeping_order(process.role));
         }
         for process in ordered {
             if process.audio_active {
-                // Active audio is untouchable; if it started after a cap, that cap comes off now.
                 if self.episode.capped.remove(&process.id).is_some() {
                     actions.push(Action::Release { id: process.id });
                 }
                 continue;
             }
 
-            // A new cap applies only when the rule calls for one right now: hidden window and current pressure below plentiful.
             let already_capped = self.episode.capped.contains_key(&process.id);
             let desired_cap = if visible
                 || (!already_capped && observation.pressure == MemoryPressure::High)
@@ -329,12 +302,10 @@ impl Policy {
                 }
             } else if let Some(&applied_mb) = self.episode.capped.get(&process.id) {
                 match desired_cap {
-                    // Became visible, or the manual limit was cleared where no automatic cap applies: the cap comes off, trim stands.
                     None => {
                         self.episode.capped.remove(&process.id);
                         actions.push(Action::Release { id: process.id });
                     }
-                    // Desired cap moved — pressure escalation, or a manual limit edited mid-episode: reconcile to the new value, never trim again, never leave the old.
                     Some(cap_mb) if cap_mb != applied_mb => {
                         self.episode.capped.insert(process.id, cap_mb);
                         actions.push(Action::Cap {
@@ -345,7 +316,6 @@ impl Policy {
                     Some(_) => {}
                 }
             } else if let Some(cap_mb) = desired_cap {
-                // Trimmed earlier without a cap (plenty of memory, or visible); now a cap applies.
                 self.episode.capped.insert(process.id, cap_mb);
                 actions.push(Action::Cap {
                     id: process.id,
@@ -401,7 +371,6 @@ mod tests {
         })
     }
 
-    /// Policy already past the delay in a minimized episode.
     fn acted(
         config: Config,
         pressure: MemoryPressure,
@@ -481,7 +450,6 @@ mod tests {
             &processes
         )
         .is_empty());
-        // A later episode starts its own delay from scratch.
         assert!(observe(
             &mut policy,
             10_000,
@@ -553,7 +521,6 @@ mod tests {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::High, &processes);
         assert_eq!(first, vec![Action::Trim { id: id(1) }]);
-        // Plenty -> normal: cap appears, no second trim.
         assert_eq!(
             observe(
                 &mut policy,
@@ -567,7 +534,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // Normal -> scarce: cap tightens to the minimum floor.
         assert_eq!(
             observe(
                 &mut policy,
@@ -581,7 +547,6 @@ mod tests {
                 cap_mb: 8
             }]
         );
-        // Pressure recovering does not loosen or cycle inside the episode.
         assert!(observe(
             &mut policy,
             7_000,
@@ -621,7 +586,6 @@ mod tests {
             ),
             vec![Action::Trim { id: id(1) }]
         );
-        // Minimizing later in the same episode adds the cap, no second trim.
         assert_eq!(
             observe(
                 &mut policy,
@@ -635,7 +599,6 @@ mod tests {
                 cap_mb: 8
             }]
         );
-        // Back to visible: the automatic cap comes off.
         assert_eq!(
             observe(
                 &mut policy,
@@ -646,7 +609,6 @@ mod tests {
             ),
             vec![Action::Release { id: id(1) }]
         );
-        // The release is not repeated, and minimizing again reapplies the cap without a second trim.
         assert!(observe(
             &mut policy,
             5_000,
@@ -683,7 +645,6 @@ mod tests {
                 cap_mb: 8
             }]
         );
-        // Still nothing while it keeps playing, in any pressure.
         assert!(observe(
             &mut policy,
             5_000,
@@ -710,7 +671,6 @@ mod tests {
             ),
             vec![Action::Release { id: id(1) }]
         );
-        // And it stays untouched while playing.
         assert!(observe(
             &mut policy,
             6_000,
@@ -737,7 +697,6 @@ mod tests {
                 vec![Action::ReleaseAll],
                 "{window:?}"
             );
-            // No residual cap: repeating the state releases nothing more.
             assert!(observe(
                 &mut policy,
                 6_000,
@@ -763,7 +722,6 @@ mod tests {
             ),
             vec![Action::ReleaseAll]
         );
-        // Disabled stays quiet, and re-enabling starts a fresh episode.
         assert!(observe(
             &mut policy,
             6_000,
@@ -799,7 +757,6 @@ mod tests {
     #[test]
     fn set_config_preserves_the_episode_and_reconciles() {
         let processes = [process(1, ProcessRole::Renderer)];
-        // Pending delay is not restarted by a configuration change.
         let mut policy = Policy::new(Config::default());
         observe(
             &mut policy,
@@ -822,7 +779,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // Same configuration again: no repeated trim, no cap churn.
         policy.set_config(Config::default());
         assert!(observe(
             &mut policy,
@@ -832,7 +788,6 @@ mod tests {
             &processes
         )
         .is_empty());
-        // Manual limit added mid-episode moves the applied cap, no re-trim.
         policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
         assert_eq!(
             observe(
@@ -847,7 +802,6 @@ mod tests {
                 cap_mb: 48
             }]
         );
-        // Changed manual value reconciles the same way.
         policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(24)));
         assert_eq!(
             observe(
@@ -862,7 +816,6 @@ mod tests {
                 cap_mb: 24
             }]
         );
-        // Cleared manual limit falls back to the automatic floor, leaving no residual manual value behind.
         policy.set_config(Config::default());
         assert_eq!(
             observe(
@@ -877,7 +830,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // Deselecting the trigger for the current state releases everything.
         policy.set_config(Config {
             triggers: Triggers::new(false, true, true).unwrap(),
             ..Config::default()
@@ -906,7 +858,6 @@ mod tests {
             MemoryPressure::Normal,
             &processes,
         );
-        // Visible is trim-only even for a manually pinned role.
         assert_eq!(
             observe(
                 &mut policy,
@@ -917,7 +868,6 @@ mod tests {
             ),
             vec![Action::Trim { id: id(1) }]
         );
-        // Minimizing caps at the manual value, no second trim.
         assert_eq!(
             observe(
                 &mut policy,
@@ -931,7 +881,6 @@ mod tests {
                 cap_mb: 48
             }]
         );
-        // Back to visible releases the manual cap too.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1008,10 +957,8 @@ mod tests {
     fn manual_role_limit_sets_the_cap_value() {
         let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
-        // Plentiful memory is trim-only even for a manually pinned role: the manual limit is the cap value, never a reason to cap.
         let (_, actions) = acted(config, MemoryPressure::High, &processes);
         assert_eq!(actions, vec![Action::Trim { id: id(1) }]);
-        // When a cap applies, the manual value replaces the automatic floor at normal and scarce pressure alike.
         for pressure in [MemoryPressure::Normal, MemoryPressure::Low] {
             let (_, actions) = acted(config, pressure, &processes);
             assert_eq!(
@@ -1023,7 +970,6 @@ mod tests {
                 "{pressure:?}"
             );
         }
-        // Escalation never tightens a manual cap.
         let (mut policy, _) = acted(config, MemoryPressure::Normal, &processes);
         assert!(observe(
             &mut policy,
@@ -1037,7 +983,6 @@ mod tests {
 
     #[test]
     fn manual_limit_is_per_role_and_clamped() {
-        // Distinct value per role: a swapped table index cannot pass.
         let mut config = Config::default();
         for (index, role) in ROLES.iter().enumerate() {
             config = config.with_manual_cap(*role, Some(41 + index as u32));
@@ -1049,13 +994,11 @@ mod tests {
                 "{role:?}"
             );
         }
-        // Clearing one role leaves every other role's limit standing.
         let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
         for (index, role) in ROLES.iter().enumerate() {
             let expected = (*role != ProcessRole::Gpu).then_some(41 + index as u32);
             assert_eq!(cleared.manual_cap_mb(*role), expected, "{role:?}");
         }
-        // Below the technical floor clamps up to it.
         let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, Some(1));
         assert_eq!(
             clamped.manual_cap_mb(ProcessRole::Renderer),
@@ -1067,7 +1010,6 @@ mod tests {
     fn same_pid_with_a_new_creation_time_is_a_new_instance() {
         let old = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &old);
-        // The PID was recycled: same pid, different creation time.
         let recycled = [Process {
             id: ProcessId {
                 pid: 1,
@@ -1099,7 +1041,6 @@ mod tests {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(policy.desired_cap(id(1)), Some(16));
-        // Inactive audio releases nothing and keeps the desired cap.
         assert!(policy.release_active_audio(&processes).is_empty());
         assert_eq!(policy.desired_cap(id(1)), Some(16));
         let mut audio = processes[0];
@@ -1109,7 +1050,6 @@ mod tests {
             vec![Action::Release { id: id(1) }]
         );
         assert_eq!(policy.desired_cap(id(1)), None);
-        // Not re-emitted, and the stopped session caps again without a trim.
         assert!(policy.release_active_audio(&[audio]).is_empty());
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
@@ -1122,7 +1062,6 @@ mod tests {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(policy.desired_cap(id(1)), Some(16));
-        // Released outside the policy: desire drops, the trim stands, and the next observation re-applies the cap alone.
         policy.forget_caps();
         assert_eq!(policy.desired_cap(id(1)), None);
         assert_eq!(
@@ -1183,7 +1122,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // Normal -> scarce over an existing automatic cap: tighten to the minimum floor with Cap alone, never a second trim.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1209,7 +1147,6 @@ mod tests {
 
     #[test]
     fn tray_episode_with_asymmetric_triggers() {
-        // Only tray selected: minimize and unfocus never act, tray does.
         let config = Config {
             triggers: Triggers::new(false, false, true).unwrap(),
             ..Config::default()
@@ -1254,7 +1191,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // Leaving the tray for an unselected state releases the cap.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1269,7 +1205,6 @@ mod tests {
 
     #[test]
     fn audio_stopping_lets_the_episode_act() {
-        // Form one: active from the start, never touched; when it stops, the process gets its one episode action at the audio floor.
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &[audio]);
@@ -1289,7 +1224,6 @@ mod tests {
             }]
         );
 
-        // Form two: capped, released when audio started, and when audio stops the cap returns without a second trim.
         let mut root = process(1, ProcessRole::Main);
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
         root.role = ProcessRole::Audio;
@@ -1323,7 +1257,7 @@ mod tests {
 
     #[test]
     fn active_audio_in_a_non_audio_role_is_untouched() {
-        // The session flag decides, not the role label: a renderer holding the active session is as untouchable as the Audio role, even with a manual limit.
+        // Session flag decides, not role label.
         let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
         let mut renderer = process(1, ProcessRole::Renderer);
         renderer.audio_active = true;
@@ -1359,7 +1293,6 @@ mod tests {
             process(2, ProcessRole::Utility),
         ];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &both);
-        // Process 2 leaves while capped: its cap is released, not stranded.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1370,7 +1303,6 @@ mod tests {
             ),
             vec![Action::Release { id: id(2) }]
         );
-        // The same id returning is treated as a new instance and gets its one action; the one that stayed is not re-trimmed.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1389,7 +1321,6 @@ mod tests {
     #[test]
     fn custom_delay_including_zero() {
         let processes = [process(1, ProcessRole::Renderer)];
-        // Zero delay acts on the first triggered observation.
         let mut policy = Policy::new(Config {
             background_delay_ms: 0,
             ..Config::default()
@@ -1407,7 +1338,6 @@ mod tests {
                 cap_mb: 16
             }]
         );
-        // A longer custom delay gates from the first triggered observation.
         let mut policy = Policy::new(Config {
             background_delay_ms: 5_000,
             ..Config::default()
@@ -1444,7 +1374,7 @@ mod tests {
 
     #[test]
     fn audio_floors_are_the_field_observation_literals() {
-        // Pinned literals, not the functions under test: roughly 36 MB keeps playback intact, 25 MB is the scarce-pressure minimum.
+        // Field observation, not calibration.
         assert_eq!(provisional_floor_mb(ProcessRole::Audio), 36);
         assert_eq!(provisional_minimum_floor_mb(ProcessRole::Audio), 25);
         let processes = [process(1, ProcessRole::Audio)];
@@ -1470,7 +1400,6 @@ mod tests {
     fn capped_process_absent_from_observation_is_released() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        // Absent while capped: released now, so no residual cap can survive into the foreground.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1481,7 +1410,6 @@ mod tests {
             ),
             vec![Action::Release { id: id(1) }]
         );
-        // Back in the foreground afterwards: nothing left to release.
         assert!(observe(
             &mut policy,
             6_000,
@@ -1502,7 +1430,6 @@ mod tests {
         });
         root.role = ProcessRole::Audio;
         root.audio_active = true;
-        // The episode already acted: the new delay cannot hold the cap on a process with active audio.
         assert_eq!(
             observe(
                 &mut policy,
@@ -1567,7 +1494,6 @@ mod tests {
             ),
             vec![Action::ReleaseAll]
         );
-        // A new episode with plentiful memory only trims; the scarce level of the previous episode must not leak into it.
         observe(
             &mut policy,
             10_000,
@@ -1632,7 +1558,6 @@ mod tests {
     fn pressure_during_the_delay_does_not_set_the_level() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
-        // Scarce while pending, normal when the episode acts: the cap is the normal floor, not the minimum.
         observe(
             &mut policy,
             0,
@@ -1666,7 +1591,6 @@ mod tests {
             MemoryPressure::Normal,
             &processes,
         );
-        // Lengthened mid-pending: the original start plus the new delay.
         policy.set_config(Config::new(true, Triggers::default(), 5_000));
         assert!(observe(
             &mut policy,
@@ -1725,7 +1649,6 @@ mod tests {
     }
     #[test]
     fn a_new_cap_is_never_born_into_plentiful_memory() {
-        // Level set to Minimum while the tree was empty; a process appearing under plentiful memory only trims, and caps once pressure drops.
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(
@@ -1766,7 +1689,6 @@ mod tests {
             }]
         );
 
-        // Audio stopping under plentiful memory only trims.
         let mut audio = [Process {
             id: id(1),
             role: ProcessRole::Audio,
@@ -1786,7 +1708,6 @@ mod tests {
             vec![Action::Trim { id: id(1) }]
         );
 
-        // Visible under scarcity, then minimized under plentiful: trim only.
         let (mut policy, _) = {
             let mut policy = Policy::new(Config::default());
             observe(
@@ -1814,7 +1735,6 @@ mod tests {
         )
         .is_empty());
 
-        // Escalation then recovery: the applied cap stands, a new process only trims while memory is plentiful.
         let both = [
             process(1, ProcessRole::Renderer),
             process(2, ProcessRole::Renderer),

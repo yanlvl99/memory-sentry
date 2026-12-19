@@ -15,7 +15,7 @@ function MSSRolePanel(props) {
       const defaultMB = process.defaultCapMB;
       const displayedMemoryMB = memory.privateWorkingSet ? process.privateWorkingSetMB : process.workingSetMB;
       const memoryMB = Number(displayedMemoryMB || 0);
-      // "pinned" is the SAVED intent (settings manual cap): it drives the segment control so a focused user can still edit/release the pin.
+      // Pinned is saved intent, not draft state.
       const pinned = process.manualCapMB != null;
       const ceilingMB = MSSCeilingMB(process, defaultMB);
       const over = ceilingMB != null && memoryMB > ceilingMB;

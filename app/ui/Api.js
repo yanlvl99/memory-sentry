@@ -39,7 +39,7 @@ function MSSOpenInstallGuide() {
 function MSSDate(value) {
   return value ? new Date(value).toLocaleTimeString(MSS_LOCALE) : '—';
 }
-// Shared value picks so every screen reads memory and ceilings the same way: a private-working-set fallback lives next to the format helper it feeds.
+// Shared picks keep screens consistent.
 function MSSResidentMB(memory, process) {
   return Number((
     memory && memory.privateWorkingSet

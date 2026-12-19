@@ -20,7 +20,7 @@ function Diagnostics(props) {
   const [tab, setTab] = R.useState('overview');
   const [filter, setFilter] = R.useState('');
   const [severity, setSeverity] = R.useState('all');
-  // Master-detail: the compact row keeps the glanceable memory picture; the forensic fields (identity, creation, pin, faults, error) open in an.
+  // Forensic fields open in the expanded row.
   const [expanded, setExpanded] = R.useState({});
   const toggleRow = (id) => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   const num = (v, suffix = '') => (v == null ? '—' : `${v}${suffix}`);

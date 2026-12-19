@@ -33,7 +33,6 @@ fn write_configured_app(index_path: &Path, token: &str) -> Result<(), String> {
     replace_file(&temp, index_path)
 }
 
-/// Rewrites only the token declaration.
 fn replace_token_declaration(source: &str, token: &str) -> Result<String, String> {
     const DECLARATION: &str = "const MSS_TOKEN = '__MSS_TOKEN__'";
     let start = source.find(DECLARATION).ok_or_else(|| {
@@ -48,7 +47,6 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-/// Expands `%NAME%` references in a registry value using the process environment (e.g.
 fn expand_env_vars(value: &str) -> String {
     let mut expanded = String::with_capacity(value.len());
     let mut rest = value;
@@ -70,7 +68,6 @@ fn expand_env_vars(value: &str) -> String {
     expanded
 }
 
-/// Reads the `Path` value of a registry key with `reg query`, returning its folders in order.
 fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
     let output = Command::new("reg")
         .args(["query", &format!("{hive}\\{key}"), "/v", "Path"])
@@ -106,12 +103,11 @@ fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<Pat
     candidate.is_file().then_some(candidate)
 }
 
-/// Locates `spicetify.exe`, returning the path found and every location that was checked (used in the error message so `setup.log` shows where the.
+/// Checked locations feed the setup error message.
 fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
-    // Candidate locations in the order they are checked; the checked list feeds the error message so setup.log shows where the installer looked.
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    // PATH from the process environment first, then from the registry — a process started before Spicetify was installed keeps a stale copy.
+    // Registry PATH may be newer than this process copy.
     let mut folders: Vec<PathBuf> = std::env::var("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -143,7 +139,7 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
                 .join("Links")
                 .join("spicetify.exe"),
         );
-        // WinGet portable packages extract under `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per version, so sweep the folders with that.
+        // WinGet package suffixes vary by version; sweep matching folders.
         let packages = root.join("Microsoft").join("WinGet").join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -284,7 +280,7 @@ fn cleanup_legacy_custom_app(cli: &Path) {
 
 pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let (os_name, build) = windows::detect_supported_client_os()?;
-    // Reject a mismatched-architecture installer (e.g.
+    // Reject mismatched-architecture installers.
     let built_arch = match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",
@@ -304,7 +300,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let data = data_dir()?;
     let legacy = install_dir()?;
     let settings_path = data.join("settings.json");
-    // Tolerate a stray wrapping quote or trailing backslash from the caller's command line so a well-intentioned path never looks like a missing package.
+    // Tolerate stray quotes/backslashes in caller paths.
     let app_dir = PathBuf::from(app_dir_arg.trim().trim_matches('"').trim_end_matches('\\'));
     let index_path = app_dir.join("index.js");
     if !index_path.is_file() || !app_dir.join("manifest.json").is_file() {
@@ -333,11 +329,11 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
         }
         cleanup_legacy_node_files(&legacy)?;
     } else if legacy_helper.exists() {
-        // No legacy backup means the previous helper is idle; stop only this project's matching Node process and remove its now-obsolete runtime files.
+        // Idle legacy helper: stop it, remove obsolete files.
         cleanup_legacy_node_files(&legacy)?;
     }
 
-    // Carry the previous single-directory settings/logs into the data folder before reading them, so an upgrade keeps the user's configuration.
+    // Migrate before reading to keep configuration.
     migrate_legacy_layout()?;
 
     // One settings parser for setup and the monitor.
@@ -346,7 +342,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     })?;
     write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
-    // Start the local API before "spicetify apply" restarts Spotify, so the Custom App does not race server startup during its first render.
+    // API first: no startup race on first render.
     let cli = configure_spicetify(APP_NAME)?;
     cleanup_legacy_custom_app(&cli);
     if let Err(error) = launch_monitor() {
@@ -509,7 +505,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
         thread::sleep(Duration::from_millis(400));
     }
 
-    // Stop any running server before migrating data or replacing files, matching either the old single-directory executable or the new program-directory.
+    // Stop either install layout before replacing files.
     let old_exe = legacy.join("MemorySentry.exe");
     let installed_exe = program.join("MemorySentry.exe");
     windows::force_terminate_installed_process(&old_exe)?;
@@ -536,7 +532,6 @@ pub fn prepare_upgrade() -> Result<(), String> {
     Ok(())
 }
 
-/// Replace the installed server with a new build while Spotify keeps running.
 pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
     let source = PathBuf::from(new_exe_arg);
     if !source.is_file() {

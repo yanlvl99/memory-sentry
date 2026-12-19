@@ -1,4 +1,3 @@
-// MSSApp: state, effects and imperative handlers, then compose the four screen cards (TopBar, Hero, Settings, Diagnostics) plus the fine print.
 function mssStatusSignature(data) {
   if (!data || typeof data !== 'object') return '';
   try {
@@ -36,11 +35,11 @@ function MSSApp() {
   const [manualMessage, setManualMessage] = R.useState(null);
   const [reloadNonce, setReloadNonce] = R.useState(0);
   const [reconnecting, setReconnecting] = R.useState(false);
-  // Connection health is a three-state signal, not a boolean (presence/heartbeat guidance): 'online' (last poll ok), 'lost' (we connected before but.
+  // Three states: online, lost, unknown.
   const [connection, setConnection] = R.useState('unknown');
   const everConnected = R.useRef(false);
   const failCount = R.useRef(0);
-  // Signature of the last status we rendered; a poll whose signature matches leaves the state untouched so an idle dashboard does not re-render.
+  // Matching signature skips re-render.
   const lastStatusSig = R.useRef(null);
 
   function applyDebug(next) {
@@ -102,7 +101,7 @@ function MSSApp() {
       try {
         const data = await MSSRequest('/api/status');
         if (!alive) return;
-        // Skip the re-render entirely when the payload is materially unchanged; error/connection state still updates so a recovery is reflected even if the.
+        // Unchanged payload skips re-render; errors still update.
         const sig = mssStatusSignature(data);
         if (sig === null || sig !== lastStatusSig.current) {
           lastStatusSig.current = sig;
@@ -120,19 +119,19 @@ function MSSApp() {
           setError(tx('statusError') + ' [' + detail + ']');
           setReconnecting(false);
           failCount.current += 1;
-          // Never reached the server this session -> 'missing' (setup screen), but only after a few consecutive failures so a slow logon-startup or a single.
+          // 'missing' only after repeated failures.
           if (everConnected.current) setConnection('lost');
           else setConnection(failCount.current >= 3 ? 'missing' : 'unknown');
         }
       }
     }
     const isVisible = () => document.visibilityState !== 'hidden';
-    // The visible poll cadence is the SAME setting the server uses for its watched memory refresh (refresh_interval_ms, clamped identically to 250-10000.
+    // Poll cadence matches the server refresh setting.
     const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 700));
     let timer = 0;
     let inFlight = false;
     async function tick() {
-      // Never overlap: a visibility change or a slow fetch could otherwise start a second concurrent tick, and both would schedule a timer, doubling the.
+      // Never overlap ticks.
       if (inFlight) return;
       inFlight = true;
       if (timer) { window.clearTimeout(timer); timer = 0; }
@@ -365,7 +364,7 @@ function MSSApp() {
   function scheduleManualLimit(process, key, value) {
     const timers = manualApplyTimers.current;
     if (!manualInputOrigins.current.has(key)) {
-      // Seed the pre-edit origin from SERVER truth, not the visible draft: manualInputs now carries every keystroke, so an in-progress or abandoned draft.
+      // Origin is server truth, not the draft.
       manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultCapMB));
     }
     if (timers.has(key)) window.clearTimeout(timers.get(key));
@@ -377,7 +376,7 @@ function MSSApp() {
       if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
         const origin = manualInputOrigins.current.get(key);
         manualInputOrigins.current.delete(key);
-        // Roll the draft back to the last applied truth so a rejected number never lingers as the displayed value or the next session's origin.
+        // Rejected numbers roll back to applied truth.
         setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultCapMB) }));
         setManualMessage({ text: tx('limitRange'), error: true });
         return;

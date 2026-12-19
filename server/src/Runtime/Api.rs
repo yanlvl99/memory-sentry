@@ -1,4 +1,4 @@
-//! Loopback-only HTTP/1.1 API for the dashboard: request framing, trusted-origin and bearer-token checks, the status/config payload serializers and.
+//! Loopback dashboard API.
 
 use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
@@ -33,7 +33,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         })
         .count();
 
-    // Assemble the per-process JSON straight into one buffer (comma-separated) rather than building a String per process into a Vec and then joining:.
+    // One buffer avoids a String per process.
     let mut targets_buf = String::new();
     for (p, role) in targets.iter() {
         let record = state.active_caps.get(&p.info.id.pid).filter(|r| r.creation == p.info.id.creation_time);
@@ -108,7 +108,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         0
     };
-    // How stale the last dashboard focus/visibility beacon is, surfaced in Debug so the foreground restore path can be verified on a real machine.
+    // Beacon age, for Debug verification.
     let client_state_age_seconds = if state.client_state_at_ms > 0 {
         Some(now_ms().saturating_sub(state.client_state_at_ms) / 1000)
     } else {
@@ -120,7 +120,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         load_percent: 0,
     });
 let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
-    // One pressure scale everywhere: the same reading the episode policy acts on, named by availability so it cannot be read backwards.
+    // Named by availability so it cannot read backwards.
     let pressure_str = match state.current_pressure {
         MemoryPressure::Low => "scarce",
         MemoryPressure::Normal => "normal",
@@ -330,7 +330,7 @@ pub(crate) fn write_http_response(
     let cors = origin.filter(|value| trusted_origin(value)).map(|value| format!(
         "Access-Control-Allow-Origin: {value}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 300\r\nVary: Origin\r\n"
     )).unwrap_or_default();
-    // The response head and body go out as two writes instead of one formatted copy of the whole exchange: the payload is rebuilt per poll and copying.
+    // Two writes avoid copying the rebuilt payload.
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n",
         body.len(), cors
@@ -444,10 +444,10 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         "info",
     );
     if disabling {
-        // Release now rather than on the next poll; a failure stays in the recovery records and the monitor keeps retrying while disabled.
+        // Release now; failures keep retrying while disabled.
         let (_, failed) = restore_all(state, "plugin disabled");
         if failed > 0 {
-            // Queue the retry explicitly: the disabled observe only emits ReleaseAll while the policy still tracks caps, and an orphan record (capped.
+            // Disabled observe misses orphan records; queue explicitly.
             queue_retry(state, episode::Action::ReleaseAll, now_ms());
             log_event(
                 state,
@@ -485,10 +485,10 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             }
         }
         "shutdown" => {
-            // Only a partial shutdown (server keeps running) forgets the released caps in the policy; a full shutdown leaves the episode alone and asks the.
+            // Only partial shutdown forgets caps; full shutdown exits.
             let result = restore_all(state, "installer shutdown request");
             if result.1 > 0 {
-                // A partial shutdown leaves this server running: caps just released outside the policy must not stay "applied" in its bookkeeping, or the episode.
+                // Released caps must not stay applied in policy bookkeeping.
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());
             } else {
@@ -514,7 +514,6 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
     }
 }
 
-/// The dashboard renderer reports focus/visibility the instant either changes.
 pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
     let focused = parse_json_bool(body, "focused").unwrap_or(false);
     let visible = parse_json_bool(body, "visible").unwrap_or(false);
@@ -656,13 +655,13 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
         .port;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("Could not bind local API on 127.0.0.1:{port}: {error}"))?;
-    // Blocking accept instead of a 20 ms nonblocking poll: the old loop woke ~50 times a second forever (and took the state lock on every wake) just to.
+    // Blocking accept avoids waking 50 times a second.
     thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
                     let clone = Arc::clone(&shared);
-                    // Modest explicit stack: the handler is shallow (no recursion) and every payload lives on the heap, so each transient connection thread reserves.
+                    // Shallow handler, heap payloads: small explicit stack.
                     let _ = thread::Builder::new()
                         .stack_size(512 * 1024)
                         .spawn(move || handle_http_request(stream, clone));
@@ -735,7 +734,7 @@ pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // shortcut: socket-level framing limits (16 KiB headers / 32 KiB body) are only exercised in live debug runs — these tests cover the pure.
+    // shortcut: framing limits need live runs; tests cover pure helpers.
 
     #[test]
     fn json_quote_escapes_every_response_breaking_character() {

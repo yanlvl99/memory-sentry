@@ -40,7 +40,7 @@ struct SystemInfo {
     processor_revision: u16,
 }
 
-// GetNativeSystemInfo fills wProcessorArchitecture with the PROCESSOR_ARCHITECTURE_* values (not the IMAGE_FILE_MACHINE_* PE-header constants):.
+// PROCESSOR_ARCHITECTURE_* values, not IMAGE_FILE_MACHINE_* constants.
 const PROCESSOR_ARCHITECTURE_AMD64: u16 = 9;
 const PROCESSOR_ARCHITECTURE_ARM64: u16 = 12;
 
@@ -70,7 +70,7 @@ fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-/// Clear the inherit flag on our stdout/stderr so a detached child we spawn (the monitor) does not inherit the installer custom action's output pipe.
+/// Detached children must not inherit installer pipes.
 pub fn detach_stdio_from_children() {
     const STD_OUTPUT_HANDLE: i32 = -11;
     const STD_ERROR_HANDLE: i32 = -12;
@@ -96,7 +96,6 @@ pub fn random_token() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Returns the machine's native CPU architecture as "x64" or "arm64" (or a labeled unsupported value).
 pub fn native_arch() -> Result<String, String> {
     let mut info = SystemInfo::default();
     unsafe { GetNativeSystemInfo(&mut info) };
@@ -157,7 +156,6 @@ pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
         .is_ok_and(|actual| image_path_matches(&actual, expected_path))
 }
 
-/// Running processes whose image path matches `installed_exe`, excluding this process.
 fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {
     let exe_name = installed_exe
         .file_name()
@@ -191,7 +189,7 @@ fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>,
     Ok(installed)
 }
 
-/// Terminate every running instance of the installed server, identity revalidated by MemLeash on the terminating handle; a survivor is an error so.
+/// Terminate installed instances; any survivor is an error.
 pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
     for id in installed_processes(installed_exe)? {
         memleash::terminate(id, 1, Duration::from_secs(3))
@@ -240,7 +238,7 @@ mod tests {
 
     #[test]
     fn native_arch_resolves_to_a_supported_64_bit_family() {
-        // Guards the GetNativeSystemInfo mapping: comparing wProcessorArchitecture against the wrong constant family (IMAGE_FILE_MACHINE_* instead of.
+        // Wrong constant family would misreport the architecture.
         let arch = native_arch().expect("native architecture is readable");
         assert!(
             arch == "x64" || arch == "arm64",

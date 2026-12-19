@@ -12,7 +12,7 @@ function Hero(props) {
   const isEnabled = config.enabled;
   const isDisabled = !config.enabled;
 
-  // A renderer sub-label is a live disambiguator only: the Chromium id is a per-session counter that resets each launch, so it means nothing for a.
+  // Sub-labels only disambiguate live renderers.
   const rendererCount = targets.filter(t => t.role === 'Renderer').length;
   const subFor = p => (p.subLabel && !(p.role === 'Renderer' && rendererCount < 2)) ? p.subLabel : null;
 

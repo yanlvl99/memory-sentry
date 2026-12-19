@@ -1,7 +1,7 @@
 // The single-row topbar: brand on the left, connection pill on the right.
 function TopBar(props) {
   const { error, helperRunning, connection } = props;
-  // Prefer the explicit three-state signal from the poll loop; fall back to the legacy inference so the pill is never wrong if connection is not yet set.
+  // Explicit signal first; legacy inference is fallback.
   const state = connection || (error ? 'missing' : (helperRunning ? 'online' : 'unknown'));
   const tone = state === 'online' ? 'connected' : state === 'lost' ? 'lost' : state === 'missing' ? 'error' : 'waiting';
   const color = state === 'online' ? 'var(--spice-button,#1ed760)' : state === 'lost' ? '#d6a03d' : state === 'missing' ? '#e05252' : '#d6a03d';

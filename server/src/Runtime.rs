@@ -15,21 +15,17 @@ mod Store;
 mod Api;
 mod Monitor;
 
-// Re-export the CLI-time entry points so the `Runtime::` command dispatch in main.rs keeps working now that the install/upgrade operations live in.
 pub use Setup::{
     check_supported_os, configure_install, pre_uninstall, restore_limits_command, swap_server,
 };
 
-// The persistence helpers are shared by every other module (and the parent itself), so re-export them into the `Runtime` namespace where descendants.
 pub(crate) use Store::*;
 
-// The loopback API is invoked from the monitor loop (start_api) and the launcher (request_status), so its entry points are shared back into the.
 pub(crate) use Api::*;
 
-// The monitor loop and its helpers are driven from here and from the API handlers, so re-export them into the `Runtime` namespace as well.
 pub(crate) use Monitor::*;
 
-// Single source of truth is server/Cargo.toml: this mirrors it at compile time so a release bump only touches one place (the const previously.
+// Mirrors server/Cargo.toml at compile time.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_PORT: u16 = 38472;
 const DEFAULT_HIDDEN_DELAY_SECONDS: f64 = 2.0;
@@ -39,11 +35,11 @@ const MAX_HTTP_BODY_BYTES: usize = 32 * 1024;
 const SNAPSHOT_INTERVAL_MS: u64 = 2500;
 const SNAPSHOT_STALE_MS: u64 = 6500;
 const MEMORY_SAMPLE_INTERVAL_MS: u64 = 2000;
-// "Watched" boost: while the dashboard is actively polling /api/status (the Memory Sentry screen is open and visible), sample per-process memory far.
+// Dashboard polling boosts sampling.
 const WATCH_STALE_MS: u64 = 2500;
 const WATCH_SNAPSHOT_MS: u64 = 1300;
 const FOCUS_POLL_INTERVAL_MS: u64 = 100;
-// The dashboard (Spotify's Electron renderer) can assert, far more reliably than the server's Win32 window enumeration, that the user is actually.
+// Renderer focus beats window enumeration.
 const CLIENT_STATE_FRESH_MS: u64 = 5000;
 const ACTION_RETRY_DELAY_MS: u64 = 2500;
 const RECOVERY_HEADER: &str = "# Memory Sentry recovery records v2";
@@ -61,7 +57,6 @@ pub(crate) struct Settings {
     optimize_when_background: bool,
     optimize_when_minimized: bool,
     optimize_when_hidden: bool,
-    /// Manual limit per role label, never per process identity.
     manual_role_caps: BTreeMap<String, u32>,
 }
 
@@ -111,7 +106,6 @@ pub(crate) struct ReleaseError {
     pub(crate) access_denied: bool,
 }
 
-/// Release a capped process back to the Windows default soft working-set limits.
 pub(crate) fn release_record(record: &BackupRecord) -> Result<ReleaseOutcome, ReleaseError> {
     match memleash::release(process_id(record.pid, record.creation)) {
         Ok(()) => Ok(ReleaseOutcome::Released),
@@ -180,15 +174,12 @@ pub(crate) struct AppState {
     window_state_label: &'static str,
     window_state_reason: String,
     hidden_since_ms: u64,
-    // Last focus/visibility beacon from the dashboard renderer: whether it reported Spotify focused AND on-screen, and when.
     client_foreground: bool,
     client_state_at_ms: u64,
     last_memory_sample_at_ms: u64,
     last_status_request_ms: u64,
     active_caps: BTreeMap<u32, BackupRecord>,
-    /// The pure episode policy, fed one observation per monitor pass.
     policy: episode::Policy,
-    /// Actions whose execution failed, with their next retry time.
     pending_actions: Vec<(episode::Action, u64)>,
     samples: BTreeMap<episode::ProcessId, Sample>,
     telemetry: Telemetry,
@@ -245,17 +236,14 @@ fn install_dir() -> Result<PathBuf, String> {
     Ok(appdata_root()?.join("SpicetifyMemorySentry"))
 }
 
-/// Data directory (settings, backup, pid, logs), separate from the program directory.
 fn data_dir() -> Result<PathBuf, String> {
     Ok(appdata_root()?.join("MemorySentryForSpicetify"))
 }
 
-/// Program directory (the executable and its bundled docs) used by the MSI install.
 fn program_dir() -> Result<PathBuf, String> {
     Ok(appdata_root()?.join("Programs").join("MemorySentryForSpicetify"))
 }
 
-/// The factory default for every Settings field except the token, shared by the fresh-install path and the test fixtures.
 fn default_settings() -> Settings {
     Settings {
         port: DEFAULT_PORT,

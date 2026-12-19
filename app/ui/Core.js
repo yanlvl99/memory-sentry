@@ -11,7 +11,7 @@ const MSS_PT = MSS_LOCALE === 'pt-BR';
 // Presence marker: the entry point bails when the window global is missing (bundle mismatch).
 window.MSS = window.MSS || {};
 
-// One normalizer for dashboard config coming from any direction (initial state, GET status payload, POST config response) so the copies cannot drift.
+// One normalizer, so copies cannot drift.
 const MSS_CONFIG_DEFAULTS = { enabled: true, hiddenDelaySeconds: 2, refreshIntervalMs: 700, optimizeWhenBackground: true, optimizeWhenMinimized: true, optimizeWhenHidden: true };
 function MSSNormalizeConfig(raw, previous) {
   const r = (raw && typeof raw === 'object') ? raw : {};

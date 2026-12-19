@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
-// The Spotify profile is MemLeash's Chromium preset, classification only: role limits live in the Core policy, so the preset's RoleConfigs are.
+// Classification only; role limits live in Core policy.
 pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     static PROFILE: std::sync::OnceLock<memleash::AppProfile> = std::sync::OnceLock::new();
     PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
@@ -108,7 +108,7 @@ pub fn run_monitor() -> Result<(), String> {
         let result = memleash::scan(spotify_profile())
             .map_err(|error| error.to_string())
             .and_then(guard_scan);
-        // Stamp the observation instant before handing the snapshot over: the main loop drains the channel up to a poll interval later, and CPU windows.
+        // Stamp capture now; channel delivery can lag a poll.
 let result = result.map(|processes| (processes, now_ms()));
         if tx.send(result).is_err() {
             break;
@@ -155,7 +155,7 @@ let result = result.map(|processes| (processes, now_ms()));
     Ok(())
 }
 
-/// Startup recovery: records a previous run left are released before the API starts, and a failure is queued for the retry queue — the policy has no.
+/// Release leftover records before the API; queue failures.
 pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
     if state.active_caps.is_empty() {
         return;
@@ -174,7 +174,6 @@ pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
     );
 }
 
-/// Final restore after the monitor loop exits.
 pub(crate) fn shutdown_recovery(state: &mut AppState) {
     let result = restore_all(state, "server shutdown");
     log_event(
@@ -187,7 +186,7 @@ pub(crate) fn shutdown_recovery(state: &mut AppState) {
     );
 }
 
-/// One discovery result into the state: a failed scan marks the snapshot not-ok (so no pass trusts the stale tree) and logs once per error.
+/// Failed scans mark the snapshot untrusted.
 pub(crate) fn apply_snapshot_result(
     state: &mut AppState,
     snapshot_result: Result<(Vec<memleash::ScannedProcess>, u64), String>,
@@ -204,7 +203,6 @@ pub(crate) fn apply_snapshot_result(
     }
 }
 
-/// One monitor-loop pass: observe the window, record any transition before the episode pass reads it, refresh memory on its cadence, run the episode.
 pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     let is_foreground = spotify_process_is_foreground(
         memleash::foreground_pid(),
@@ -219,7 +217,7 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
         log_event(state, message, "info");
     }
     let watched = now.saturating_sub(state.last_status_request_ms) < WATCH_STALE_MS;
-    // The watched memory cadence is now a user-tunable setting (the dashboard refresh rate), already clamped on load; the idle cadence stays the.
+    // Watched cadence is the clamped dashboard setting.
     let memory_interval = if watched {
         state.settings.refresh_interval_ms
     } else {
@@ -357,7 +355,6 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
     }
 }
 
-/// Apply one episode cap.
 pub(crate) fn apply_episode_cap(
     state: &mut AppState,
     id: episode::ProcessId,
@@ -430,7 +427,6 @@ fn restore_previous_record(state: &mut AppState, pid: u32, previous: Option<Back
     }
 }
 
-/// Release one record and log the outcome.
 fn release_and_log(
     state: &mut AppState,
     record: &BackupRecord,
@@ -478,13 +474,12 @@ pub(crate) fn restore_one_record(
     Ok(())
 }
 
-/// Access-denied counts as a failure everywhere: reporting success while a cap may still sit on a protected process would drop the retry.
+/// Access-denied is failure, or retries drop.
 pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) {
     let records: Vec<BackupRecord> = state.active_caps.values().cloned().collect();
     restore_records(state, records, reason)
 }
 
-/// Release only the records the policy no longer desires.
 pub(crate) fn restore_undesired(state: &mut AppState, reason: &str) -> (usize, usize) {
     let records: Vec<BackupRecord> = state
         .active_caps
@@ -536,7 +531,6 @@ fn restore_records(
     (restored_or_gone, failed)
 }
 
-/// Coarse system memory pressure for the episode policy.
 pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> MemoryPressure {
     let available_pct = if memory.total_mb > 0 {
         memory
@@ -576,13 +570,12 @@ pub(crate) fn memory_pressure() -> MemoryPressure {
 }
 
 pub(crate) fn snapshot_fresh(state: &AppState, now: u64) -> bool {
-    // Freshness is the capture instant, not when the loop accepted the snapshot: a snapshot held in the channel is already that old.
+    // Freshness starts at capture, not acceptance.
     state.snapshot_ok
         && state.snapshot_captured_at_ms > 0
         && now.saturating_sub(state.snapshot_captured_at_ms) <= SNAPSHOT_STALE_MS
 }
 
-/// Settings as an episode-policy configuration.
 pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     let triggers = episode::Triggers::new(
         settings.optimize_when_minimized,
@@ -642,7 +635,7 @@ pub(crate) fn execute_action(
                 .cloned();
             match record {
                 Some(record) => restore_one_record(state, &record, "episode policy"),
-                // No record: nothing durable claims this cap, but release anyway so a limit applied before a failed persist cannot strand.
+                // Release anyway: a failed persist must not strand it.
                 None => {
                     let record = BackupRecord::new(id.pid, id.creation_time, role_of(id), false);
                     release_record(&record)
@@ -670,7 +663,6 @@ pub(crate) fn queue_retry(state: &mut AppState, action: episode::Action, now: u6
     }
 }
 
-/// Take the retries due at `now` out of the queue, leaving the rest queued.
 pub(crate) fn take_due_retries(state: &mut AppState, now: u64) -> Vec<episode::Action> {
     let mut due = Vec::new();
     state.pending_actions.retain(|(action, retry_at)| {
@@ -684,7 +676,6 @@ pub(crate) fn take_due_retries(state: &mut AppState, now: u64) -> Vec<episode::A
     due
 }
 
-/// What a due retry may do this pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RetryDecision {
     Execute(episode::Action),
@@ -702,7 +693,7 @@ pub(crate) fn retry_decision(
     desired_cap: Option<u32>,
 ) -> RetryDecision {
     match action {
-        // A release retry only runs while the policy wants no cap there: a foreground release that failed must not lift the fresh cap a later minimized.
+        // Release retries must not lift a later episode cap.
         episode::Action::Release { .. } => {
             if desired_cap.is_none() {
                 RetryDecision::Execute(action)
@@ -710,7 +701,7 @@ pub(crate) fn retry_decision(
                 RetryDecision::Drop
             }
         }
-        // Release-all executes selectively (only records outside the policy's desire), so it is safe even mid-episode and never has to wait for the desired.
+        // Selective release-all is safe mid-episode.
         episode::Action::ReleaseAll => RetryDecision::Execute(action),
         episode::Action::Trim { .. } => {
             if !triggered || desired_cap.is_some() {
@@ -724,7 +715,7 @@ pub(crate) fn retry_decision(
                 RetryDecision::Drop
             }
         }
-        // A failed TrimAndCap already trimmed (or the pin is what failed): retry as a plain Cap, never a second trim, and only while the policy still.
+        // Retry as Cap: never a second trim.
         episode::Action::TrimAndCap { id, cap_mb } | episode::Action::Cap { id, cap_mb } => {
             if !triggered {
                 RetryDecision::Drop
@@ -739,13 +730,12 @@ pub(crate) fn retry_decision(
     }
 }
 
-/// One monitor pass of the episode policy: observe, execute in order, and retry what failed before.
 pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: MemoryPressure) {
-    // A successful shutdown already released everything and the monitor loop is about to exit (its final restore still runs): no pass may re-cap in.
+    // No pass may re-cap after successful shutdown.
     if state.shutdown_requested {
         return;
     }
-    // A fresh dashboard beacon that says Spotify is focused AND on-screen is the strongest foreground signal; it outranks a transient window enumeration.
+    // Fresh focused beacon outranks window enumeration.
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
@@ -762,7 +752,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
         }
     } else {
         state.hidden_since_ms = 0;
-        // The episode is over, so a queued trim/cap retry belongs to a dead episode: left queued it could fire inside the next episode's delay, or as a.
+        // Dead-episode trim/cap retries must not fire later.
         state.pending_actions.retain(|(action, _)| {
             matches!(
                 action,
@@ -869,7 +859,6 @@ targets.iter().any(|process| process.id == id && !process.audio_active)
     }
 }
 
-/// Reads the live window list and records which window represents Spotify now.
 pub(crate) fn observe_window_state(
     state: &mut AppState,
     is_foreground: bool,
@@ -883,7 +872,7 @@ pub(crate) fn observe_window_state(
             format!("no-processes foreground={is_foreground}"),
         );
     }
-    // Helper processes can own titled windows too; the principal process decides the state whenever one of its windows survives the filter.
+    // Principal window decides; helpers can own titles.
     let main_pids: Vec<u32> = state
         .processes
         .iter()
@@ -930,11 +919,11 @@ pub(crate) fn start_background_copy() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // Write the monitor's output into the data directory, never the program directory: the installer owns the program folder and removes it on.
+    // Logs belong in data, not the installer-owned program folder.
     let log_dir = data_dir()?.join("logs");
     fs::create_dir_all(&log_dir)
         .map_err(|e| format!("Could not create startup log directory: {e}"))?;
-    // The launcher log grows one block per launch and is only debug output, so share the 512 KB rotation every other log uses instead of growing forever.
+    // Share log rotation; debug output must not grow forever.
     rotate_log_if_large(&log_dir.join("startup.log"));
     let stdout_log = OpenOptions::new()
         .create(true)
@@ -996,7 +985,7 @@ pub fn launch_monitor() -> Result<(), String> {
         return Ok(());
     }
 
-    // Do not let the detached monitor inherit our stdout/stderr: when this runs inside a waiting installer custom action, an inherited output pipe would.
+    // Inherited pipes would stall a waiting installer action.
     windows::detach_stdio_from_children();
     if let Err(error) = start_background_copy() {
         let detail = format!("Could not start the detached monitor: {error}");

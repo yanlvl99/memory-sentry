@@ -2,9 +2,7 @@
 
 pub mod episode;
 
-/// Hard technical floor for a working-set limit.
 pub const MIN_CAP_MB: u32 = 4;
-/// Upper bound for a manual per-role limit.
 pub const MAX_CAP_MB: u32 = 64;
 
 /// Memory availability: `High` is plentiful, `Low` is scarce; ordering tightens.
@@ -27,7 +25,7 @@ pub enum ProcessRole {
 }
 
 impl ProcessRole {
-    /// Stable machine-readable role name: the persisted manual-limit key and the label the status API reports, byte-identical across versions.
+    /// Persisted key; byte-identical across versions.
     pub fn label(self) -> &'static str {
         match self {
             Self::Main => "Main",
@@ -66,7 +64,6 @@ pub fn estimate_cpu_percent(
     Some(((elapsed_cpu / elapsed_ms as f64) * 100.0).clamp(0.0, 100.0))
 }
 
-/// Faults counted between two readings of the Windows counter.
 pub fn faults_since(previous_faults: u64, current_faults: u64) -> u64 {
     if current_faults >= previous_faults {
         current_faults - previous_faults
@@ -75,7 +72,6 @@ pub fn faults_since(previous_faults: u64, current_faults: u64) -> u64 {
     }
 }
 
-/// Faults per second for the window that actually separates two readings.
 pub fn estimate_faults_per_second(
     previous_faults: u64,
     current_faults: u64,
@@ -95,7 +91,6 @@ mod tests {
     fn fault_rate_divides_by_the_age_of_its_own_reading() {
         assert_eq!(estimate_faults_per_second(1_000, 3_000, 2_000), Some(1_000.0));
         assert_eq!(estimate_faults_per_second(0, 500, 1_000), Some(500.0));
-        // The counter is 32-bit: a reading that wrapped still yields the faults that actually happened.
         assert_eq!(
             estimate_faults_per_second(u32::MAX as u64 - 99, 400, 1_000),
             Some(500.0)
@@ -114,7 +109,6 @@ mod tests {
 
     #[test]
     fn role_labels_are_stable_keys_and_reject_unknown_roles() {
-        // The label is the identity/cap key prefix, so it must never drift across versions.
         assert_eq!(ProcessRole::Main.label(), "Main");
         assert_eq!(ProcessRole::Gpu.label(), "GPU");
         assert_eq!(ProcessRole::Renderer.label(), "Renderer");

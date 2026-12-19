@@ -1,4 +1,4 @@
-//! Persistence and event-log layer: on-disk settings, the legacy-layout migration, the JSON/TOML-ish parsers, the recovery-backup file, and the.
+//! Settings, recovery records, parsers, and event log.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -6,7 +6,6 @@ use std::io::Write;
 use std::path::Path;
 use super::*;
 
-/// Copy the current rc single-directory data into the split data directory.
 pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     let old = install_dir()?;
     let data = data_dir()?;
@@ -38,7 +37,6 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-/// The raw value text after `"key":`, shared by every flat JSON reader below.
 fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("\"{key}\"");
     let pos = text.find(&marker)? + marker.len();
@@ -112,7 +110,7 @@ pub(crate) fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
     } else {
         return None;
     };
-    // End the literal at a JSON boundary so a hand typo (tru x, truex) is rejected instead of partially parsed; quoted values were always a parse miss,.
+    // A literal must end at a JSON boundary; typos reject whole.
     match tail.as_bytes().get(literal.len()) {
         None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']') => Some(value),
         Some(_) => None,
@@ -177,7 +175,7 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
     }
 }
 
-/// Manual limits are per role: only a bare known role label survives, so per-process identity pins from older settings files are dropped on load.
+/// Identity pins from older files drop on load.
 pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
     parse_json_string_array(text, "manualRoleCaps")
         .unwrap_or_default()
@@ -223,7 +221,6 @@ fn parse_settings(raw: &str, token: String) -> Settings {
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
     let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
-    // Dead fields from older files (autoOptimize, customMode, trimToCap, autoRoleCaps, usageScores, safeFloors) are simply not read anymore.
     let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
         .clamp(0.5, 60.0);
@@ -274,7 +271,6 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
     Ok(())
 }
 
-/// Replace an unusable settings file with fresh defaults so boot can continue.
 pub(crate) fn bootstrap_default_settings(path: &Path) -> Result<Settings, String> {
     if path.exists() {
         let bad = path.with_extension("json.bad");
@@ -332,7 +328,6 @@ pub(crate) fn log_event(state: &mut AppState, message: impl Into<String>, level:
     let _ = append_log_line(&state.log_path, &line);
 }
 
-/// Append one line to a log file, creating its directory and rotating first.
 pub(crate) fn append_log_line(path: &Path, line: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -348,7 +343,7 @@ pub(crate) fn append_log_line(path: &Path, line: &str) -> Result<(), String> {
         .map_err(|error| format!("Could not write log {}: {error}", path.display()))
 }
 
-/// Every app log grows one line at a time and never gets read back for correctness, so all logs share the same cap as helper.log: when a file passes.
+/// All logs share one rotation cap.
 pub(crate) fn rotate_log_if_large(path: &Path) {
     let limit = 512 * 1024;
     if fs::metadata(path)
@@ -382,7 +377,7 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
                 continue;
             }
             let fields: Vec<&str> = line.split('\t').collect();
-            // v2 records carry no original limits: releasing a cap returns the process to the Windows default soft limits, so identity plus the applied cap is.
+            // v2 needs no original limits: release restores Windows defaults.
             let (applied, applied_at, manual) = match fields.len() {
                 6 => (fields[3], fields[4], fields[5]),
                 8.. => (fields[6], fields[7], fields.get(8).copied().unwrap_or("")),
