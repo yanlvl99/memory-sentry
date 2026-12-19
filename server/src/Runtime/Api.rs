@@ -474,82 +474,41 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
     let action = parse_json_string(body, "action").unwrap_or_default();
-    match action.as_str() {
-        "setManualCap" | "clearManualCap" => {
-            let result = if action == "setManualCap" {
-                set_manual_cap(state, body)
-            } else {
-                clear_manual_cap(state, body)
-            };
-            match result {
-                Ok(()) => (
-                    200,
-                    "OK",
-                    format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state)),
-                ),
-                Err(error) => (
-                    400,
-                    "Bad Request",
-                    error_payload("bad_request", &error),
-                ),
+    let result = match action.as_str() {
+        "setManualCap" => set_manual_cap(state, body),
+        "clearManualCap" => clear_manual_cap(state, body),
+        "trimProcess" => {
+            let pid = parse_json_number(body, "pid").and_then(|v| u32::try_from(v).ok());
+            let creation = parse_json_string(body, "creation").and_then(|v| v.parse::<u64>().ok());
+            match (pid, creation) {
+                (Some(pid), Some(creation_time)) => {
+                    trim_manual(state, None, Some(episode::ProcessId { pid, creation_time })).map(|_| ())
+                }
+                _ => Err("A process identity is required.".to_string()),
             }
         }
-        "trimProcess" | "trimRole" => {
-            let result = if action == "trimProcess" {
-                let pid = parse_json_number(body, "pid").and_then(|v| u32::try_from(v).ok());
-                let creation = parse_json_string(body, "creation")
-                    .and_then(|v| v.parse::<u64>().ok());
-                match (pid, creation) {
-                    (Some(pid), Some(creation_time)) => trim_manual(
-                        state,
-                        None,
-                        Some(episode::ProcessId { pid, creation_time }),
-                    ),
-                    _ => Err("A process identity is required.".to_string()),
-                }
-            } else {
-                match parse_json_string(body, "role")
-                    .and_then(|value| ProcessRole::from_label(&value))
-                {
-                    Some(role) => trim_manual(state, Some(role), None),
-                    None => Err("A valid process role is required.".to_string()),
-                }
-            };
-            match result {
-                Ok(_) => (
-                    200,
-                    "OK",
-                    format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state)),
-                ),
-                Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
-            }
-        }
+        "trimRole" => match parse_json_string(body, "role")
+            .and_then(|value| ProcessRole::from_label(&value))
+        {
+            Some(role) => trim_manual(state, Some(role), None).map(|_| ()),
+            None => Err("A valid process role is required.".to_string()),
+        },
         "shutdown" => {
             // Only partial shutdown forgets caps; full shutdown exits.
             let result = restore_all(state, "installer shutdown request");
             if result.1 > 0 {
-                // Released caps must not stay applied in policy bookkeeping.
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());
-            } else {
-                state.shutdown_requested = true;
+                return (409, "Conflict", error_payload("restore_incomplete", "Some process limits could not be released yet."));
             }
-            let payload = if result.1 == 0 {
-                "{\"ok\":true,\"contractVersion\":1}".to_string()
-            } else {
-                error_payload("restore_incomplete", "Some process limits could not be released yet.")
-            };
-            if result.1 == 0 {
-                (200, "OK", payload)
-            } else {
-                (409, "Conflict", payload)
-            }
+            state.shutdown_requested = true;
+            return (200, "OK", "{\"ok\":true,\"contractVersion\":1}".to_string());
         }
-        _ => (
-            400,
-            "Bad Request",
-            error_payload("unknown_action", "Unknown action."),
-        ),
+        _ => return (400, "Bad Request", error_payload("unknown_action", "Unknown action.")),
+    };
+    match result {
+        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state))),
+        Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
     }
 }
 

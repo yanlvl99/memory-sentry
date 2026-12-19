@@ -605,7 +605,7 @@ mod tests {
     fn manual_caps_visible_trigger() {
         let config = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(config.clone());
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Normal, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::Normal, &processes),

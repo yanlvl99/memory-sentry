@@ -40,7 +40,7 @@ and GitHub alike, time out after 5 s.
 `contract/fixtures/` holds payloads shared by the Rust contract test and the
 TypeScript decoder tests, so both sides read the same wire shape.
 
-The episode policy is unchanged from the JavaScript app; the contract grew
+Triggers and floors are unchanged from the JavaScript app; the contract grew
 per-tag manual limits and manual trim actions, both typed in the decoder.
 
 ## Layout and accessibility decisions

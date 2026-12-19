@@ -557,6 +557,9 @@ pub(crate) fn trim_manual(
     role: Option<ProcessRole>,
     id: Option<episode::ProcessId>,
 ) -> Result<usize, String> {
+    if role.is_none() && id.is_none() {
+        return Err("A process or role is required.".to_string());
+    }
     if !state.settings.enabled || state.shutdown_requested {
         return Err("Memory Sentry is off.".to_string());
     }

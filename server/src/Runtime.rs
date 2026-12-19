@@ -1528,6 +1528,14 @@ accept_snapshot(&mut state, Vec::new(), now);
         let (status, _, _) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#);
         assert_eq!(status, 400);
         assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        for body in [
+            r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
+            r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
+        ] {
+            let (status, _, _) = api_action(&mut state, body);
+            assert_eq!(status, 400, "{body}");
+        }
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
         let (status, _, _) = api_action(&mut state, r##"{"action":"clearManualCap","role":"Renderer","tag":"#7"}"##);
         assert_eq!(status, 200);
         assert!(state.settings.manual_role_caps.is_empty());
@@ -1557,11 +1565,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         own.info.parent_pid = 1;
         state.processes.push(own);
         state.snapshot_captured_at_ms = now_ms();
-        assert_eq!(
-            trim_manual(&mut state, None, Some(episode_id(me))),
-            Ok(1)
-        );
+        // Observable effect: touched pages leave the working set.
+        let mut blob = vec![0u8; 64 * 1024 * 1024];
+        for page in blob.chunks_mut(4096) { page[0] = 1; }
+        let before = memleash::inspect(me).expect("inspect").working_set_mb;
+        assert_eq!(trim_manual(&mut state, None, Some(episode_id(me))), Ok(1));
+        let after = memleash::inspect(me).expect("inspect").working_set_mb;
+        assert!(after < before - 16.0, "trim freed pages: {before} -> {after}");
+        assert_eq!(blob[0], 1);
         assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        // Role trim reaches the same descendant.
+        state.snapshot_captured_at_ms = now_ms();
+        assert!(trim_manual(&mut state, Some(ProcessRole::Renderer), None).is_ok());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1612,9 +1627,9 @@ accept_snapshot(&mut state, Vec::new(), now);
             payload.contains(r#""policy":{"minMB":4,"maxMB":256}"#),
             "policy range: {payload}"
         );
-        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
-        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":40,"tagManualCapMB":null,"defaultCapMB":32"#), "renderer: {payload}");
-        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
+        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":40,"roleManualCapMB":40,"tagManualCapMB":null,"defaultCapMB":32"#), "renderer: {payload}");
+        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
         state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
