@@ -475,3 +475,18 @@ test("versions text and prefilled issue url carry no host data beyond versions",
   const old = statusFixture(); delete old.helper["windowsVersion"];
   assert.equal(decodeStatus(old).helper.windowsVersion, "unknown");
 });
+
+test("manifest carries the hollow and filled mark in currentColor", () => {
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), "manifest.json"), "utf8"));
+  assert.deepEqual(Object.keys(manifest).sort(), ["active-icon", "icon", "name", "subfiles"]);
+  assert.equal(manifest.name, "Memory Sentry");
+  assert.deepEqual(manifest.subfiles, []);
+  for (const svg of [manifest.icon, manifest["active-icon"]]) {
+    assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'));
+    assert.equal(svg.match(/<rect /g)?.length, 4);
+    assert.ok(!/<script|href=|url\(/.test(svg));
+  }
+  assert.ok(manifest.icon.includes('fill="none" stroke="currentColor"'));
+  assert.ok(manifest["active-icon"].includes('fill="currentColor"'));
+  assert.ok(manifest.icon !== manifest["active-icon"]);
+});
