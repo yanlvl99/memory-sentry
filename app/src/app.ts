@@ -1087,18 +1087,24 @@ function Diagnostics(props: {
         "div",
         null,
         h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
+        h("div", { className: "mss-hint" }, t.debugDesc),
       ),
       h(
-        "button",
-        {
-          type: "button",
-          className: "mss-switch",
-          role: "switch",
-          "aria-checked": props.debug,
-          "aria-label": t.debugMode,
-          onClick: () => props.onDebug(!props.debug),
-        },
-        h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
+        "div",
+        { className: "mss-switch-row" },
+        h("span", { className: "mss-muted", "aria-hidden": "true" }, props.debug ? t.on : t.off),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "mss-switch",
+            role: "switch",
+            "aria-checked": props.debug,
+            "aria-label": t.debugMode,
+            onClick: () => props.onDebug(!props.debug),
+          },
+          h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
+        ),
       ),
     ),
     status.lastError
@@ -1141,7 +1147,7 @@ function Diagnostics(props: {
               t.clientFocus,
               status.spotify.clientStateAgeSeconds === null
                 ? "—"
-                : `${status.spotify.clientForeground ? "on" : "off"} · ${status.spotify.clientStateAgeSeconds}s`,
+                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds}s`,
             ),
             field(t.lastRestore, time(telemetry.lastRestoreAt)),
             field(

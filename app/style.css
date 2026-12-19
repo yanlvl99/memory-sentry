@@ -439,6 +439,7 @@
 @keyframes mss-spin { to { transform: rotate(360deg); } }
 
 /* Diagnostics. */
+.mss-switch-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
 .mss-switch {
   display: inline-flex;
   align-items: center;
@@ -455,10 +456,13 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--spice-text, #ffffff);
+  background: color-mix(in srgb, var(--spice-text, #ffffff) 55%, transparent);
   transition: transform 160ms ease, background 160ms ease;
 }
-.mss-switch[aria-checked="true"] { border-color: var(--mss-accent); }
+.mss-switch[aria-checked="true"] {
+  border-color: var(--mss-accent);
+  background: color-mix(in srgb, var(--mss-accent) 30%, transparent);
+}
 .mss-switch[aria-checked="true"] .mss-switch-knob {
   transform: translateX(16px);
   background: var(--mss-accent);
