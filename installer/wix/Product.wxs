@@ -72,7 +72,6 @@
     <!-- No location page: the server assumes the fixed per-user path everywhere,
          and Modify could remove the only feature without running cleanup. -->
     <ui:WixUI Id="WixUI_Minimal" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
     <!-- Name the two long custom actions instead of a generic progress bar; ConfigureApp is
          one step (register, start the server, spicetify apply), so its text names it whole. -->
