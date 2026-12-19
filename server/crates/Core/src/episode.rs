@@ -973,6 +973,17 @@ mod tests {
         assert_eq!(provisional_floor_mb(ProcessRole::Utility, Some("storage")), 8);
         assert_eq!(default_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 4);
         assert_eq!(default_cap_mb(ProcessRole::Utility, Some("network"), true, MemoryPressure::Normal), 46);
+        let mut network = process(2, ProcessRole::Utility);
+        network.tag = Some("network".to_owned());
+        let (_, normal) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&network));
+        assert_eq!(normal, vec![Action::TrimAndCap { id: id(2), cap_mb: 16 }]);
+        let (_, scarce) = acted(Config::default(), MemoryPressure::Low, std::slice::from_ref(&network));
+        assert_eq!(scarce, vec![Action::TrimAndCap { id: id(2), cap_mb: 4 }]);
+        let manual = Config::default()
+            .with_manual_cap(ProcessRole::Utility, None, Some(24))
+            .with_manual_cap(ProcessRole::Utility, Some("network"), Some(20));
+        let (_, manual) = acted(manual, MemoryPressure::Normal, &[network]);
+        assert_eq!(manual, vec![Action::TrimAndCap { id: id(2), cap_mb: 20 }]);
         let processes = [process(1, ProcessRole::Audio)];
         let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
