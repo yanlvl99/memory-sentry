@@ -854,7 +854,7 @@ function Header(props: {
           },
           h(Icon, { path: item.icon }),
           item.label(),
-          item.screen === "diagnostics" && props.updateAvailable
+          item.screen === "update"
             ? h("span", { className: "mss-tab-dot", "aria-label": t.updateAvailable })
             : null,
         ),
@@ -961,7 +961,7 @@ function About(props: {
       { className: "mss-about" },
       row(t.currentVersion, `v${props.version}`),
       row(
-        t.latestVersion,
+        t.updates,
         props.update
           ? h(
               "button",
@@ -1109,7 +1109,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
   const pinned = first.manualCapMB !== null;
   const tag = groupTag(props.status, props.processes);
   const inputId = `mss-limit-${props.role}`;
-  const limitText = `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
+  const limitText = first.limitMB === null ? "—" : `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
   return h(
     "div",
     { className: "mss-role" },
