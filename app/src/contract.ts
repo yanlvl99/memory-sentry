@@ -240,17 +240,17 @@ export function decodeStatus(payload: unknown): Status {
   const memory = obj(root["memory"], "memory");
   const telemetry = obj(root["telemetry"], "telemetry");
   const config = decodeConfig(root["config"]);
-  const version = str(helper["version"], "helper.version");
-  if (!version) fail("helper.version");
+  const version = str(helper["version"], "version");
+  if (!version) fail("version");
   const lastAction =
     root["lastAction"] === null
       ? null
       : (() => {
           const a = obj(root["lastAction"], "lastAction");
           return {
-            time: str(a["time"], "lastAction.time"),
-            applied: intIn(a["applied"], "lastAction.applied", 0, 100000),
-            failures: arr(a["failures"], "lastAction.failures").map((f, i) =>
+            time: str(a["time"], "time"),
+            applied: intIn(a["applied"], "applied", 0, 100000),
+            failures: arr(a["failures"], "failures").map((f, i) =>
               str(f, `lastAction.failures[${i}]`),
             ),
           };
@@ -258,33 +258,33 @@ export function decodeStatus(payload: unknown): Status {
   return {
     helper: {
       version,
-      startedAt: str(helper["startedAt"], "helper.startedAt"),
-      architecture: oneOf(helper["architecture"], ["x64", "arm64"] as const, "helper.architecture"),
+      startedAt: str(helper["startedAt"], "startedAt"),
+      architecture: oneOf(helper["architecture"], ["x64", "arm64"] as const, "architecture"),
     },
     spotify: {
-      rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "spotify.rootPid", 1, 4294967295),
-      windowState: oneOf(spotify["windowState"], WINDOW_STATES, "spotify.windowState"),
-      windowStateReason: str(spotify["windowStateReason"], "spotify.windowStateReason"),
-      hiddenSeconds: numIn(spotify["hiddenSeconds"], "spotify.hiddenSeconds", 0, Number.MAX_SAFE_INTEGER),
-      clientForeground: bool(spotify["clientForeground"], "spotify.clientForeground"),
+      rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "rootPid", 1, 4294967295),
+      windowState: oneOf(spotify["windowState"], WINDOW_STATES, "windowState"),
+      windowStateReason: str(spotify["windowStateReason"], "windowStateReason"),
+      hiddenSeconds: numIn(spotify["hiddenSeconds"], "hiddenSeconds", 0, Number.MAX_SAFE_INTEGER),
+      clientForeground: bool(spotify["clientForeground"], "clientForeground"),
       clientStateAgeSeconds: numOrNullIn(
         spotify["clientStateAgeSeconds"],
-        "spotify.clientStateAgeSeconds",
+        "clientStateAgeSeconds",
         0,
         Number.MAX_SAFE_INTEGER,
       ),
     },
     config,
     memory: {
-      privateWorkingSet: bool(memory["privateWorkingSet"], "memory.privateWorkingSet"),
-      systemTotalMB: numIn(memory["systemTotalMB"], "memory.systemTotalMB", 0, 1048576),
-      systemAvailableMB: numIn(memory["systemAvailableMB"], "memory.systemAvailableMB", 0, 1048576),
+      privateWorkingSet: bool(memory["privateWorkingSet"], "privateWorkingSet"),
+      systemTotalMB: numIn(memory["systemTotalMB"], "systemTotalMB", 0, 1048576),
+      systemAvailableMB: numIn(memory["systemAvailableMB"], "systemAvailableMB", 0, 1048576),
       pressureLevel: oneOf(
         memory["pressureLevel"],
         ["scarce", "normal", "plentiful"] as const,
-        "memory.pressureLevel",
+        "pressureLevel",
       ),
-      targets: arr(memory["targets"], "memory.targets").map((t, i) =>
+      targets: arr(memory["targets"], "targets").map((t, i) =>
         decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
@@ -292,29 +292,29 @@ export function decodeStatus(payload: unknown): Status {
     telemetry: {
       lastRestoreDurationMs: numOrNullIn(
         telemetry["lastRestoreDurationMs"],
-        "telemetry.lastRestoreDurationMs",
+        "lastRestoreDurationMs",
         0,
         Number.MAX_SAFE_INTEGER,
       ),
-      lastRestoreAt: strOrNull(telemetry["lastRestoreAt"], "telemetry.lastRestoreAt"),
-      lastRestoreRestored: intIn(telemetry["lastRestoreRestored"], "telemetry.lastRestoreRestored", 0, 100000),
-      lastRestoreFailures: intIn(telemetry["lastRestoreFailures"], "telemetry.lastRestoreFailures", 0, 100000),
-      pageFaultDelta: numOrNullIn(telemetry["pageFaultDelta"], "telemetry.pageFaultDelta", 0, Number.MAX_SAFE_INTEGER),
+      lastRestoreAt: strOrNull(telemetry["lastRestoreAt"], "lastRestoreAt"),
+      lastRestoreRestored: intIn(telemetry["lastRestoreRestored"], "lastRestoreRestored", 0, 100000),
+      lastRestoreFailures: intIn(telemetry["lastRestoreFailures"], "lastRestoreFailures", 0, 100000),
+      pageFaultDelta: numOrNullIn(telemetry["pageFaultDelta"], "pageFaultDelta", 0, Number.MAX_SAFE_INTEGER),
       pageFaultsPerSecond: numOrNullIn(
         telemetry["pageFaultsPerSecond"],
-        "telemetry.pageFaultsPerSecond",
+        "pageFaultsPerSecond",
         0,
         Number.MAX_SAFE_INTEGER,
       ),
-      sampleIntervalMs: numOrNullIn(telemetry["sampleIntervalMs"], "telemetry.sampleIntervalMs", 0, Number.MAX_SAFE_INTEGER),
+      sampleIntervalMs: numOrNullIn(telemetry["sampleIntervalMs"], "sampleIntervalMs", 0, Number.MAX_SAFE_INTEGER),
     },
     lastError: str(root["lastError"], "lastError"),
     recentEvents: arr(root["recentEvents"], "recentEvents").map((value, i) => {
       const e = obj(value, `recentEvents[${i}]`);
       return {
-        time: str(e["time"], `recentEvents[${i}].time`),
-        level: oneOf(e["level"], ["info", "warn", "error"] as const, `recentEvents[${i}].level`),
-        message: str(e["message"], `recentEvents[${i}].message`),
+        time: str(e["time"], `events[${i}].time`),
+        level: oneOf(e["level"], ["info", "warn", "error"] as const, `events[${i}].level`),
+        message: str(e["message"], `events[${i}].message`),
       };
     }),
   };

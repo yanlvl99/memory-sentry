@@ -14,7 +14,7 @@ import {
   setManualCap,
 } from "./api";
 import { ApiError, type Config, type Role, type Status, type Target } from "./contract";
-import { fmt, locale, localizeEvent, roleLabel, t, windowLabel } from "./i18n";
+import { errorText, fmt, levelLabel, locale, localizeEvent, reasonLabel, roleLabel, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement } from "./react";
 import { fetchLatestUpdate, type UpdateInfo } from "./update";
 
@@ -59,20 +59,54 @@ function groupTag(status: Status, processes: Target[]): { text: string; tone: st
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
+function extLabel(label: string): string {
+  return `${label} (${t.opensNewTab})`;
+}
 function countValue(count: number): string {
   return fmt(count === 1 ? t.second : t.seconds, { value: count });
 }
-function copyText(text: string): void {
+async function copyText(text: string): Promise<boolean> {
   try {
-    void navigator.clipboard?.writeText(text);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
   } catch {
-    // Clipboard can be unavailable inside the host; copying is best-effort.
+    // Fall through to the legacy path.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function stored(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function store(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Preferences are optional; the session still works.
   }
 }
 
 /** Redacted diagnostic for bug reports: no token, paths, PIDs or track names. */
-export function redactedDiagnostic(status: Status | null, detail: string): string {
-  if (!status) return JSON.stringify({ app: "Memory Sentry", error: detail }, null, 2);
+function redactedDiagnostic(status: Status | null): string {
+  if (!status) return JSON.stringify({ app: "Memory Sentry", connected: false }, null, 2);
   return JSON.stringify(
     {
       app: "Memory Sentry",
@@ -89,7 +123,7 @@ export function redactedDiagnostic(status: Status | null, detail: string): strin
         defaultCapMB: target.defaultCapMB,
       })),
       telemetry: status.telemetry,
-      lastError: status.lastError,
+      hasLastError: status.lastError.length > 0,
     },
     null,
     2,
@@ -112,8 +146,9 @@ export function App(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [settingsError, setSettingsError] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
+  const [manualInvalid, setManualInvalid] = useState<Record<string, boolean>>({});
   const [expandedRole, setExpandedRole] = useState<Role | null>(null);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -121,17 +156,10 @@ export function App(): ReactElement {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
-  const updateShown = useRef(false);
-  const [debug, setDebug] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem("mss.debugMode") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [dismissedUpdate, setDismissedUpdate] = useState(() => stored("mss.dismissedUpdate"));
+  const [autoUpdateCheck, setAutoUpdateCheck] = useState(() => stored("mss.updateCheck") !== "0");
+  const [debug, setDebug] = useState<boolean>(() => stored("mss.debugMode") === "1");
   const everConnected = useRef(false);
-  const failCount = useRef(0);
-  const timers = useRef(new Map<Role, number>());
   const origins = useRef(new Map<Role, string>());
   const lastSignature = useRef("");
 
@@ -141,6 +169,7 @@ export function App(): ReactElement {
     let alive = true;
     let timer = 0;
     let inFlight = false;
+    let failures = 0;
     async function refresh(): Promise<void> {
       try {
         const data = await fetchStatus();
@@ -151,17 +180,16 @@ export function App(): ReactElement {
           setStatus(data);
         }
         everConnected.current = true;
-        failCount.current = 0;
+        failures = 0;
         setConnection("online");
         setErrorDetail("");
       } catch (err) {
         if (!alive) return;
-        const detail = err instanceof Error ? err.message : String(err);
-        setErrorDetail(detail);
-        failCount.current += 1;
+        failures += 1;
+        setErrorDetail(err instanceof Error ? err.message : String(err));
         if (err instanceof ApiError && err.kind === "incompatible") setConnection("incompatible");
         else if (everConnected.current) setConnection("lost");
-        else setConnection(failCount.current >= 3 ? "missing" : "loading");
+        else setConnection("missing");
       }
     }
     async function tick(): Promise<void> {
@@ -176,10 +204,7 @@ export function App(): ReactElement {
       if (!alive) return;
       const visible = document.visibilityState !== "hidden";
       const base = visible ? (config?.refreshIntervalMs ?? 1000) : 4000;
-      const delay =
-        failCount.current > 0
-          ? Math.min(10000, base * 2 ** Math.min(failCount.current, 4))
-          : base;
+      const delay = failures ? Math.min(10000, base * 2 ** Math.min(failures, 4)) : base;
       timer = window.setTimeout(() => void tick(), delay);
     }
     function onVisibility(): void {
@@ -212,35 +237,44 @@ export function App(): ReactElement {
     };
   }, []);
 
-  useEffect(
-    () => () => {
-      for (const timer of timers.current.values()) window.clearTimeout(timer);
-    },
-    [],
-  );
+  async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
+    const ok = await copyText(text);
+    setNotice({ text: ok ? success : t.copyFailed, error: !ok });
+  }
+
+  function cachedUpdate(installed: string): { update: UpdateInfo | null; fresh: boolean } | null {
+    try {
+      const raw = JSON.parse(stored("mss.updateCache")) as {
+        at?: number;
+        installed?: string;
+        update?: UpdateInfo | null;
+      };
+      if (raw.installed !== installed || typeof raw.at !== "number") return null;
+      return { update: raw.update ?? null, fresh: Date.now() - raw.at < 86400000 };
+    } catch {
+      return null;
+    }
+  }
 
   async function checkUpdate(manual: boolean): Promise<void> {
     if (!status || checkingUpdate) return;
+    if (!manual && !autoUpdateCheck) return;
+    const installed = status.helper.version;
+    const cached = cachedUpdate(installed);
+    if (!manual && cached?.fresh) {
+      setUpdate(cached.update);
+      return;
+    }
     setCheckingUpdate(true);
     if (manual) setUpdateMessage("");
     try {
-      const found = await fetchLatestUpdate(status.helper.version);
+      const found = await fetchLatestUpdate(installed, status.helper.architecture);
       setUpdate(found);
-      if (found) {
-        let dismissed = "";
-        try {
-          dismissed = window.localStorage.getItem("mss.dismissedUpdate") ?? "";
-        } catch {
-          dismissed = "";
-        }
-        if (!updateShown.current && dismissed !== found.version) {
-          updateShown.current = true;
-          setScreen("update");
-        }
-      } else if (manual) {
-        setUpdateMessage(fmt(t.upToDate, { version: status.helper.version }));
-      }
+      store("mss.updateCache", JSON.stringify({ at: Date.now(), installed, update: found }));
+      if (!found && manual) setUpdateMessage(fmt(t.upToDate, { version: installed }));
     } catch {
+      // Offline fallback: the last known result beats no result.
+      if (cached) setUpdate(cached.update);
       if (manual) setUpdateMessage(t.updateCheckFailed);
     } finally {
       setCheckingUpdate(false);
@@ -252,7 +286,7 @@ export function App(): ReactElement {
     if (installedVersion) void checkUpdate(false);
     // Once per installed version; manual checks live in Diagnostics.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [installedVersion]);
+  }, [installedVersion, autoUpdateCheck]);
 
   async function persist(next: Config): Promise<boolean> {
     if (!status) return false;
@@ -266,7 +300,8 @@ export function App(): ReactElement {
       return true;
     } catch (err) {
       setStatus((current) => (current ? { ...current, config: previous } : current));
-      setSettingsError(err instanceof Error ? err.message : t.saveFailed);
+      setSettingsError(`${t.saveFailed} ${errorText(err)}`);
+      setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true });
       return false;
     } finally {
       setSaving(false);
@@ -277,7 +312,7 @@ export function App(): ReactElement {
     if (!config || saving || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
     setMessage(null);
-    if (await persist({ ...config, enabled })) setNotice(enabled ? t.activated : t.deactivated);
+    if (await persist({ ...config, enabled })) setNotice({ text: enabled ? t.activated : t.deactivated, error: false });
   }
 
   function setTrigger(key: TriggerKey, value: boolean): void {
@@ -299,7 +334,7 @@ export function App(): ReactElement {
       const applied = updated.memory.targets.some((x) => x.role === role && x.capped);
       setMessage({ text: applied ? t.limitApplied : t.limitSaved, error: false });
     } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : t.serverError, error: true });
+      setMessage({ text: errorText(err), error: true });
     } finally {
       setBusy(false);
     }
@@ -315,82 +350,85 @@ export function App(): ReactElement {
       setManualInputs((prev) => ({ ...prev, [role]: String(defaultMB) }));
       setMessage({ text: t.limitCleared, error: false });
     } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : t.serverError, error: true });
+      setMessage({ text: errorText(err), error: true });
     } finally {
       setBusy(false);
     }
   }
 
-  function scheduleManual(first: Target, value: string): void {
+  function commitManual(first: Target, value: string): void {
     const role = first.role;
-    if (!config) return;
-    if (!origins.current.has(role))
-      origins.current.set(role, String(first.manualCapMB ?? first.defaultCapMB));
-    const existing = timers.current.get(role);
-    if (existing) window.clearTimeout(existing);
-    if (!value.trim()) return;
-    const timer = window.setTimeout(() => {
-      timers.current.delete(role);
-      const capMB = Number(value);
-      const origin = origins.current.get(role);
-      origins.current.delete(role);
-      if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
-        setManualInputs((prev) => ({ ...prev, [role]: origin ?? String(first.defaultCapMB) }));
-        setMessage({
-          text: fmt(t.limitRange, { min: config.policy.minMB, max: config.policy.maxMB }),
-          error: true,
-        });
-        return;
-      }
-      if (capMB === first.manualCapMB) return;
-      let skip = false;
-      try {
-        skip = window.localStorage.getItem("mss.skipLowLimit") === "1";
-      } catch {
-        skip = false;
-      }
-      if (capMB < first.defaultCapMB && !skip) {
-        setWarning({
-          role,
-          capMB,
-          defaultMB: first.defaultCapMB,
-          previousValue: origin ?? String(first.defaultCapMB),
-          readyAt: performance.now() + 5000,
-        });
-        return;
-      }
-      void applyManual(role, capMB);
-    }, 700);
-    timers.current.set(role, timer);
+    if (!config || busy || connection !== "online" || !config.enabled) return;
+    const origin = origins.current.get(role) ?? String(first.manualCapMB ?? first.defaultCapMB);
+    origins.current.delete(role);
+    if (!value.trim()) {
+      setManualInputs((prev) => ({ ...prev, [role]: origin }));
+      setManualInvalid((prev) => ({ ...prev, [role]: false }));
+      return;
+    }
+    const capMB = Number(value);
+    if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
+      setManualInvalid((prev) => ({ ...prev, [role]: true }));
+      setMessage({
+        text: fmt(t.limitRange, { min: config.policy.minMB, max: config.policy.maxMB }),
+        error: true,
+      });
+      return;
+    }
+    setManualInvalid((prev) => ({ ...prev, [role]: false }));
+    if (capMB === first.manualCapMB) return;
+    if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
+      setWarning({ role, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
+      return;
+    }
+    void applyManual(role, capMB);
   }
 
   function applyDebug(next: boolean): void {
     setDebug(next);
-    try {
-      window.localStorage.setItem("mss.debugMode", next ? "1" : "0");
-    } catch {
-      // Persistence is optional; the toggle still works for this session.
-    }
+    store("mss.debugMode", next ? "1" : "0");
   }
 
+  const visibleUpdate = update && dismissedUpdate !== update.version ? update : null;
+  const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
     connection,
     version: status?.helper.version ?? "",
-    screen,
-    updateAvailable: update !== null,
+    screen: effectiveScreen,
+    updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
-    onCopyDiagnostic: () => {
-      copyText(redactedDiagnostic(status, errorDetail));
-      setNotice(t.diagnosticCopied);
-    },
+    onCopyDiagnostic: () => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied),
   });
+  const noticeBanner = notice
+    ? h(
+        "div",
+        {
+          className: `mss-banner${notice.error ? " mss-banner-error" : ""}`,
+          role: notice.error ? "alert" : "status",
+          "aria-live": "polite",
+        },
+        notice.text,
+      )
+    : null;
+  const panel = (content: ReactElement): ReactElement =>
+    h(
+      "div",
+      {
+        role: "tabpanel",
+        id: `mss-panel-${effectiveScreen}`,
+        "aria-labelledby": `mss-tab-${effectiveScreen}`,
+        tabIndex: 0,
+      },
+      content,
+    );
 
   if (connection === "incompatible" && !status) {
     return h(
       "main",
       { className: "mss-page" },
       header,
-      h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail }),
+      noticeBanner,
+      panel(h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail })),
     );
   }
   if (connection === "missing") {
@@ -398,14 +436,16 @@ export function App(): ReactElement {
       "main",
       { className: "mss-page" },
       header,
-      h(OfflinePanel, {
+      noticeBanner,
+      panel(
+        h(OfflinePanel, {
         detail: errorDetail,
         onRetry: () => {
-          failCount.current = 0;
-          setConnection("loading");
+            setConnection("loading");
           setReloadNonce((n) => n + 1);
-        },
-      }),
+          },
+        }),
+      ),
     );
   }
   if (!status || !config) {
@@ -413,11 +453,14 @@ export function App(): ReactElement {
       "main",
       { className: "mss-page" },
       header,
-      h(
-        "section",
-        { className: "mss-state", role: "status", "aria-live": "polite" },
-        h("span", { className: "mss-spinner", "aria-hidden": "true" }),
-        t.loading,
+      noticeBanner,
+      panel(
+        h(
+          "section",
+          { className: "mss-state", role: "status", "aria-live": "polite" },
+          h("span", { className: "mss-spinner", "aria-hidden": "true" }),
+          t.loading,
+        ),
       ),
     );
   }
@@ -435,8 +478,13 @@ export function App(): ReactElement {
     "main",
     { className: "mss-page" },
     header,
-    notice
-      ? h("div", { className: "mss-banner", role: "status", "aria-live": "polite" }, notice)
+    noticeBanner,
+    status.lastError
+      ? h(
+          "div",
+          { className: "mss-banner mss-banner-error", role: "alert" },
+          localizeEvent(status.lastError),
+        )
       : null,
     connection === "lost"
       ? h("div", { className: "mss-banner mss-banner-warn", role: "status" }, t.connectionLost)
@@ -448,12 +496,12 @@ export function App(): ReactElement {
           `${t.incompatibleTitle}. ${t.incompatibleBody}`,
         )
       : null,
-    update && screen !== "update"
+    visibleUpdate && effectiveScreen !== "update"
       ? h(
           "div",
           { className: "mss-update-bar", role: "status" },
           h("span", { className: "mss-update-dot", "aria-hidden": "true" }),
-          h("span", null, fmt(t.updateTitle, { version: update.version })),
+          h("span", null, fmt(t.updateTitle, { version: visibleUpdate.version })),
           h(
             "button",
             { type: "button", className: "mss-link-btn", onClick: () => setScreen("update") },
@@ -461,30 +509,31 @@ export function App(): ReactElement {
           ),
         )
       : null,
-    screen === "update" && update
-      ? h(UpdateScreen, {
-          update,
-          current: status.helper.version,
-          onLater: () => {
-            try {
-              window.localStorage.setItem("mss.dismissedUpdate", update.version);
-            } catch {
-              // Dismissing is best-effort; the banner stays reachable.
-            }
-            setScreen("overview");
-          },
-        })
+    effectiveScreen === "update" && update
+      ? panel(
+          h(UpdateScreen, {
+            update,
+            current: status.helper.version,
+            onLater: () => {
+              store("mss.dismissedUpdate", update.version);
+              setDismissedUpdate(update.version);
+              setScreen("overview");
+              window.setTimeout(() => document.getElementById("mss-tab-overview")?.focus(), 0);
+            },
+          }),
+        )
       : null,
-    screen === "overview"
-      ? h(
-          Fragment,
+    effectiveScreen === "overview"
+      ? panel(
+          h(
+            Fragment,
           null,
     h(
       "section",
       { className: "mss-summary", "aria-labelledby": "mss-total-label" },
       h(
         "div",
-        { className: "mss-summary-main" },
+        null,
         h("div", { id: "mss-total-label", className: "mss-eyebrow" }, t.totalResident),
         h(
           "div",
@@ -497,32 +546,16 @@ export function App(): ReactElement {
           `${fmt(t.processes, { count: targets.length })} · ${fmt(t.withLimit, { count: cappedCount })} · ${windowLabel(status.spotify.windowState)}`,
         ),
       ),
-      h(
-        "div",
-        { className: "mss-mode", role: "group", "aria-label": t.modeLabel },
-        h(
-          "button",
-          {
-            type: "button",
-            className: `mss-seg-btn${config.enabled ? " mss-on" : ""}`,
-            "aria-pressed": config.enabled,
-            disabled: saving || connection !== "online",
-            onClick: () => void setMode(true),
-          },
-          t.enabled,
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            className: `mss-seg-btn${!config.enabled ? " mss-on" : ""}`,
-            "aria-pressed": !config.enabled,
-            disabled: saving || connection !== "online",
-            onClick: () => void setMode(false),
-          },
-          t.disabled,
-        ),
-      ),
+      h(Segmented, {
+        label: t.modeLabel,
+        value: config.enabled ? "enabled" : "disabled",
+        disabled: saving || connection !== "online",
+        options: [
+          { value: "enabled", label: t.enabled },
+          { value: "disabled", label: t.disabled },
+        ],
+        onChange: (value: string) => void setMode(value === "enabled"),
+      }),
     ),
     !config.enabled
       ? h(
@@ -563,8 +596,8 @@ export function App(): ReactElement {
                     background: ROLE_COLORS[target.role],
                   },
                   "aria-expanded": expandedRole === target.role,
+                  "aria-controls": `mss-role-detail-${target.role}`,
                   "aria-label": `${roleLabel(target.role)} · ${target.pid} · ${formatMB(mb)} MB · ${pct}%`,
-                  title: `${roleLabel(target.role)} · ${formatMB(mb)} MB`,
                   onClick: () =>
                     setExpandedRole(expandedRole === target.role ? null : target.role),
                 });
@@ -602,14 +635,27 @@ export function App(): ReactElement {
               policy: config.policy,
               onToggle: () =>
                 setExpandedRole(expandedRole === group.role ? null : group.role),
+              invalid: manualInvalid[group.role] ?? false,
               onInput: (value: string) => {
                 setManualInputs((prev) => ({ ...prev, [group.role]: value }));
-                const first = group.processes[0];
-                if (first) scheduleManual(first, value);
+                setManualInvalid((prev) => ({ ...prev, [group.role]: false }));
               },
+              onFocusInput: () => {
+                const first = group.processes[0];
+                if (first && !origins.current.has(group.role))
+                  origins.current.set(
+                    group.role,
+                    String(first.manualCapMB ?? first.defaultCapMB),
+                  );
+              },
+              onCommit: (value: string) => {
+                const first = group.processes[0];
+                if (first) commitManual(first, value);
+              },
+              onCopyPid: (pid: number) => void copyWithFeedback(String(pid)),
               onPin: () => {
                 const first = group.processes[0];
-                if (first) void applyManual(group.role, first.limitMB ?? first.defaultCapMB);
+                if (first) void applyManual(group.role, first.defaultCapMB);
               },
               onClear: () => {
                 const first = group.processes[0];
@@ -628,11 +674,13 @@ export function App(): ReactElement {
           message.text,
         )
       : null,
+            ),
           )
       : null,
-    screen === "settings"
-      ? h(
-          Fragment,
+    effectiveScreen === "settings"
+      ? panel(
+          h(
+            Fragment,
           null,
     h(Settings, {
       config,
@@ -652,13 +700,15 @@ export function App(): ReactElement {
       h("p", null, t.intro),
       h("p", null, t.safety),
     ),
+            ),
           )
       : null,
-    screen === "diagnostics"
-      ? h(
-          Fragment,
+    effectiveScreen === "diagnostics"
+      ? panel(
+          h(
+            Fragment,
           null,
-          h(Diagnostics, { status, debug, onDebug: applyDebug }),
+          h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string) => void copyWithFeedback(text) }),
           h(About, {
             version: status.helper.version,
             update,
@@ -666,12 +716,14 @@ export function App(): ReactElement {
             message: updateMessage,
             onCheck: () => void checkUpdate(true),
             onOpenUpdate: () => setScreen("update"),
-            onCopyDiagnostic: () => {
-              copyText(redactedDiagnostic(status, errorDetail));
-              setNotice(t.diagnosticCopied);
+            autoCheck: autoUpdateCheck,
+            onAutoCheck: (next: boolean) => {
+              setAutoUpdateCheck(next);
+              store("mss.updateCheck", next ? "1" : "0");
             },
           }),
-        )
+            ),
+          )
       : null,
     warning
       ? h(WarningDialog, {
@@ -681,13 +733,7 @@ export function App(): ReactElement {
             setWarning(null);
           },
           onConfirm: (remember: boolean) => {
-            if (remember) {
-              try {
-                window.localStorage.setItem("mss.skipLowLimit", "1");
-              } catch {
-                // Remembering is optional.
-              }
-            }
+            if (remember) store("mss.skipLowLimit", "1");
             setWarning(null);
             void applyManual(warning.role, warning.capMB);
           },
@@ -762,6 +808,90 @@ function BrandMark(): ReactElement {
   );
 }
 
+function Segmented(props: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  small?: boolean;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}): ReactElement {
+  const move = (from: number, delta: number): void => {
+    if (props.disabled) return;
+    const next = props.options[(from + delta + props.options.length) % props.options.length];
+    if (!next) return;
+    props.onChange(next.value);
+    window.setTimeout(() => {
+      document
+        .getElementById(`mss-seg-${props.label}-${next.value}`)
+        ?.focus();
+    }, 0);
+  };
+  return h(
+    "div",
+    {
+      className: `mss-mode${props.small ? " mss-mode-sm" : ""}`,
+      role: "radiogroup",
+      "aria-label": props.label,
+      "aria-disabled": props.disabled || undefined,
+    },
+    props.options.map((option, index) =>
+      h(
+        "button",
+        {
+          type: "button",
+          key: option.value,
+          role: "radio",
+          "aria-checked": props.value === option.value,
+          "aria-disabled": props.disabled || undefined,
+          tabIndex: props.value === option.value ? 0 : -1,
+          id: `mss-seg-${props.label}-${option.value}`,
+          className: `mss-seg-btn${props.value === option.value ? " mss-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
+          onClick: () => {
+            if (!props.disabled) props.onChange(option.value);
+          },
+          onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+            if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+              event.preventDefault();
+              move(index, 1);
+            } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+              event.preventDefault();
+              move(index, -1);
+            }
+          },
+        },
+        option.label,
+      ),
+    ),
+  );
+}
+
+function Switch(props: {
+  label: string;
+  checked: boolean;
+  describedBy?: string;
+  onChange: (next: boolean) => void;
+}): ReactElement {
+  return h(
+    "div",
+    { className: "mss-switch-row" },
+    h("span", { className: "mss-muted", "aria-hidden": "true" }, props.checked ? t.on : t.off),
+    h(
+      "button",
+      {
+        type: "button",
+        className: "mss-switch",
+        role: "switch",
+        "aria-checked": props.checked,
+        "aria-label": props.label,
+        "aria-describedby": props.describedBy,
+        onClick: () => props.onChange(!props.checked),
+      },
+      h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
+    ),
+  );
+}
+
 const NAV: { screen: Screen; label: () => string; icon: string }[] = [
   { screen: "overview", label: () => t.navOverview, icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
   { screen: "settings", label: () => t.navSettings, icon: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6" },
@@ -777,15 +907,11 @@ function Header(props: {
   onCopyDiagnostic: () => void;
 }): ReactElement {
   const label =
-    props.connection === "online"
-      ? t.connected
-      : props.connection === "lost" || props.connection === "loading"
-        ? props.connection === "lost"
-          ? t.reconnecting
-          : t.waiting
-        : t.unavailable;
-  const tone =
-    props.connection === "online" ? "on" : props.connection === "missing" || props.connection === "incompatible" ? "error" : "warn";
+    props.connection === "online" ? t.connected
+    : props.connection === "lost" ? t.reconnecting
+    : props.connection === "loading" ? t.waiting
+    : t.unavailable;
+  const tone = props.connection === "online" ? "on" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
     Fragment,
     null,
@@ -827,7 +953,7 @@ function Header(props: {
             target: "_blank",
             rel: "noopener noreferrer",
             title: `${t.contact} · ${t.issues}`,
-            "aria-label": `${t.contact}: ${t.issues}`,
+            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
           },
           h(GitHubIcon, null),
         ),
@@ -836,29 +962,47 @@ function Header(props: {
     h(
       "nav",
       { className: "mss-nav", role: "tablist", "aria-label": t.title },
-      [
-        ...NAV,
-        ...(props.updateAvailable
-          ? [{ screen: "update" as Screen, label: () => t.updateAvailable, icon: "M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" }]
-          : []),
-      ].map((item) =>
-        h(
-          "button",
-          {
-            type: "button",
-            key: item.screen,
-            role: "tab",
-            "aria-selected": props.screen === item.screen,
-            className: `mss-tab${props.screen === item.screen ? " mss-tab-on" : ""}`,
-            onClick: () => props.onScreen(item.screen),
-          },
-          h(Icon, { path: item.icon }),
-          item.label(),
-          item.screen === "update"
-            ? h("span", { className: "mss-tab-dot", "aria-label": t.updateAvailable })
-            : null,
-        ),
-      ),
+      (() => {
+        const items = [
+          ...NAV,
+          ...(props.updateAvailable
+            ? [{ screen: "update" as Screen, label: () => t.updateAvailable, icon: "M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" }]
+            : []),
+        ];
+        const select = (index: number): void => {
+          const item = items[(index + items.length) % items.length];
+          if (!item) return;
+          props.onScreen(item.screen);
+          window.setTimeout(() => document.getElementById(`mss-tab-${item.screen}`)?.focus(), 0);
+        };
+        return items.map((item, index) =>
+          h(
+            "button",
+            {
+              type: "button",
+              key: item.screen,
+              id: `mss-tab-${item.screen}`,
+              role: "tab",
+              "aria-selected": props.screen === item.screen,
+              "aria-controls": `mss-panel-${item.screen}`,
+              tabIndex: props.screen === item.screen ? 0 : -1,
+              className: `mss-tab${props.screen === item.screen ? " mss-tab-on" : ""}`,
+              onClick: () => props.onScreen(item.screen),
+              onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+                if (event.key === "ArrowRight") { event.preventDefault(); select(index + 1); }
+                else if (event.key === "ArrowLeft") { event.preventDefault(); select(index - 1); }
+                else if (event.key === "Home") { event.preventDefault(); select(0); }
+                else if (event.key === "End") { event.preventDefault(); select(items.length - 1); }
+              },
+            },
+            h(Icon, { path: item.icon }),
+            item.label(),
+            item.screen === "update"
+              ? h("span", { className: "mss-tab-dot", "aria-hidden": "true" })
+              : null,
+          ),
+        );
+      })(),
     ),
   );
 }
@@ -917,8 +1061,9 @@ function UpdateScreen(props: {
           href: update.downloadUrl,
           target: "_blank",
           rel: "noopener noreferrer",
+          "aria-label": extLabel(fmt(t.downloadUpdate, { arch: update.architecture })),
         },
-        t.downloadUpdate,
+        fmt(t.downloadUpdate, { arch: update.architecture }),
       ),
       h(
         "a",
@@ -927,6 +1072,7 @@ function UpdateScreen(props: {
           href: update.url,
           target: "_blank",
           rel: "noopener noreferrer",
+          "aria-label": extLabel(t.viewRelease),
         },
         h(GitHubIcon, null),
         t.viewRelease,
@@ -941,9 +1087,10 @@ function About(props: {
   update: UpdateInfo | null;
   checking: boolean;
   message: string;
+  autoCheck: boolean;
+  onAutoCheck: (next: boolean) => void;
   onCheck: () => void;
   onOpenUpdate: () => void;
-  onCopyDiagnostic: () => void;
 }): ReactElement {
   const row = (label: string, value: ReactElement | string): ReactElement =>
     h(
@@ -960,6 +1107,7 @@ function About(props: {
       "div",
       { className: "mss-about" },
       row(t.currentVersion, `v${props.version}`),
+      row(t.latestVersion, props.update ? `v${props.update.version}` : "—"),
       row(
         t.updates,
         props.update
@@ -972,12 +1120,30 @@ function About(props: {
               "button",
               {
                 type: "button",
-                className: "mss-link-btn",
-                disabled: props.checking,
-                onClick: props.onCheck,
+                className: `mss-link-btn${props.checking ? " mss-disabled" : ""}`,
+                "aria-disabled": props.checking || undefined,
+                onClick: () => {
+                  if (!props.checking) props.onCheck();
+                },
               },
               props.checking ? t.checkingUpdates : t.checkUpdates,
             ),
+      ),
+      h(
+        "div",
+        { className: "mss-about-row" },
+        h(
+          "span",
+          null,
+          h("span", { className: "mss-muted" }, t.updateAutoCheck),
+          h("span", { id: "mss-update-auto-desc", className: "mss-hint" }, t.updateAutoCheckDesc),
+        ),
+        h(Switch, {
+          label: t.updateAutoCheck,
+          checked: props.autoCheck,
+          describedBy: "mss-update-auto-desc",
+          onChange: props.onAutoCheck,
+        }),
       ),
       row(
         t.github,
@@ -988,6 +1154,7 @@ function About(props: {
             href: "https://github.com/yanlvl99/memory-sentry",
             target: "_blank",
             rel: "noopener noreferrer",
+            "aria-label": extLabel(t.github),
           },
           h(GitHubIcon, null),
           "yanlvl99/memory-sentry",
@@ -1002,6 +1169,7 @@ function About(props: {
             href: ISSUES_URL,
             target: "_blank",
             rel: "noopener noreferrer",
+            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
           },
           h(GitHubIcon, null),
           t.issues,
@@ -1023,32 +1191,38 @@ function NoticePanel(props: { title: string; body: string; detail: string }): Re
       "div",
       { className: "mss-actions" },
       h(
-        "button",
+        "a",
         {
-          type: "button",
           className: "mss-btn mss-btn-primary",
-          onClick: () => window.open(RELEASES_URL, "_blank", "noopener,noreferrer"),
+          href: RELEASES_URL,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          "aria-label": extLabel(t.downloadSetup),
         },
         t.downloadSetup,
       ),
       h(
         "a",
-        { className: "mss-btn", href: ISSUES_URL, target: "_blank", rel: "noopener noreferrer" },
+        {
+          className: "mss-btn",
+          href: ISSUES_URL,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          "aria-label": extLabel(t.contact),
+        },
         t.contact,
       ),
     ),
   );
 }
 
-function OfflinePanel(props: { detail: string; onRetry: () => void }): ReactElement {
+function OfflinePanel(props: { onRetry: () => void }): ReactElement {
   return h(
     "section",
     { className: "mss-state mss-state-panel", role: "alert" },
     h("h2", { className: "mss-h2" }, t.offlineTitle),
     h("p", null, t.offlineLead),
-    props.detail
-      ? h("pre", { className: "mss-diag" }, `${t.statusError} [${props.detail}]`)
-      : null,
+    h("pre", { className: "mss-diag" }, t.statusError),
     h(
       "ol",
       { className: "mss-steps" },
@@ -1065,20 +1239,24 @@ function OfflinePanel(props: { detail: string; onRetry: () => void }): ReactElem
         t.retry,
       ),
       h(
-        "button",
+        "a",
         {
-          type: "button",
           className: "mss-btn",
-          onClick: () => window.open(RELEASES_URL, "_blank", "noopener,noreferrer"),
+          href: RELEASES_URL,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          "aria-label": extLabel(t.downloadSetup),
         },
         t.downloadSetup,
       ),
       h(
-        "button",
+        "a",
         {
-          type: "button",
           className: "mss-btn",
-          onClick: () => window.open(INSTALL_GUIDE_URL, "_blank", "noopener,noreferrer"),
+          href: INSTALL_GUIDE_URL,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          "aria-label": extLabel(t.installGuide),
         },
         t.installGuide,
       ),
@@ -1095,9 +1273,13 @@ interface RoleGroupProps {
   busy: boolean;
   debug: boolean;
   inputValue: string;
+  invalid: boolean;
   policy: Config["policy"];
   onToggle: () => void;
   onInput: (value: string) => void;
+  onFocusInput: () => void;
+  onCommit: (value: string) => void;
+  onCopyPid: (pid: number) => void;
   onPin: () => void;
   onClear: () => void;
 }
@@ -1109,7 +1291,12 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
   const pinned = first.manualCapMB !== null;
   const tag = groupTag(props.status, props.processes);
   const inputId = `mss-limit-${props.role}`;
-  const limitText = first.limitMB === null ? "—" : `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
+  const controlsDisabled = !props.editable || props.busy;
+  // The limit column shows the cap actually in force (scarce floor, audio
+  // floor), not the role's default.
+  const shownLimit = first.limitMB ?? first.manualCapMB;
+  const limitText =
+    shownLimit === null ? "—" : `${pinned ? t.manual : t.automatic} · ${shownLimit} MB`;
   return h(
     "div",
     { className: "mss-role" },
@@ -1119,6 +1306,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
         type: "button",
         className: "mss-role-row",
         "aria-expanded": props.expanded,
+        "aria-controls": `mss-role-detail-${props.role}`,
         onClick: props.onToggle,
       },
       h(
@@ -1142,71 +1330,80 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
     props.expanded
       ? h(
           "div",
-          { className: "mss-role-detail" },
-          props.editable
-            ? h(
-                "div",
-                { className: "mss-limit-controls" },
-                h("span", { className: "mss-limit-label" }, t.limitColumn),
-                h(
+          { className: "mss-role-detail", id: `mss-role-detail-${props.role}` },
+          // Controls stay mounted while saving/offline/disabled; aria-disabled
+          // plus guards keep focus instead of dropping it to <body>.
+          h(
+            "div",
+            { className: "mss-limit-controls" },
+            h("span", { className: "mss-limit-label" }, t.limitColumn),
+            h(Segmented, {
+              label: `${t.limitColumn}: ${roleLabel(props.role)}`,
+              value: pinned ? "manual" : "automatic",
+              disabled: controlsDisabled,
+              small: true,
+              options: [
+                { value: "automatic", label: t.automatic },
+                { value: "manual", label: t.manual },
+              ],
+              onChange: (value: string) => {
+                if (value === "manual" && !pinned) props.onPin();
+                if (value === "automatic" && pinned) props.onClear();
+              },
+            }),
+            pinned
+              ? h(
                   "span",
-                  { className: "mss-mode mss-mode-sm", role: "group", "aria-label": `${t.limitColumn}: ${roleLabel(props.role)}` },
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: `mss-seg-btn${!pinned ? " mss-on" : ""}`,
-                      "aria-pressed": !pinned,
-                      disabled: props.busy,
-                      onClick: () => {
-                        if (pinned) props.onClear();
-                      },
+                  { className: "mss-limit-input" },
+                  h("label", { className: "mss-sr-only", htmlFor: inputId },
+                    fmt(t.manualLimit, { role: roleLabel(props.role) })),
+                  h("input", {
+                    id: inputId,
+                    className: `mss-input${props.invalid ? " mss-input-invalid" : ""}`,
+                    type: "number",
+                    min: props.policy.minMB,
+                    max: props.policy.maxMB,
+                    step: 1,
+                    value: props.inputValue,
+                    readOnly: controlsDisabled,
+                    "aria-disabled": controlsDisabled || undefined,
+                    "aria-invalid": props.invalid || undefined,
+                    "aria-describedby": props.invalid
+                      ? `${inputId}-range ${inputId}-error`
+                      : `${inputId}-range`,
+                    onFocus: props.onFocusInput,
+                    onChange: (event: { target: { value: string } }) => {
+                      if (!controlsDisabled) props.onInput(event.target.value);
                     },
-                    t.automatic,
-                  ),
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: `mss-seg-btn${pinned ? " mss-on" : ""}`,
-                      "aria-pressed": pinned,
-                      disabled: props.busy,
-                      onClick: () => {
-                        if (!pinned) props.onPin();
-                      },
+                    onBlur: (event: { target: { value: string } }) =>
+                      props.onCommit(event.target.value),
+                    onKeyDown: (event: {
+                      key: string;
+                      target: { value: string };
+                      preventDefault: () => void;
+                    }) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        props.onCommit(event.target.value);
+                      }
                     },
-                    t.manual,
+                  }),
+                  h("span", { className: "mss-muted" }, "MB"),
+                  h(
+                    "span",
+                    { id: `${inputId}-range`, className: "mss-hint mss-num" },
+                    fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB }),
                   ),
-                ),
-                pinned
-                  ? h(
-                      "span",
-                      { className: "mss-limit-input" },
-                      h("label", { className: "mss-sr-only", htmlFor: inputId },
-                        fmt(t.manualLimit, { role: roleLabel(props.role) })),
-                      h("input", {
-                        id: inputId,
-                        className: "mss-input",
-                        type: "number",
-                        min: props.policy.minMB,
-                        max: props.policy.maxMB,
-                        step: 1,
-                        value: props.inputValue,
-                        disabled: props.busy,
-                        "aria-describedby": `${inputId}-range`,
-                        onChange: (event: { target: { value: string } }) =>
-                          props.onInput(event.target.value),
-                      }),
-                      h("span", { className: "mss-muted" }, "MB"),
-                      h(
+                  props.invalid
+                    ? h(
                         "span",
-                        { id: `${inputId}-range`, className: "mss-hint mss-num" },
-                        fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB }),
-                      ),
-                    )
-                  : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
-              )
-            : null,
+                        { id: `${inputId}-error`, className: "mss-hint mss-error-text", role: "alert" },
+                        fmt(t.limitRange, { min: props.policy.minMB, max: props.policy.maxMB }),
+                      )
+                    : null,
+                )
+              : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
+          ),
           h(
             "div",
             { className: "mss-process-head", "aria-hidden": "true" },
@@ -1239,7 +1436,8 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
                   {
                     type: "button",
                     className: "mss-link-btn",
-                    onClick: () => copyText(String(process.pid)),
+                    "aria-label": `${t.copyPid} ${process.pid}`,
+                    onClick: () => props.onCopyPid(process.pid),
                   },
                   t.copyPid,
                 ),
@@ -1291,34 +1489,46 @@ function Settings(props: {
     ),
     h(
       SettingRow,
-      { label: t.optimizeWhen, description: t.optimizeWhenDesc },
+      { id: "optimize", label: t.optimizeWhen, description: t.optimizeWhenDesc },
       h(
         "div",
-        { className: "mss-chips", role: "group", "aria-label": t.optimizeWhen },
-        triggers.map((trigger) =>
-          h(
+        {
+          className: "mss-chips",
+          role: "group",
+          "aria-label": t.optimizeWhen,
+          "aria-describedby": "mss-setting-optimize-desc",
+        },
+        triggers.map((trigger) => {
+          const on = props.config[trigger.key];
+          const locked = props.disabled || (on && active <= 1);
+          return h(
             "button",
             {
               type: "button",
               key: trigger.key,
-              className: `mss-chip${props.config[trigger.key] ? " mss-chip-on" : ""}`,
+              className: `mss-chip${on ? " mss-chip-on" : ""}${locked ? " mss-disabled" : ""}`,
               role: "checkbox",
-              "aria-checked": props.config[trigger.key],
-              disabled: props.disabled || (props.config[trigger.key] && active <= 1),
-              onClick: () => props.onTrigger(trigger.key, !props.config[trigger.key]),
+              "aria-checked": on,
+              "aria-disabled": locked || undefined,
+              onClick: () => {
+                if (!locked) props.onTrigger(trigger.key, !on);
+              },
             },
+            h("span", { className: "mss-chip-dot", "aria-hidden": "true" }),
             trigger.label,
-          ),
-        ),
+          );
+        }),
       ),
     ),
     h(
       SettingRow,
-      { label: t.delay, description: t.delayDesc },
+      { id: "delay", label: t.delay, description: t.delayDesc },
       h(Slider, {
         label: t.delay,
+        describedBy: "mss-setting-delay-desc",
+        // Server clamps: 0.5-60 s and 250-10000 ms (Runtime.rs).
         min: 0.5,
-        max: 10,
+        max: 60,
         step: 0.5,
         value: props.config.hiddenDelaySeconds,
         disabled: props.disabled,
@@ -1328,15 +1538,16 @@ function Settings(props: {
     ),
     h(
       SettingRow,
-      { label: t.refresh, description: t.refreshDesc },
+      { id: "refresh", label: t.refresh, description: t.refreshDesc },
       h(Slider, {
         label: t.refresh,
+        describedBy: "mss-setting-refresh-desc",
         min: 250,
-        max: 2000,
+        max: 10000,
         step: 50,
         value: props.config.refreshIntervalMs,
         disabled: props.disabled,
-        format: (value: number) => fmt(t.refreshValue, { value }),
+        format: (value: number) => fmt(t.refreshValue, { value: value.toLocaleString(locale) }),
         onChange: (value: number) => props.onField("refreshIntervalMs", value),
       }),
     ),
@@ -1344,6 +1555,7 @@ function Settings(props: {
 }
 
 function SettingRow(props: {
+  id: string;
   label: string;
   description: string;
   children?: ReactElement;
@@ -1355,14 +1567,15 @@ function SettingRow(props: {
       "div",
       { className: "mss-setting-label" },
       h("span", null, props.label),
-      h("span", { className: "mss-hint" }, props.description),
+      h("span", { id: `mss-setting-${props.id}-desc`, className: "mss-hint" }, props.description),
     ),
-    h("div", { className: "mss-setting-control" }, props.children),
+    props.children,
   );
 }
 
 function Slider(props: {
   label: string;
+  describedBy: string;
   min: number;
   max: number;
   step: number;
@@ -1374,23 +1587,26 @@ function Slider(props: {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
   const commit = (): void => {
-    if (draft !== props.value) props.onChange(draft);
+    if (!props.disabled && draft !== props.value) props.onChange(draft);
   };
   return h(
     "div",
     { className: "mss-slider" },
     h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.min)),
     h("input", {
-      className: "mss-range",
+      className: `mss-range${props.disabled ? " mss-disabled" : ""}`,
       type: "range",
       min: props.min,
       max: props.max,
       step: props.step,
       value: draft,
-      disabled: props.disabled,
+      "aria-disabled": props.disabled || undefined,
       "aria-label": props.label,
+      "aria-describedby": props.describedBy,
       "aria-valuetext": props.format(draft),
-      onChange: (event: { target: { value: string } }) => setDraft(Number(event.target.value)),
+      onChange: (event: { target: { value: string } }) => {
+        if (!props.disabled) setDraft(Number(event.target.value));
+      },
       onPointerUp: commit,
       onKeyUp: commit,
       onBlur: commit,
@@ -1404,6 +1620,7 @@ function Diagnostics(props: {
   status: Status;
   debug: boolean;
   onDebug: (next: boolean) => void;
+  onCopy: (text: string) => void;
 }): ReactElement {
   const [filter, setFilter] = useState("");
   const { status } = props;
@@ -1437,28 +1654,15 @@ function Diagnostics(props: {
         "div",
         null,
         h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
+        h("p", { id: "mss-debug-desc", className: "mss-hint" }, t.debugDesc),
       ),
-      h(
-        "div",
-        { className: "mss-switch-row" },
-        h("span", { className: "mss-muted", "aria-hidden": "true" }, props.debug ? t.on : t.off),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "mss-switch",
-            role: "switch",
-            "aria-checked": props.debug,
-            "aria-label": t.debugMode,
-            onClick: () => props.onDebug(!props.debug),
-          },
-          h("span", { className: "mss-switch-knob", "aria-hidden": "true" }),
-        ),
-      ),
+      h(Switch, {
+        label: t.debugMode,
+        checked: props.debug,
+        describedBy: "mss-debug-desc",
+        onChange: props.onDebug,
+      }),
     ),
-    status.lastError
-      ? h("div", { className: "mss-banner mss-banner-error", role: "alert" }, localizeEvent(status.lastError))
-      : null,
     props.debug
       ? h(
           "div",
@@ -1478,21 +1682,32 @@ function Diagnostics(props: {
                 ? "—"
                 : `${telemetry.lastRestoreDurationMs.toLocaleString(locale, { maximumFractionDigits: 1 })} ms`,
             ),
-            field(t.restored, String(telemetry.lastRestoreRestored)),
-            field(t.restoreFailures, String(telemetry.lastRestoreFailures)),
+            field(t.restored, telemetry.lastRestoreRestored.toLocaleString(locale)),
+            field(t.restoreFailures, telemetry.lastRestoreFailures.toLocaleString(locale)),
+            field(
+              t.sampleInterval,
+              telemetry.sampleIntervalMs === null
+                ? "—"
+                : `${telemetry.sampleIntervalMs.toLocaleString(locale)} ms`,
+            ),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(
             "div",
             { className: "mss-fields" },
             field(t.started, time(status.helper.startedAt)),
+            field(t.rootPid, status.spotify.rootPid?.toLocaleString(locale) ?? "—"),
+            field(
+              t.manualRange,
+              `${status.config.policy.minMB.toLocaleString(locale)}–${status.config.policy.maxMB.toLocaleString(locale)} MB`,
+            ),
             field(t.windowState, windowLabel(status.spotify.windowState)),
-            field(t.hiddenFor, `${status.spotify.hiddenSeconds} s`),
+            field(t.hiddenFor, `${status.spotify.hiddenSeconds.toLocaleString(locale)} s`),
             field(
               t.clientFocus,
               status.spotify.clientStateAgeSeconds === null
                 ? "—"
-                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds}s`,
+                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds.toLocaleString(locale)}s`,
             ),
             field(t.lastRestore, time(telemetry.lastRestoreAt)),
             field(
@@ -1501,7 +1716,7 @@ function Diagnostics(props: {
             ),
             field(t.pressure, pressure),
             status.spotify.windowStateReason
-              ? field(t.reason, status.spotify.windowStateReason)
+              ? field(t.reason, reasonLabel(status.spotify.windowStateReason))
               : null,
           ),
           h("h3", { className: "mss-h3" }, t.showProcesses),
@@ -1515,21 +1730,28 @@ function Diagnostics(props: {
               type: "search",
               placeholder: t.filterPlaceholder,
               value: filter,
+              "aria-describedby": "mss-debug-showing",
               onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
             }),
             h(
               "span",
-              { className: "mss-muted mss-num" },
+              { id: "mss-debug-showing", className: "mss-muted mss-num", role: "status", "aria-live": "polite" },
               fmt(t.showing, { shown: shown.length, total: status.memory.targets.length }),
             ),
           ),
           shown.length
             ? h(
                 "div",
-                { className: "mss-table-wrap" },
+                {
+                  className: "mss-table-wrap",
+                  role: "region",
+                  "aria-label": t.showProcesses,
+                  tabIndex: 0,
+                },
                 h(
                   "table",
                   { className: "mss-table" },
+                  h("caption", { className: "mss-sr-only" }, t.showProcesses),
                   h(
                     "thead",
                     null,
@@ -1537,7 +1759,7 @@ function Diagnostics(props: {
                       "tr",
                       null,
                       h("th", { scope: "col" }, t.roleColumn),
-                      h("th", { scope: "col" }, "PID"),
+                      h("th", { scope: "col", className: "mss-num" }, t.pidColumn),
                       h("th", { scope: "col", className: "mss-num" }, t.memoryColumn),
                       h("th", { scope: "col", className: "mss-num" }, t.limitColumn),
                       h("th", { scope: "col" }, t.stateColumn),
@@ -1586,7 +1808,7 @@ function Diagnostics(props: {
                   h(
                     "div",
                     { className: "mss-event", key: `${event.time}-${index}` },
-                    h("span", { className: `mss-event-level mss-event-level-${event.level}` }, event.level),
+                    h("span", { className: `mss-event-level mss-event-level-${event.level}` }, levelLabel(event.level)),
                     h("span", { className: "mss-muted mss-num" }, time(event.time)),
                     h("span", null, localizeEvent(event.message)),
                   ),
@@ -1608,7 +1830,7 @@ function Diagnostics(props: {
               {
                 type: "button",
                 className: "mss-btn",
-                onClick: () => copyText(JSON.stringify(status, null, 2)),
+                onClick: () => props.onCopy(JSON.stringify(status, null, 2)),
               },
               t.copyStatus,
             ),
@@ -1618,7 +1840,7 @@ function Diagnostics(props: {
                 type: "button",
                 className: "mss-btn",
                 onClick: () =>
-                  copyText(
+                  props.onCopy(
                     status.recentEvents
                       .map((e) => `${e.time} [${e.level}] ${e.message}`)
                       .join("\n"),
@@ -1627,6 +1849,7 @@ function Diagnostics(props: {
               t.copyEvents,
             ),
           ),
+          h("p", { className: "mss-hint" }, t.debugPrivacy),
         )
       : null,
   );
@@ -1639,20 +1862,42 @@ function WarningDialog(props: {
 }): ReactElement {
   const [seconds, setSeconds] = useState(5);
   const [remember, setRemember] = useState(false);
+  const dialogRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     const update = (): void =>
       setSeconds(Math.max(0, Math.ceil((props.warning.readyAt - performance.now()) / 1000)));
     update();
     const timer = window.setInterval(update, 250);
     function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape") props.onCancel();
+      if (event.key === "Escape") {
+        props.onCancel();
+        return;
+      }
+      if (event.key !== "Tab" || !dialogRef.current) return;
+      const focusable = [
+        ...dialogRef.current.querySelectorAll<HTMLElement>("button, input"),
+      ];
+      if (!focusable.length) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
+      opener?.focus?.();
     };
-  }, [props.warning.readyAt]);
+    // Mount-only: opener capture and focus restore belong to this opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const ready = seconds === 0;
   return h(
     "div",
@@ -1664,6 +1909,10 @@ function WarningDialog(props: {
         role: "alertdialog",
         "aria-modal": "true",
         "aria-labelledby": "mss-warning-title",
+        "aria-describedby": "mss-warning-body",
+        ref: (node: HTMLElement | null) => {
+          dialogRef.current = node;
+        },
         onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
       },
       h(
@@ -1673,10 +1922,16 @@ function WarningDialog(props: {
       ),
       h(
         "p",
-        { "aria-live": "polite" },
+        { id: "mss-warning-body" },
         `${fmt(t.lowLimitWarning, { capMB: props.warning.capMB, defaultMB: props.warning.defaultMB })} ${
           ready ? t.lowLimitReady : fmt(t.lowLimitWait, { countdown: countValue(seconds) })
         }`,
+      ),
+      // Announce only the flip to ready, not every countdown second.
+      h(
+        "span",
+        { className: "mss-sr-only", role: "status", "aria-live": "polite" },
+        ready ? t.lowLimitReady : "",
       ),
       h(
         "label",
@@ -1696,9 +1951,11 @@ function WarningDialog(props: {
           "button",
           {
             type: "button",
-            className: "mss-btn mss-btn-danger",
-            disabled: !ready,
-            onClick: () => props.onConfirm(remember),
+            className: `mss-btn mss-btn-danger${ready ? "" : " mss-disabled"}`,
+            "aria-disabled": !ready || undefined,
+            onClick: () => {
+              if (ready) props.onConfirm(remember);
+            },
           },
           ready ? t.confirmLowLimit : fmt(t.waitBeforeApply, { seconds }),
         ),
