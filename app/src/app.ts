@@ -318,6 +318,7 @@ export function App(): ReactElement {
   const [errorDetail, setErrorDetail] = useState("");
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [manualInvalid, setManualInvalid] = useState<Record<string, boolean>>({});
@@ -333,11 +334,11 @@ export function App(): ReactElement {
   const [screen, setScreen] = useState<Screen>("overview");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateMessage, setUpdateMessage] = useState("");
   const [dismissedUpdate, setDismissedUpdate] = useState(() => stored("mss.dismissedUpdate"));
   const [autoUpdateCheck, setAutoUpdateCheck] = useState(() => stored("mss.updateCheck") !== "0");
   const [debug, setDebug] = useState<boolean>(() => stored("mss.debugMode") === "1");
   const everConnected = useRef(false);
+  const wasLost = useRef(false);
   const origins = useRef(new Map<string, string>());
   const [menu, setMenu] = useState<{ anchor: MenuAnchor; target: Target | null; role: Role } | null>(null);
   const [limitMenu, setLimitMenu] = useState<{ anchor: MenuAnchor; role: Role; tag?: string | undefined; pid: number; custom: boolean } | null>(null);
@@ -427,6 +428,8 @@ export function App(): ReactElement {
           lastSignature.current = signature;
           setStatus(data);
         }
+        if (wasLost.current) announce(t.reconnected);
+        wasLost.current = false;
         everConnected.current = true;
         failures = 0;
         setConnection("online");
@@ -436,7 +439,7 @@ export function App(): ReactElement {
         failures += 1;
         setErrorDetail(err instanceof Error ? err.message : String(err));
         if (err instanceof ApiError && err.kind === "incompatible") setConnection("incompatible");
-        else if (everConnected.current) setConnection("lost");
+        else if (everConnected.current) { if (failures >= 2) wasLost.current = true; setConnection("lost"); }
         else setConnection("missing");
       }
     }
@@ -484,9 +487,13 @@ export function App(): ReactElement {
     };
   }, []);
 
+  function announce(text: string, error = false): void {
+    if (!notify(text, error)) setMessage({ text, error });
+  }
+
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
     const ok = await copyText(text);
-    notify(ok ? success : t.copyFailed, !ok);
+    announce(ok ? success : t.copyFailed, !ok);
   }
 
   function cachedUpdate(installed: string): { update: UpdateInfo | null; fresh: boolean } | null {
@@ -516,15 +523,14 @@ export function App(): ReactElement {
       return;
     }
     setCheckingUpdate(true);
-    if (manual) setUpdateMessage("");
     try {
       const found = await fetchLatestUpdate(installed, status.helper.architecture);
       setUpdate(found);
       store("mss.updateCache", JSON.stringify({ at: Date.now(), installed, update: found }));
-      if (!found && manual) setUpdateMessage(fmt(t.upToDate, { version: installed }));
+      if (manual) announce(found ? `${t.updateTitle}: v${found.version}.` : fmt(t.upToDate, { version: installed }));
     } catch {
       if (cached) setUpdate(cached.update);
-      if (manual) setUpdateMessage(t.updateCheckFailed);
+      if (manual) announce(t.updateCheckFailed, true);
     } finally {
       setCheckingUpdate(false);
     }
@@ -535,10 +541,11 @@ export function App(): ReactElement {
     if (installedVersion) void checkUpdate(false);
   }, [installedVersion, autoUpdateCheck]);
 
-  async function persist(next: Config): Promise<boolean> {
-    if (!status) return false;
+  async function persist(next: Config, label = t.saving): Promise<boolean> {
+    if (!status || busy) return false;
     const previous = status.config;
     setSaving(true);
+    setActivity(label);
     setMessage(null);
     const setConfig = (config: Config): void =>
       setStatus((current) => (current ? { ...current, config } : current));
@@ -546,6 +553,10 @@ export function App(): ReactElement {
     try {
       const saved = await saveConfig(next);
       setConfig(saved);
+      if (label === t.saving) {
+        setActivity(t.saved);
+        setTimeout(() => setActivity((current) => current === t.saved ? "" : current), 1200);
+      }
       return true;
     } catch (err) {
       setConfig(previous);
@@ -553,6 +564,7 @@ export function App(): ReactElement {
       return false;
     } finally {
       setSaving(false);
+      setActivity((current) => current === t.saved ? current : "");
     }
   }
 
@@ -560,7 +572,8 @@ export function App(): ReactElement {
     if (!config || saving || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
     setMessage(null);
-    if (await persist({ ...config, enabled }) && enabled) notify(t.activated);
+    if (await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating))
+      announce(enabled ? t.activated : t.deactivated);
   }
 
   function setTrigger(key: TriggerKey, value: boolean): void {
@@ -573,18 +586,22 @@ export function App(): ReactElement {
   async function runAction(
     action: () => Promise<Status>,
     done: (updated: Status) => string,
+    label = t.saving,
   ): Promise<void> {
+    if (busy || saving) return;
     setBusy(true);
+    setActivity(label);
     setMessage(null);
     try {
       const updated = await action();
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      notify(done(updated));
+      announce(done(updated));
     } catch (err) {
-      notify(errorText(err), true);
+      setMessage({ text: errorText(err), error: true });
     } finally {
       setBusy(false);
+      setActivity("");
     }
   }
 
@@ -629,10 +646,6 @@ export function App(): ReactElement {
     const capMB = Number(value);
     if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
       setInvalid(key, true);
-      setMessage({
-        text: fmt(t.limitRange, { min: config.policy.minMB, max: config.policy.maxMB }),
-        error: true,
-      });
       return false;
     }
     setInvalid(key, false);
@@ -656,6 +669,7 @@ export function App(): ReactElement {
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
     connection,
+    activity,
     enabled: status?.config.enabled,
     onEnable: () => {
       void setMode(true);
@@ -739,6 +753,7 @@ export function App(): ReactElement {
     { className: "mss-page" },
     header,
     status.lastError ? banner(localizeEvent(status.lastError), "error") : null,
+    message ? banner(message.text, message.error ? "error" : "") : null,
     connection === "lost" ? banner(t.connectionLost, "warn") : null,
     connection === "incompatible"
       ? banner(`${t.incompatibleTitle}. ${t.incompatibleBody}`, "warn", "alert")
@@ -891,7 +906,6 @@ export function App(): ReactElement {
           ),
           roles.map((entry) => h(RoleRow, { key: entry.role, ...roleProps(entry) })),
         ),
-    message ? banner(message.text, message.error ? "error" : "") : null,
           )
       : null,
     effectiveScreen === "settings"
@@ -899,12 +913,11 @@ export function App(): ReactElement {
     h(Settings, {
       config,
       saving,
-      disabled: saving || connection !== "online" || !config.enabled,
+      disabled: saving || busy || connection !== "online" || !config.enabled,
       onTrigger: setTrigger,
       onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) =>
         void persist({ ...config, [key]: value }),
     }),
-    message ? banner(message.text, message.error ? "error" : "") : null,
           h(
       "details",
       { className: "mss-fineprint" },
@@ -916,7 +929,6 @@ export function App(): ReactElement {
       version: status.helper.version,
       update,
       checking: checkingUpdate,
-      message: updateMessage,
       onCheck: () => void checkUpdate(true),
       onOpenUpdate: () => { setScreen("update"); focusSoon("mss-tab-update"); },
       onCopy: copyDiag,
@@ -1085,7 +1097,7 @@ export function App(): ReactElement {
                 h("button", { key: label, role: "menuitem", tabIndex: -1,
                   className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
                   "aria-disabled": !editable || undefined,
-                  onClick: () => { if (!editable) return; void runAction(action, () => t.trimDone); closeMenu(); } }, label)),
+                  onClick: () => { if (!editable) return; void runAction(action, () => t.trimDone, t.trimming); closeMenu(); } }, label)),
             menu.target
               ? h("button", { role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
@@ -1246,16 +1258,19 @@ const NAV: { screen: Screen; label: string }[] = [
 
 function Header(props: {
   connection: Connection;
+  activity?: string;
   enabled?: boolean | undefined;
   onEnable: () => void;
   screen: Screen;
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
 }): ReactElement {
-  const label = props.connection === "online" && props.enabled === false
+  const label = props.activity && props.connection === "online"
+    ? props.activity
+    : props.connection === "online" && props.enabled === false
     ? t.disabled
     : { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
-  const tone = label === t.disabled ? "disabled" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
+  const tone = props.activity === t.saved ? "saved" : props.activity && props.connection === "online" ? "busy" : label === t.disabled ? "disabled" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
     "header",
     { className: "mss-header" },
@@ -1319,7 +1334,9 @@ function Header(props: {
                 "aria-label": tone === "disabled" ? `${t.disabled}. ${t.enableAction}` : undefined,
                 onClick: tone === "disabled" ? props.onEnable : undefined,
               },
-              h("span", { className: "mss-dot", "aria-hidden": "true" }),
+              tone === "busy"
+                ? h("span", { className: "mss-spinner mss-spinner-small", "aria-hidden": "true" })
+                : h("span", { className: "mss-dot", "aria-hidden": "true" }),
               label,
             )
           : null,
@@ -1414,7 +1431,6 @@ function About(props: {
   version: string;
   update: UpdateInfo | null;
   checking: boolean;
-  message: string;
   autoCheck: boolean;
   onAutoCheck: (next: boolean) => void;
   onCheck: () => void;
@@ -1501,7 +1517,6 @@ function About(props: {
         ),
       ),
     ),
-    props.message ? banner(props.message) : null,
   );
 }
 
@@ -1769,11 +1784,6 @@ function Settings(props: {
       "div",
       { className: "mss-section-head" },
       h("h2", { id: "mss-settings-title", className: "mss-sr-only" }, t.settingsTitle),
-      h(
-        "span",
-        { className: "mss-muted", role: "status" },
-        props.saving ? t.saving : "",
-      ),
     ),
     h(
       SettingRow,
