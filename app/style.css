@@ -298,7 +298,7 @@
 .mss-process-head,
 .mss-process {
   display: grid;
-  grid-template-columns: minmax(144px, 1fr) 88px 96px 248px 28px;
+  grid-template-columns: minmax(144px, 1fr) 88px 96px 248px 32px;
   grid-template-areas: "name resident state limit chevron";
   align-items: center;
   gap: 8px 16px;
@@ -424,7 +424,7 @@
 .mss-menu-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
 .mss-menu-backdrop { position: fixed; inset: 0; z-index: 40; }
 .mss-menu {
-  position: fixed; min-width: 208px; padding: 4px; border: 1px solid var(--mss-border);
+  position: fixed; width: 208px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--mss-border);
   border-radius: 8px; background: #282828; box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
 }
 .mss-menu-head { padding: 8px 12px 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
@@ -744,7 +744,7 @@
 @media (max-width: 725px) {
   .mss-role-head, .mss-process-head { display: none; }
   .mss-role-row, .mss-process {
-    grid-template-columns: minmax(0, 1fr) auto 28px;
+    grid-template-columns: minmax(0, 1fr) auto 32px;
     grid-template-areas:
       "name resident chevron"
       "state limit limit";
