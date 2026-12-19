@@ -150,7 +150,7 @@
     <!-- On a true uninstall (never during a MajorUpgrade, where the old product's removal shares
          the folder with the new install) force-remove the Custom App folder, whose path is fixed,
          so stray runtime files cannot leave it behind. The program folder is not force-removed:
-         INSTALLFOLDER is user-chosen, so a recursive delete there could erase unrelated files;
+         a recursive delete there could erase unrelated files the user dropped in;
          the MSI removes the tracked files and any stray file keeps the folder. -->
     <SetProperty Id="RemoveCustomAppFolder"
                  Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[CUSTOMAPPFOLDER].&quot;"
