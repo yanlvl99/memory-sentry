@@ -61,6 +61,11 @@ test("legacy server payload decodes as role cap and flags legacy", () => {
   delete mixed.memory.targets[0]!["roleManualCapMB"];
   delete mixed.memory.targets[0]!["tagManualCapMB"];
   assert.equal(decodeStatus(mixed).legacyServer, true);
+  const empty = JSON.parse(JSON.stringify(fixture("status.json"))) as {
+    memory: { targets: unknown[] };
+  };
+  empty.memory.targets = [];
+  assert.equal(decodeStatus(empty).legacyServer, true);
 });
 
 test("config fixture decodes", () => {

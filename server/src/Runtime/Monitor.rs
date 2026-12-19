@@ -317,7 +317,11 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, P
     };
     let (root_pid, root_creation) = (root.info.id.pid, root.info.id.creation_time);
     let ids = memleash::descendant_pids(
-        state.processes.iter().map(|p| (p.info.id.pid, p.info.parent_pid)),
+        state
+            .processes
+            .iter()
+            .filter(|p| p.info.id.creation_time >= root_creation)
+            .map(|p| (p.info.id.pid, p.info.parent_pid)),
         root_pid,
     );
     state
@@ -568,14 +572,6 @@ pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<()
     }
     if !snapshot_fresh(state, now_ms()) {
         return Err("Process list is stale; try again.".to_string());
-    }
-    // The tree root must be in the fresh snapshot, not a stale pid.
-    if !state
-        .processes
-        .iter()
-        .any(|p| Some(p.info.id.pid) == state.root_pid && p.is_main)
-    {
-        return Err("Spotify is not running.".to_string());
     }
     let targets: Vec<episode::ProcessId> = descendants(state)
         .iter()

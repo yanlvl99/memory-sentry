@@ -1200,6 +1200,13 @@ accept_snapshot(&mut state, Vec::new(), now);
             row(11, 10, "spotify.exe --type=renderer"),
             row(12, 99, "spotify.exe --type=utility"),
         ];
+        // Orphan of a previous root incarnation and its later child stay out.
+        let mut orphan = row(4, 1, "spotify.exe --type=renderer");
+        orphan.info.id.creation_time = 50;
+        let mut orphan_child = row(5, 4, "spotify.exe --type=utility");
+        orphan_child.info.id.creation_time = 150;
+        state.processes.push(orphan);
+        state.processes.push(orphan_child);
         state.root_pid = Some(1);
         let targets: Vec<(u32, ProcessRole)> =
             descendants(&state).iter().map(|(p, role)| (p.info.id.pid, *role)).collect();
@@ -1539,14 +1546,16 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
             r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
             r#"{"action":"trimRole","identity":"Renderer"}"#,
+            r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
             r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
             r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
             r##"{"action":"setManualCap","role":"Renderer","\u0074ag":"#7","capMB":4}"##,
             r#"{"action":"setManualCap","identity":"Renderer","identity":"Main","capMB":4}"#,
             r#"{"action":"setManualCap","role":"Renderer","identity":"Main","capMB":4}"#,
         ] {
-            let (status, _, _) = api_action(&mut state, body);
+            let (status, _, payload) = api_action(&mut state, body);
             assert_eq!(status, 400, "{body}");
+            assert!(payload.contains("Invalid request."), "{body}: {payload}");
         }
         assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
         let (status, _, _) = api_action(&mut state, r##"{"action":"clearManualCap","role":"Renderer","tag":"#7"}"##);
@@ -1574,7 +1583,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(refused.unwrap_err(), "Memory Sentry is off.");
         state.settings.enabled = true;
         state.shutdown_requested = true;
-        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_err());
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert_eq!(refused.unwrap_err(), "Memory Sentry is off.");
         state.shutdown_requested = false;
         state.processes[0].is_main = false;
         let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
