@@ -48,12 +48,18 @@ it comes from ("Automatic", "From role", or "Manual" plus the MB); clicking open
 the inherited choice and "Custom limit", which reveals the number field and Apply in the same menu.
 Which limit wins, and what a manual trim does, is in [SERVER.md](SERVER.md#current-behavior).
 Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
-in the right-click / ⋯ menu. Menus open at the click or trigger, flip to the other side near an edge,
-and are measured after rendering against the page and viewport with an 8 px margin (including on
-resize and when the limit menu expands), because the host can offset fixed positioning. Scrolling
-outside a menu closes it. Trim items
-are disabled while Memory Sentry is off, busy or offline; copying the PID stays available. Tags are plain mono text (`#7`, `ext`, `network`), not
-pills, because pills are controls here. A capped process shows no state text, and there is no
+in the right-click / ⋯ menu. Hovering or focusing a composition-bar segment shows that process
+(role and tag, resident MB and share, CPU, configured limit and state) in a tooltip; right-clicking
+the segment, or pressing ContextMenu / Shift+F10 on it, opens the same process menu, whose head
+shows the process (or, for a role menu, the whole role) resident MB and CPU — "—" for CPU until
+every summed process has a sample. Tooltip and menu values follow the status refresh while they
+stay open. Menus open at the click
+or trigger, flip to the other side near an edge, and are measured after rendering against the page
+and viewport with an 8 px margin (including when the limit menu expands), because the host can
+offset fixed positioning. Scrolling or resizing closes menus and the tooltip; scrolling inside a
+menu does not. Trim items are disabled while Memory Sentry is off, busy or offline; copying the PID stays available. Tags are plain mono text (`#7`, `ext`, `network`), not
+pills, because pills are controls here. In the role rows a capped process shows no state text
+(the segment tooltip is the one place that always names the state), and there is no
 over-limit state: the Windows cap does not allow a process above its limit. "Not applied" is a
 warning only when the selected background state should be capped right now; while disabled or in the
 foreground the configured limit is shown without repeating the state on every row.
@@ -78,6 +84,7 @@ downloads or installs by itself.
 | Type | 12/16, 14/20, 20/28, 24/32, 28/36 total | Fluent 2 type ramp; Spotify text at 14, titles 20-24. No 13 px |
 | Page | 920 px content, 968 px max-width incl. 24 px inline padding | Spotify content inset |
 | Controls | 32 px fields/chips/segmented, 36 px buttons | Fluent/Primer/Carbon field height; Spotify pill button |
+| Mode segmented | Equal halves, 2 px padding/gap, white thumb `(100% - 6px) / 2` sliding `100% + 2px` in 160 ms (transform only, labels always bold so the track never resizes; reduced motion removes the transition) | Same 160 ms as the switch knob |
 | Rows | 45 px role pitch, 49 px detail pitch, 33 px table header, 44 px About | Desktop data-table density |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch | Fluent radius ramp; Spotify pills and 8 px cards |
@@ -89,6 +96,7 @@ downloads or installs by itself.
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav; green is state/brand in the host, not navigation |
 | Limit button / menu | 220x36 px button in the 220 px limit column; 264 px menu, 40 px choices, 16 px check slot, 76 px field | Primer action-menu geometry; fits "Limite personalizado" plus value |
 | Detail rows | 49 px pitch (48 + 1 hairline), breadcrumb 32 px, title 24/32 | 36 px button centres at (48-36)/2 = 6 px |
+| Segment tooltip | 264 px wide (inner 238 = 264 − 24 padding − 2 border), 12 px padding, title + 3 rows of 20 px (114 px tall with borders); 8 px gap from the segment, clamped to the page with 8 px margins, below the segment when its top is under 130 px (114 + 8 gap + 8 margin) | Same surface radius/shadow as menus; widest row "Limite" + 16 gap + "256 MB · Não aplicado" fits the 238 px inner width at 14 px |
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Octicons mark-github |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings |
 
@@ -102,8 +110,12 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
 ## Accessibility
 
 - Targets are at least 32 px tall, except the switch (40x24, isolated), the slider (24) and the
-  composition segments (24 tall; the role row below is the same action at 44). Focus is a visible
+  composition segments (24 tall; the role row below opens the same page at 44). Focus is a visible
   2 px outline, inset inside menus and scroll areas so it is never clipped.
+- The composition bar is one Tab stop with roving tabindex (ArrowLeft/Right/Home/End between
+  segments); focusing a segment shows its tooltip, described by `aria-describedby`, Escape
+  dismisses it, and ContextMenu / Shift+F10 opens the process menu (`aria-haspopup`/`aria-expanded`
+  on the segment).
 - Tabs are an APG tablist (roving tabindex, arrow/Home/End). The mode switch and the limit menu
   choices are radiogroups with roving tabindex and arrow keys; trigger chips are checkboxes, and the
   last active one is `aria-disabled` rather than `disabled`. Menu buttons carry `aria-expanded`.
