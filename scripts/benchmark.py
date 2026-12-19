@@ -23,7 +23,6 @@ CACHES = ("warm", "cold")
 SCENARIOS = (
     "paused-minimized", "playing-minimized", "playing-visible-unfocused",
     "return-to-focus", "memory-pressure", "track-skip", "soak",
-    "floor-sweep",
 )
 PHASES = ("baseline", "episode", "return", "washout")
 EVENTS = ("", "trim", "cap", "trim-and-cap", "release", "residual-cap",
@@ -57,10 +56,10 @@ def plan(blocks, seed, scenarios, caches):
     cells = [(s, c) for s in scenarios for c in caches]
     rows = []
     for block in range(1, blocks + 1):
+        order = orders[(block - 1) % len(orders)]
         rotated = cells[block % len(cells):] + cells[:block % len(cells)]
-        for cell_index, (scenario, cache) in enumerate(rotated):
-            order = orders[(block - 1 + cell_index) % len(orders)]
-            for sequence, arm in enumerate(order, 1):
+        for sequence, arm in enumerate(order, 1):
+            for scenario, cache in rotated:
                 rows.append({
                     "scenario": scenario, "cache": cache, "block": block,
                     "sequence": sequence, "arm": arm,
@@ -81,7 +80,7 @@ def read_rows(path):
         if None in row or row.get(None):
             raise ValueError(f"line {number}: extra fields")
         sample_key = (row["run_id"], row["tick"], row["pid"],
-                      row["creation_time"], row["phase"], row["event"])
+                      row["creation_time"])
         if row["pid"] and sample_key in seen_samples:
             raise ValueError(f"line {number}: duplicate sample {sample_key}")
         seen_samples.add(sample_key)
@@ -107,6 +106,8 @@ def read_rows(path):
             fail("pressure must be normal, scarce or empty")
         if bool(row["sweep_role"]) != bool(row["sweep_level_mb"]):
             fail("sweep_role and sweep_level_mb come together")
+        if row["sweep_role"] and row["arm"] != "C":
+            fail("floor sweep runs on arm C only")
         if row["phase"] == "episode" and row["process_name"] == "Spotify" \
                 and row["capped"] not in ("0", "1"):
             fail("Spotify episode sample needs known capped state; "
@@ -249,7 +250,7 @@ def run_metrics(rows):
                 role_ticks[row["tick"]] += float(row["private_ws_mb"])
         run["sweep_role_ws_mb"] = (statistics.median(role_ticks.values())
                                    if role_ticks and complete_ticks else None)
-        stamps = [float(r["timestamp_ms"]) for r in samples
+        stamps = [float(r["timestamp_ms"]) for r in spotify
                   if r["timestamp_ms"]]
         window = (max(stamps) - min(stamps)) / 60000 if len(stamps) >= 2 else 0
         run["episode_minutes"] = window or None
@@ -344,9 +345,19 @@ def analyze(rows, synthetic=False):
                 sweep[key][metric].append(run[metric])
         sweep[key]["residual_caps"].append(run["residual_caps"])
         sweep[key]["audio_glitches"].append(run["audio_glitches"])
+        sweep[key]["returns"].append(run["returns"])
     sweep_incomplete = [
         {"sweep": "|".join(key), "repetitions": count, "required": 3}
         for key, count in sorted(sweep_counts.items()) if count < 3]
+    for run in live.values():
+        if run["sweep_role"] and (run["returns"] == 0 or any(
+                run[m] is None for m in
+                ("private_ws_mb", "sweep_role_ws_mb",
+                 "induced_cpu_s_per_min", "release_latency_ms"))):
+            sweep_incomplete.append({
+                "sweep_run": run["sweep_role"],
+                "level": run["sweep_level_mb"],
+                "missing": "metric or return"})
 
     for run in live.values():
         if run["arm"] in ("B", "C") and not run["sweep_role"] \
@@ -436,16 +447,21 @@ def main(argv=None):
                 if reader.fieldnames != COLUMNS:
                     raise ValueError("header must match the benchmark schema")
                 rows = list(reader)
-            status = json.loads(Path(args.status_json).read_text("utf-8"))
-            targets = {str(t["pid"]): t
-                       for t in status["memory"]["targets"]}
+            try:
+                status = json.loads(Path(args.status_json).read_text("utf-8"))
+                targets = {(str(t["pid"]), str(t["creation"])): t
+                           for t in status["memory"]["targets"]}
+            except (KeyError, TypeError, json.JSONDecodeError) as error:
+                raise ValueError(f"malformed status payload: {error}")
+            if not any(r["run_id"] == args.run_id for r in rows):
+                raise ValueError(f"run_id {args.run_id} not in CSV")
             pressure = status["memory"]["pressureLevel"]
             for row in rows:
                 if row["run_id"] != args.run_id:
                     continue
                 row["pressure"] = ("scarce" if pressure == "scarce"
                                    else "normal")
-                target = targets.get(row["pid"])
+                target = targets.get((row["pid"], row["creation_time"]))
                 if target and row["process_name"] == "Spotify":
                     row["role"] = target["role"]
                     row["tag"] = target.get("subLabel") or ""

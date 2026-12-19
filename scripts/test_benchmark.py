@@ -60,9 +60,6 @@ class BenchmarkTest(unittest.TestCase):
             read_rows(path)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class GuardrailTest(unittest.TestCase):
     def test_guardrails_and_server_cpu_are_counted(self):
@@ -95,3 +92,16 @@ class GuardrailTest(unittest.TestCase):
         result = analyze(rows + clone)
         self.assertTrue(any("duplicate_arm" in item
                             for item in result["incomplete"]))
+
+
+class CollectorSchemaTest(unittest.TestCase):
+    def test_collector_header_matches_schema(self):
+        import re
+        from benchmark import COLUMNS
+        text = (Path(__file__).parent / "benchmark-collect.ps1").read_text()
+        header = re.search(r"\$columns = '([^']+)'", text).group(1)
+        self.assertEqual(header.split(","), COLUMNS)
+
+
+if __name__ == "__main__":
+    unittest.main()
