@@ -581,7 +581,7 @@ export function App(): ReactElement {
           h(
             "button",
             { type: "button", className: "mss-link-btn", onClick: () => setScreen("update") },
-            t.viewRelease,
+            t.updateAvailable,
           ),
         )
       : null,
@@ -763,6 +763,7 @@ export function App(): ReactElement {
       message: updateMessage,
       onCheck: () => void checkUpdate(true),
       onOpenUpdate: () => setScreen("update"),
+      onCopy: copyDiag,
       autoCheck: autoUpdateCheck,
       onAutoCheck: (next: boolean) => {
         setAutoUpdateCheck(next);
@@ -1012,7 +1013,6 @@ function BrandMark(): ReactElement {
       height: 32,
       viewBox: "0 0 32 32",
       "aria-hidden": "true",
-      focusable: "false",
     },
     h("rect", { width: 32, height: 32, rx: 7, fill: "#252525" }),
     segments.map(([x, width, fill]) =>
@@ -1208,7 +1208,8 @@ function UpdateScreen(props: {
     { className: "mss-update", "aria-labelledby": "mss-update-title" },
     h(
       "div",
-      { className: "mss-update-head" },
+      { className: "mss-up-head" },
+      h(BrandMark, null),
       h(
         "div",
         null,
@@ -1220,8 +1221,9 @@ function UpdateScreen(props: {
         h(
           "div",
           { className: "mss-hint mss-num" },
-          fmt(t.updateBody, { current: props.current }) + (published ? ` · ${published}` : ""),
+          `v${props.current} → v${update.version}` + (published ? ` · ${published}` : ""),
         ),
+        h("div", { className: "mss-hint" }, t.updateBody),
       ),
     ),
     update.notes.length
@@ -1262,7 +1264,7 @@ function UpdateScreen(props: {
         h(Icon, { name: "link-external" }),
         t.viewRelease,
       ),
-      h("button", { type: "button", className: "mss-btn", onClick: props.onLater }, t.updateLater),
+      h("button", { type: "button", className: "mss-link-btn", onClick: props.onLater }, t.updateLater),
     ),
   );
 }
@@ -1276,6 +1278,7 @@ function About(props: {
   onAutoCheck: (next: boolean) => void;
   onCheck: () => void;
   onOpenUpdate: () => void;
+  onCopy: () => void;
 }): ReactElement {
   const row = (label: string, value: ReactElement | string): ReactElement =>
     h(
@@ -1349,16 +1352,21 @@ function About(props: {
       row(
         t.contact,
         h(
-          "a",
-          {
-            className: "mss-about-link",
-            href: ISSUES_URL,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
-          },
-          h(Icon, { name: "link-external" }),
-          t.issues,
+          "span",
+          { className: "mss-sup" },
+          h(CopyDiagnosticButton, { onCopy: props.onCopy }),
+          h(
+            "a",
+            {
+              className: "mss-about-link",
+              href: ISSUES_URL,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              "aria-label": extLabel(`${t.contact}: ${t.issues}`),
+            },
+            h(Icon, { name: "link-external" }),
+            t.issues,
+          ),
         ),
       ),
     ),
