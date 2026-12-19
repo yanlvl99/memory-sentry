@@ -1,26 +1,162 @@
-# Benchmark protocol
+# Benchmark and floor-calibration protocol
 
-The aim is to determine whether lower resident memory is worth any extra interaction delay. Do not compare runs taken under different workloads.
+Status: **pilot protocol, pre-registered before any pilot run.** No number in
+this document is a result. Role floors in `docs/SERVER.md#current-behavior`
+are provisional starting points; this protocol is how they stop being
+provisional. Changing this protocol after seeing results creates a new
+protocol version, with the reason recorded, and earlier runs stay published
+as they were.
 
-## Repeatable A/B test
+## What is ours to measure
 
-1. Start Spotify and keep the same game, browser tabs, and background apps open throughout the test.
-2. Record whether the dashboard is enabled, the selected triggers and background delay, any manual role/tag limits, and whether the automatic update check is on. Enable **Debug mode** to capture per-process CPU estimates and applied limits.
-3. Minimize Spotify for the selected delay plus at least 60 seconds, then restore it to the foreground. Measure from window focus until the first successful click/keyboard action. Record whether playback continued, whether the UI reloaded, whether the same page/view and state returned, and whether a temporary black screen appeared during restore. Repeat five times on each test PC.
-4. Repeat with another workload and again after a fresh Spotify start. Do not change code or settings between comparable samples.
-5. Compare the medians from step 3 across runs. Record any manual trim separately: it trims resident pages only and applies no cap, so it is not comparable to a capped episode.
+Working set, standby, compression and pagefile behavior belong to Windows.
+The product is responsible for its decisions and their cost:
 
-## Interpreting metrics
+- actions per background episode (trim/cap/release, retries, errors);
+- attributable resident memory: paired difference in the tree's private
+  working set against the no-tool arm in the same scenario;
+- induced CPU and page faults (Spotify tree + Memory Compression + the
+  Memory Sentry server itself), paired against the same control;
+- return to focus: release latency and residual caps after the return;
+- audio continuity and track-skip latency while playing;
+- server overhead while it exists.
 
-- **Working set:** pages currently resident in physical memory for a process. Summing process working sets may double-count shared pages. A falling working set does not mean the pages were freed or decommitted.
-- **Private working set:** private pages currently resident in physical RAM. This differs from private committed bytes and is shown by the dashboard when Windows provides the counter.
-- **Commit size:** committed virtual memory. Trimming the working set should not reduce it; if it falls, something else changed. Commit size also says nothing about pagefile I/O — measure that with Windows performance counters if you need it.
-- **Trimmed pages** can stay cached in RAM (standby/transition lists) and come back through a soft page fault. They are not automatically "swapped out".
-- **CPU percentage:** an estimate based on process CPU-time deltas normalized to one logical processor, so 100% means one logical CPU fully busy. Short bursts may be averaged or missed by the sample interval.
-- **Page-fault delta/rate:** changes in cumulative Windows page-fault counters; includes soft and hard faults and is not a direct disk-read counter.
-- **Restore-operation duration:** time spent releasing caps back to the Windows default limits. It does not measure when Spotify accepts input, and it cannot establish that page faults caused any observed delay.
-- **Restore-to-interaction time:** manually measured end-to-end recovery from window focus until the UI accepts input.
+Absolute working set, available memory, commit and pagefile readings are
+environment context. They are recorded to describe pressure and detect
+harm, never reported as product achievement. A public claim needs a
+recorded measurement, its scope (machine, Windows build, Spotify/Spicetify
+and server versions, scenario, n, date) and Yan's approval.
 
-The behavior under test is the [episode policy](SERVER.md#current-behavior). Any audio interruption, persistent hang, or repeated long recovery is a reason to switch the dashboard to **Disabled**.
+## Two stages, kept apart
 
-A lower working set with unchanged commit size is the expected outcome, not proof memory was released. A large rise in hard faults or pagefile I/O means the limit is too aggressive for that PC or workload.
+### Stage 1 — pilot and floor calibration (exploratory)
+
+The pilot estimates variance and picks candidate floors. Pilot runs never
+enter confirmatory results, and no threshold is fixed before the pilot.
+
+Floor sweep, one role at a time through a manual role/tag limit while the
+other roles stay automatic, order randomized with the recorded seed and a
+washout between levels. Candidate levels bracket the current provisional
+floor; they are experimental levels, not claims:
+
+| Role | Candidate levels (MB) |
+|---|---|
+| Main, GPU, Renderer | 16, 24, 32, 40, 48 |
+| Utility, Helper | 4, 8, 12, 16 |
+| Crashpad | 4, 8 |
+| Audio (active session) | 36, 40, 46, 52, 60 |
+
+Scarcity floors are swept second, only under the declared pressure
+scenario, and only for roles whose normal floor moved or whose cost was
+unclear. Per level, record episode CPU/faults for that role and the tree,
+return-to-focus latency and residual caps, and for Audio also track-skip
+latency and glitches. A level that produces a residual cap, an audio
+glitch or a hang is rejected outright, whatever RAM it saves.
+
+After the pilot: freeze candidate floors, block count and guardrail
+thresholds (induced CPU, faults, release latency, server overhead) in this
+document, with Yan's approval, **before** stage 2 starts.
+
+### Stage 2 — confirmatory benchmark (A/B/C)
+
+Arms:
+
+- **A — no tool:** Memory Sentry disabled with caps released and verified
+  uncapped in every sample, or uninstalled; declare which.
+- **B — frozen rc.11:** the exact released artifact, hash recorded.
+- **C — current build:** exact commit and MSI hash recorded.
+
+Primary outcomes: attributable private working set, induced CPU outside
+focus, release latency and residual-cap rate on return. Guardrails: audio
+glitches, induced faults, server overhead. A failed guardrail makes the
+result negative even if resident memory falls.
+
+## Design
+
+- **Blocks and counterbalancing.** A block is one run of each arm in the
+  same scenario and cache stratum. Arm order inside a block is a
+  permutation drawn from the recorded seed
+  (`scripts/benchmark.py plan`); never all A, then all B, then all C.
+  Installing B and C is itself a disturbance, so B/C swaps happen between
+  sessions whose order is also counterbalanced across days; A runs inside
+  each session with the tool disabled and release verified.
+- **Cache strata, never mixed.** Warm: Spotify already open and used in
+  the scenario state. Cold: freshly started Spotify process, first
+  playback, no standby purge (purging would move the platform to flatter
+  the number). Warm and cold are analyzed separately.
+- **Washout between runs.** Foreground return, release confirmed uncapped,
+  arm for the next run in place, then settle until the tree's resident
+  memory is back in the pre-registered band or the declared minimum wait
+  passes, whichever the frozen protocol states. A baseline sample with a
+  cap applied makes the run inconclusive, not a baseline.
+- **Scenarios:** paused minimized/tray; playing minimized; playing
+  visible but unfocused (that trigger is opt-in, so enable it explicitly
+  for this cell and record it); return to focus after a declared time
+  out; declared external memory pressure; rapid track skipping while
+  playing; long dormant soak for actions-per-episode and overhead.
+- **Fixed state per run, recorded:** Spotify and Spicetify versions,
+  playlist/track and position, audio quality, volume, crossfade/autoplay,
+  hardware acceleration, extensions, network, audio device, selected
+  triggers and delay, manual limits, update check on/off. Windows build,
+  CPU, RAM, pagefile, compression on/off, power plan and pressure at run
+  start go in the run record too.
+- **Exclusions declared before running:** Spotify update mid-run, crash,
+  audio-device switch, user interaction outside the script, external load
+  above the frozen threshold. Excluded runs are listed with reasons;
+  excluding silently is choosing the result.
+- **Statistics.** The paired block is the unit. Report paired differences
+  (C−A, B−A, C−B) as median, IQR, p95 and n, per scenario and cache
+  stratum. No mean alone, no best run, no outlier removal without a
+  pre-registered rule. Residual caps and glitches are counts with
+  denominators, never averaged away.
+- **Raw data.** One CSV in the schema owned by `scripts/benchmark.py`,
+  plus the plan seed, artifact hashes and the analysis command. A number
+  that does not come out of the published CSV does not get published.
+  Inconclusive is a result: the analyzer exits non-zero on incomplete
+  blocks when asked to require completeness.
+
+## Collecting
+
+`scripts/benchmark-collect.ps1` is an observational sampler: it records
+the Spotify tree, the server and Memory Compression (private working set,
+working set, commit, CPU seconds, cumulative page faults) plus system
+available memory and hard-fault counters, in the analyzer schema. It never
+switches arms, installs anything, changes limits or touches playback; the
+operator sets up the arm and the scenario. Focus, release, residual-cap,
+glitch and track-skip events are recorded as event rows in the same CSV
+(`event`/`event_value_ms`); role/tag classification comes from the server
+status payload, not from the sampler.
+
+```powershell
+.\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
+  -Cache warm -Block 1 -Sequence 2 -DurationSeconds 120 -Out run.csv
+python scripts/benchmark.py validate run.csv
+python scripts/benchmark.py analyze --require-complete run.csv
+```
+
+CI runs only the harness tests and the synthetic fixture
+(`scripts/fixtures/benchmark-synthetic.csv`, test data, not a result).
+Nothing in CI logs into Spotify or measures a real episode; that happens
+on a Windows desktop with Spotify, by hand, under this protocol.
+
+## Reading the metrics
+
+- **Private working set:** private pages resident in RAM. Summing plain
+  working sets double-counts shared pages; a falling working set does not
+  mean pages were freed or decommitted.
+- **Commit size:** committed virtual memory. Trimming should not reduce
+  it; if it falls, something else changed.
+- **Page faults:** soft and hard together in the process counter; system
+  Pages Input/sec and Page Reads/sec are the hard-fault witnesses.
+- **CPU seconds:** cumulative process CPU time; deltas over the episode,
+  paired against control. Percentages hide the window; seconds do not.
+- **Release latency:** focus event to caps released. It is not
+  restore-to-interaction, which also pays Spotify's fault-in and repaint
+  and is recorded separately when measured.
+- **Track-skip latency:** skip command to audible next track, by the
+  declared operational method (playback position vs wall clock and/or
+  loopback silence analysis); the method and its limit go in the report.
+
+The behavior under test is the [episode policy](SERVER.md#current-behavior).
+Any audio interruption, residual cap or persistent hang stops the run and
+is recorded as a guardrail failure, not retried away.
