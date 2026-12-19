@@ -196,6 +196,12 @@ test("a draft release is ignored, and notes are capped", () => {
     "x64",
   );
   assert.equal(many?.notes.length, 50);
+  const longLine = decodeRelease(
+    release("v9.0.0", [], { body: `- ${"x".repeat(600)}` }),
+    "1.0.0",
+    "x64",
+  );
+  assert.equal(longLine?.notes[0]?.length, 500);
 });
 
 test("cached updates are revalidated before use", () => {
