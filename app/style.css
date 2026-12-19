@@ -88,7 +88,6 @@
   white-space: nowrap;
 }
 .mss-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--mss-warn); }
-.mss-status-on .mss-dot { background: var(--mss-accent); }
 .mss-status-error { color: var(--mss-danger); }
 .mss-status-error .mss-dot { background: var(--mss-danger); }
 .mss-link-btn {
@@ -108,7 +107,6 @@
   cursor: pointer;
 }
 .mss-link-btn:hover { color: #ffffff; text-decoration-color: currentColor; }
-.mss-header-actions .mss-link-btn { padding: 0 4px; }
 
 /* Tabs never wrap: the strip scrolls sideways instead. */
 .mss-nav {

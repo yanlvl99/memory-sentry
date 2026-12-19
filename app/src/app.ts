@@ -50,9 +50,6 @@ function residentMB(status: Status, target: Target): number {
 // State is the outcome only; Automatic/Manual mode lives in the limit column.
 // A capped process cannot sit above its limit: the Windows working-set cap
 // does not allow it, so there is no over-limit state to show.
-function stateFor(target: Target): { text: string; tone: string } {
-  return target.capped ? { text: t.capped, tone: "on" } : { text: t.notApplied, tone: "" };
-}
 function roleState(processes: Target[]): { text: string; tone: string } {
   const capped = processes.filter((p) => p.capped).length;
   if (capped === processes.length) return { text: t.capped, tone: "on" };
@@ -449,15 +446,14 @@ export function App(): ReactElement {
     store("mss.debugMode", next ? "1" : "0");
   }
 
+  const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
   const visibleUpdate = update && dismissedUpdate !== update.version ? update : null;
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
     connection,
-    version: status?.helper.version ?? "",
     screen: effectiveScreen,
     updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
-    onCopyDiagnostic: () => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied),
   });
   const noticeBanner = notice
     ? h(
@@ -488,7 +484,7 @@ export function App(): ReactElement {
       { className: "mss-page" },
       header,
       noticeBanner,
-      panel(h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail })),
+      panel(h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail, onCopy: copyDiag })),
     );
   }
   if (connection === "missing") {
@@ -499,7 +495,7 @@ export function App(): ReactElement {
       noticeBanner,
       panel(
         h(OfflinePanel, {
-        detail: errorDetail,
+        onCopy: copyDiag,
         onRetry: () => {
             setConnection("loading");
           setReloadNonce((n) => n + 1);
@@ -781,7 +777,7 @@ export function App(): ReactElement {
           h(
             Fragment,
           null,
-          h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string) => void copyWithFeedback(text) }),
+          h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
             ),
           )
       : null,
@@ -1116,18 +1112,14 @@ const NAV: { screen: Screen; label: () => string }[] = [
 
 function Header(props: {
   connection: Connection;
-  version: string;
   screen: Screen;
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
-  onCopyDiagnostic: () => void;
 }): ReactElement {
-  const label =
-    props.connection === "online" ? t.connected
-    : props.connection === "lost" ? t.reconnecting
-    : props.connection === "loading" ? t.waiting
-    : t.unavailable;
-  const tone = props.connection === "online" ? "on" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
+  // Connected is the normal case and needs no chrome: the header only
+  // speaks when the server is not reachable (exception-only status).
+  const label = { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
+  const tone = props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
     "header",
     { className: "mss-header" },
@@ -1178,18 +1170,14 @@ function Header(props: {
     h(
         "div",
         { className: "mss-header-actions" },
-        h(
-          "span",
-          { className: `mss-status mss-status-${tone}`, role: "status" },
-          h("span", { className: "mss-dot", "aria-hidden": "true" }),
-          label,
-        ),
-        h(
-          "button",
-          { type: "button", className: "mss-link-btn", onClick: props.onCopyDiagnostic },
-          h(Icon, { name: "copy" }),
-          t.copyDiagnostic,
-        ),
+        label
+          ? h(
+              "span",
+              { className: `mss-status mss-status-${tone}`, role: "status" },
+              h("span", { className: "mss-dot", "aria-hidden": "true" }),
+              label,
+            )
+          : null,
         h(
           "a",
           {
@@ -1378,7 +1366,16 @@ function About(props: {
   );
 }
 
-function NoticePanel(props: { title: string; body: string; detail: string }): ReactElement {
+function CopyDiagnosticButton(props: { onCopy: () => void }): ReactElement {
+  return h(
+    "button",
+    { type: "button", className: "mss-btn", onClick: props.onCopy },
+    h(Icon, { name: "copy" }),
+    t.copyDiagnostic,
+  );
+}
+
+function NoticePanel(props: { title: string; body: string; detail: string; onCopy: () => void }): ReactElement {
   return h(
     "section",
     { className: "mss-state-panel", role: "alert" },
@@ -1410,11 +1407,12 @@ function NoticePanel(props: { title: string; body: string; detail: string }): Re
         },
         t.contact,
       ),
+      h(CopyDiagnosticButton, { onCopy: props.onCopy }),
     ),
   );
 }
 
-function OfflinePanel(props: { onRetry: () => void }): ReactElement {
+function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): ReactElement {
   return h(
     "section",
     { className: "mss-state-panel", role: "alert" },
@@ -1458,6 +1456,7 @@ function OfflinePanel(props: { onRetry: () => void }): ReactElement {
         },
         t.installGuide,
       ),
+      h(CopyDiagnosticButton, { onCopy: props.onCopy }),
     ),
   );
 }
@@ -1628,7 +1627,6 @@ function RoleDetail(props: RoleRowProps & {
       ),
       props.processes.map((process) => {
         const mb = residentMB(props.status, process);
-        const processState = stateFor(process);
         return h(
           "div",
           { className: "mss-detail-row", key: `${process.pid}:${process.creation}`, onContextMenu: openMenu(process) },
@@ -1642,7 +1640,7 @@ function RoleDetail(props: RoleRowProps & {
               ? h("span", { className: "mss-muted mss-num" },
                   `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`)
               : null,
-            processState.tone === "on" ? null : h("span", { className: "mss-state mss-state-warn" }, processState.text),
+            process.capped ? null : h("span", { className: "mss-state mss-state-warn" }, t.notApplied),
           ),
           h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
           process.subLabel
@@ -1830,7 +1828,7 @@ function Diagnostics(props: {
   status: Status;
   debug: boolean;
   onDebug: (next: boolean) => void;
-  onCopy: (text: string) => void;
+  onCopy: (text: string, msg?: string) => void;
 }): ReactElement {
   const [filter, setFilter] = useState("");
   const { status } = props;
@@ -1870,6 +1868,11 @@ function Diagnostics(props: {
         checked: props.debug,
         onChange: props.onDebug,
       }),
+    ),
+    h(
+      "div",
+      { className: "mss-actions" },
+      h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
     ),
     props.debug
       ? h(

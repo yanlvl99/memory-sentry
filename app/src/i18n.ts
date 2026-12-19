@@ -5,7 +5,6 @@ import { ApiError, type EventLevel, type Role, type WindowState } from "./contra
 
 const en = {
   title: "Memory Sentry",
-  connected: "Server connected",
   waiting: "Waiting for server",
   reconnecting: "Reconnecting…",
   unavailable: "Server unavailable",
@@ -166,7 +165,6 @@ export type Strings = { [K in keyof typeof en]: string };
 
 const pt: Strings = {
   title: "Memory Sentry",
-  connected: "Servidor conectado",
   waiting: "Aguardando servidor",
   reconnecting: "Reconectando…",
   unavailable: "Servidor indisponível",
