@@ -1,10 +1,10 @@
 # Release checklist
 
-Do not call the release stable until all required real-desktop tests are complete.
+Do not call the release stable until all required desktop tests are complete.
 
 ## Build and package
 
-- [ ] `cargo test --manifest-path server/Cargo.toml --workspace --locked` passes (the workspace switch also runs the Core, Spotify and Windows crate suites).
+- [ ] The validation commands in [DEVELOPMENT.md](DEVELOPMENT.md#validate) pass.
 - [ ] Windows x64 and ARM64 builds succeed (x86_64-pc-windows-msvc and aarch64-pc-windows-msvc).
 - [ ] The WiX toolset builds the per-user MSI in CI.
 - [ ] Only the official MSI and its SHA-256 checksum are uploaded and independently verified.
@@ -34,5 +34,5 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Promote `develop` to `main` through a release pull request, then create the version tag on the `main` merge commit; the publish workflow builds and attaches the installers from that tag.
 - [ ] CI passes on the exact release commit.
 - [ ] MSI and SHA-256 files are attached to the correct release.
-- [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 real-desktop test passes.
+- [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 desktop test passes.
 - [ ] Never state the release has no antivirus warnings; the current executable is unsigned.

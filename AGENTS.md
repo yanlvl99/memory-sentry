@@ -41,17 +41,10 @@ Spotify Desktop on Windows 10/11 desktop editions, x64 and ARM64, for a single W
 has Spicetify. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
 experimental and subject to revalidation.
 
-## Validation commands (verified against the repo)
+## Validation commands
 
-From the repository root:
-
-```
-cargo test --manifest-path server/Cargo.toml --locked
-cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
-npm --prefix app ci --ignore-scripts && npm --prefix app run typecheck && npm --prefix app test && npm --prefix app run build
-```
-
-Packaging: `scripts/build-package.ps1`. Safe, non-mutating binary checks: `--version`, `--self-test`.
+`docs/DEVELOPMENT.md` is the single owner of the validation, packaging and safe binary-check
+commands; run them from there instead of copying them here.
 
 ## Documentation responsibilities
 

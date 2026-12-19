@@ -1,12 +1,12 @@
 # Privacy
 
-Memory Sentry runs on your PC. The only network request it makes is the update check below, and you can turn that off.
+Memory Sentry runs on your PC. The only request it makes outside your PC is the update check below, and you can turn that off; the dashboard also talks to the local server on `127.0.0.1`.
 
 ## Data collected
 
 Memory Sentry collects no telemetry. There is no analytics SDK, crash reporting, or remote logging in this project.
 
-The server temporarily reads Windows process metadata needed to locate Spotify's process tree, estimate per-process CPU use, measure resident working sets, and verify process identity. The dashboard shows process IDs, roles, working-set and private-memory estimates, CPU estimates, page-fault rates, window state, and recent activity, all from the local server.
+The server temporarily reads Windows process metadata needed to locate Spotify's process tree, estimate per-process CPU use, measure resident working sets, and verify process identity. The dashboard shows roles, working-set and private-memory estimates, CPU estimates, page-fault rates, window state, and recent activity, all from the local server; process IDs appear only in the process menu and the debug table.
 
 ## Local storage
 
@@ -16,7 +16,7 @@ Settings, an internal per-install access token, a recovery file listing the proc
 
 When the dashboard opens, it asks the public GitHub Releases API whether a newer Memory Sentry exists (a prerelease install also sees newer prereleases). GitHub sees your IP address and user agent, as with any web request. Memory Sentry sends no settings, process data or identifiers with it, and nothing is downloaded or installed automatically. Settings > About has a switch to turn the automatic check off; a manual check remains available there.
 
-The dashboard keeps five things in the browser's `localStorage` inside Spotify: debug mode on/off, the dismissed update version, whether the low-limit warning was acknowledged, the automatic update-check switch, and the last update-check result (version, notes and timestamp, reused for 24 hours and when offline). Nothing else is stored there. Copy buttons write to the clipboard only when clicked.
+The dashboard keeps five things in the browser's `localStorage` inside Spotify: debug mode on/off, the dismissed update version, whether the low-limit warning was acknowledged, the automatic update-check switch, and the last update-check result (version, notes and timestamp, reused for 24 hours; if a later check fails, the last result is shown). Nothing else is stored there. Copy buttons write to the clipboard only when clicked.
 
 ## Local API
 
@@ -24,7 +24,7 @@ The server binds only to `127.0.0.1`, checks the request host and Spotify HTTPS 
 
 ## Dependencies and installation
 
-The server is Rust, built on the MemLeash library pinned to a fixed commit. It downloads nothing at runtime. It does not need Node.js or Koffi, except that Node.js 22+ may be asked for once to restore limits recorded by an old Node-based install. The source and installer are public. The installer does not ask for administrator privileges and does not disable operating-system security controls.
+The server is Rust, built on the MemLeash library pinned to a fixed commit. The server downloads nothing at runtime; the update check above is the dashboard asking GitHub Releases. It does not need Node.js or Koffi, except that Node.js 22+ may be asked for once to restore limits recorded by an old Node-based install. The source and installer are public. The installer does not ask for administrator privileges and does not disable operating-system security controls.
 
 ## User control
 

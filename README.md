@@ -101,11 +101,7 @@ Requirements:
 - Stable Rust toolchain.
 - Node.js 22+ for the Custom App build.
 
-Run the main checks from the repository root:
-
-```bash
-cargo test --manifest-path server/Cargo.toml --locked
-```
+The validation commands live in the [Development Guide](docs/DEVELOPMENT.md#validate).
 
 CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on a Windows desktop.
 
@@ -114,6 +110,8 @@ See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testi
 ## Documentation
 
 - [Installation Guide](docs/INSTALLATION.md)
+- [Server Guide](docs/SERVER.md)
+- [Frontend Guide](docs/FRONTEND.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Benchmarking Guide](docs/BENCHMARKING.md)
 - [Development Guide](docs/DEVELOPMENT.md)

@@ -4,7 +4,6 @@
 
 - Dashboard rewritten in TypeScript and bundled into the MSI as one `index.js`: Overview, Settings and Diagnostics screens, per-tag limits, manual trim, and a redacted copy-diagnostic for bug reports.
 - Update check: the dashboard asks GitHub Releases whether a newer version exists (automatic check can be turned off in Settings > About, where a manual check stays available), shows the release notes, and links the installer matching the machine architecture, or the release page when that asset is missing. Nothing downloads or installs by itself.
-
 - Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in every selected trigger state, including visible-but-unfocused and plentiful memory, with lower floors under scarcity (housekeeping first), active audio capped at 46 MB (36 MB under scarcity), full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB; no automatic cap passes 46 MB).
 - Manual limits are per role or per process tag (4-256 MB, a tag limit wins over the role limit) and only set the cap value when a selected trigger applies. At least one trigger always stays selected.
 - MemLeash (pinned `f7bec6a`) now provides discovery, classification, window state, pin/trim/release, pressure and installer process handling; the local equivalents are removed. Installer termination revalidates PID + creation time and fails closed on unreadable same-name processes.
