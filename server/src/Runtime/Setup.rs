@@ -580,8 +580,49 @@ pub fn pre_uninstall() -> Result<(), String> {
     unregister_spicetify()?;
     cleanup_legacy_startup();
     let _ = fs::remove_file(base.join("helper.pid"));
-    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder.");
+    // The access token never survives uninstall: preferences and logs may stay for a
+    // reinstall, but whoever read the old settings must not keep API access. Setup
+    // already replaces an invalid token while preserving the other settings.
+    wipe_token(&base.join("settings.json"))?;
+    wipe_token(&install_dir()?.join("settings.json"))?;
+    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder; the access token was erased.");
     Ok(())
+}
+
+/// Erase the token from a settings file, keeping the other preferences. A file that
+/// cannot be parsed may still hold a token, so it is deleted instead of kept.
+fn wipe_token(settings_path: &Path) -> Result<(), String> {
+    // Every copy that can hold the token goes, including the settings.previous that
+    // write_settings itself leaves behind; a copy that cannot be deleted fails the
+    // uninstall instead of silently keeping the secret.
+    let remove_copy =
+        |extension: &str| match fs::remove_file(settings_path.with_extension(extension)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Could not erase a settings copy: {e}")),
+        };
+    for stale in ["json.bad", "json.tmp", "previous"] {
+        remove_copy(stale)?;
+    }
+    if !settings_path.is_file() {
+        return Ok(());
+    }
+    // Already wiped (uninstall retry): keep the preferences.
+    if let Ok(raw) = fs::read_to_string(settings_path) {
+        if parse_json_string(&raw, "token").as_deref() == Some("") {
+            return Ok(());
+        }
+    }
+    match load_settings(settings_path) {
+        Ok(mut settings) => {
+            settings.token.clear();
+            write_settings(settings_path, &settings)?;
+            // write_settings renames the old file (with the token) to
+            // settings.previous and deletes it best-effort; make sure it is gone.
+            remove_copy("previous")
+        }
+        Err(_) => fs::remove_file(settings_path).map_err(|e| e.to_string()),
+    }
 }
 
 fn request_shutdown(port: u16, token: &str) -> Result<(), String> {
@@ -857,6 +898,36 @@ mod tests {
                 "{command_line}"
             );
         }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn wipe_token_erases_the_secret_and_keeps_preferences() {
+        let base = std::env::temp_dir().join(format!("mss-wipe-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).expect("temp dir");
+        let path = base.join("settings.json");
+        fs::write(&path, format!(r#"{{"port": 39001, "token": "{TOKEN}", "enabled": false}}"#))
+            .expect("settings");
+        fs::write(base.join("settings.json.bad"), TOKEN).expect("bad copy");
+        fs::write(base.join("settings.previous"), TOKEN).expect("previous copy");
+        fs::write(base.join("settings.json.tmp"), TOKEN).expect("tmp copy");
+        wipe_token(&path).expect("wipe");
+        let raw = fs::read_to_string(&path).expect("settings kept");
+        assert!(!raw.contains(TOKEN));
+        assert!(raw.contains("39001"));
+        assert!(raw.contains("\"enabled\": false"), "{raw}");
+        assert!(!base.join("settings.json.bad").exists());
+        assert!(!base.join("settings.previous").exists());
+        assert!(!base.join("settings.json.tmp").exists());
+        // Retry after a successful wipe keeps the preferences.
+        wipe_token(&path).expect("wipe retry");
+        assert!(fs::read_to_string(&path).expect("kept").contains("39001"));
+        // Unparseable settings may still hold a token: deleted, not kept.
+        fs::write(&path, format!("garbage {TOKEN}")).expect("garbage");
+        wipe_token(&path).expect("wipe garbage");
+        assert!(!path.exists());
+        // Missing file is fine.
+        wipe_token(&path).expect("wipe missing");
         let _ = fs::remove_dir_all(base);
     }
 
