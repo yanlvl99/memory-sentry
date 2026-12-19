@@ -1528,7 +1528,17 @@ accept_snapshot(&mut state, Vec::new(), now);
         let (status, _, _) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#);
         assert_eq!(status, 400);
         assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        for tag in ["", "a:b", "has space", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+            let body = format!(
+                r#"{{"action":"setManualCap","role":"Renderer","tag":"{tag}","capMB":40}}"#
+            );
+            let (status, _, _) = api_action(&mut state, &body);
+            assert_eq!(status, 400, "invalid tag {tag:?}");
+        }
         for body in [
+            r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
+            r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
+            r#"{"action":"trimRole","identity":"Renderer"}"#,
             r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
             r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
             r##"{"action":"setManualCap","role":"Renderer","\u0074ag":"#7","capMB":4}"##,
@@ -1555,12 +1565,21 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(refused.unwrap_err().contains("no longer running"));
         // Stale snapshot.
         state.snapshot_captured_at_ms = 1;
-        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_err());
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert!(refused.unwrap_err().contains("stale"));
         state.snapshot_captured_at_ms = now_ms();
         // Disabled is the kill switch.
         state.settings.enabled = false;
-        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_err());
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert_eq!(refused.unwrap_err(), "Memory Sentry is off.");
         state.settings.enabled = true;
+        state.shutdown_requested = true;
+        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_err());
+        state.shutdown_requested = false;
+        state.processes[0].is_main = false;
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert!(refused.unwrap_err().contains("no longer running"));
+        state.processes[0].is_main = true;
         assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
         // Success path: trim this test process as a descendant; no cap appears.
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
@@ -1600,7 +1619,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#0","capMB":41}"##);
         assert_eq!(status, 200, "editing an existing key still works");
         let many = (0..MAX_MANUAL_CAPS + 5)
-            .map(|i| format!("\"Renderer:#{i}:40\""))
+            .map(|i| format!("\"Renderer:@#{i}:40\""))
             .collect::<Vec<_>>()
             .join(",");
         let parsed = parse_manual_role_caps(&format!("{{\"manualRoleCaps\":[{many}]}}"));

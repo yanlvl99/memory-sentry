@@ -43,7 +43,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
         });
         // manualCapMB below is role-only: legacy apps edit it as the role cap.
-        let role_cap_text = role_manual_cap.map(|v| v.to_string());
+        let role_cap_text = role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string());
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -65,8 +65,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            role_cap_text.clone().unwrap_or_else(|| "null".to_string()),
-            role_cap_text.unwrap_or_else(|| "null".to_string()),
+            role_cap_text,
+            role_cap_text,
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             episode::provisional_floor_mb(*role),
         );
@@ -346,7 +346,7 @@ pub(crate) fn write_http_response(
 /// alias would make scope ambiguous, so every action rejects them.
 fn ambiguous_body(body: &str) -> bool {
     body.contains("\\u")
-        || ["action", "role", "identity", "tag", "capMB", "pid", "creation"]
+        || ["action", "role", "identity", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
             .iter()
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
         || (body.contains("\"role\"") && body.contains("\"identity\""))
@@ -361,9 +361,6 @@ fn manual_cap_key(
         return Err(format!(
             "Enable Memory Sentry before {action} a manual limit."
         ));
-    }
-    if ambiguous_body(body) {
-        return Err("A valid process role is required.".to_string());
     }
     let role = parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
@@ -624,6 +621,10 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             state.last_status_request_ms = now_ms();
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
+        }
+        ("POST", _) if ambiguous_body(&request.body) => {
+            let payload = error_payload("bad_request", "Invalid request.");
+            write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
         }
         ("POST", "/api/window-state") => {
             apply_window_state(&mut state, &request.body, now_ms());

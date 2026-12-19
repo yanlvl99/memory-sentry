@@ -308,9 +308,14 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
 }
 
 pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, ProcessRole)> {
-    let Some(root_pid) = state.root_pid else {
+    let Some(root) = state
+        .processes
+        .iter()
+        .find(|p| Some(p.info.id.pid) == state.root_pid && p.is_main)
+    else {
         return Vec::new();
     };
+    let (root_pid, root_creation) = (root.info.id.pid, root.info.id.creation_time);
     let ids = memleash::descendant_pids(
         state.processes.iter().map(|p| (p.info.id.pid, p.info.parent_pid)),
         root_pid,
@@ -318,7 +323,7 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, P
     state
         .processes
         .iter()
-        .filter(|p| ids.contains(&p.info.id.pid))
+        .filter(|p| ids.contains(&p.info.id.pid) && p.info.id.creation_time >= root_creation)
         .filter_map(|p| ProcessRole::from_label(&p.role).map(|role| (p, role)))
         .collect()
 }

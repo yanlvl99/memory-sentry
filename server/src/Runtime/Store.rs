@@ -160,7 +160,7 @@ pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<(ProcessRole, Optio
             let cap = raw.parse::<u32>().ok()?;
             if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap) { return None; }
             let (role, tag) = match head.split_once(':') {
-                Some((role, tag)) if valid_tag(tag) => (role, Some(tag.to_owned())),
+                Some((role, tag)) if tag.strip_prefix('@').is_some_and(valid_tag) => (role, Some(tag[1..].to_owned())),
                 Some(_) => return None,
                 None => (head, None),
             };
@@ -238,7 +238,7 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
         .manual_role_caps
         .iter()
         .map(|((role, tag), value)| json_quote(&match tag {
-            Some(tag) => format!("{}:{tag}:{value}", role.label()),
+            Some(tag) => format!("{}:@{tag}:{value}", role.label()),
             None => format!("{}:{value}", role.label()),
         }))
         .collect::<Vec<_>>()
