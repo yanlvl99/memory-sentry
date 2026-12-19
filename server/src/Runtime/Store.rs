@@ -120,27 +120,18 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
         return None;
     }
     let mut values = Vec::new();
-    loop {
-        while chars
-            .clone()
-            .next()
-            .map(char::is_whitespace)
-            .unwrap_or(false)
-        {
+    let skip_ws = |chars: &mut std::str::Chars<'_>| {
+        while chars.clone().next().is_some_and(char::is_whitespace) {
             chars.next();
         }
+    };
+    loop {
+        skip_ws(&mut chars);
         match chars.next()? {
             ']' => return Some(values),
             '"' => {
                 values.push(unescape_json_string(&mut chars)?);
-                while chars
-                    .clone()
-                    .next()
-                    .map(char::is_whitespace)
-                    .unwrap_or(false)
-                {
-                    chars.next();
-                }
+                skip_ws(&mut chars);
                 match chars.next()? {
                     ',' => {}
                     ']' => return Some(values),
@@ -339,6 +330,14 @@ pub(crate) fn rotate_log_if_large(path: &Path) {
     }
 }
 
+pub(crate) fn remove_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not delete {}: {error}", path.display())),
+    }
+}
+
 pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, BackupRecord> {
     let candidates = [
         path.to_path_buf(),
@@ -381,47 +380,50 @@ pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, Back
     records
 }
 
-pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
-    if let Some(parent) = state.backup_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    if state.active_caps.is_empty() {
-        // A file left behind resurrects released records at startup.
-        for path in [
-            state.backup_path.clone(),
-            state.backup_path.with_extension("previous"),
-            state.backup_path.with_extension("tsv.tmp"),
-        ] {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!("Could not delete {}: {error}", path.display()));
-                }
-            }
+pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
+    let result = (|| -> Result<(), String> {
+        if let Some(parent) = state.backup_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        return Ok(());
+        if state.active_caps.is_empty() {
+            // A file left behind resurrects released records at startup.
+            for path in [
+                state.backup_path.clone(),
+                state.backup_path.with_extension("previous"),
+                state.backup_path.with_extension("tsv.tmp"),
+            ] {
+                remove_if_exists(&path)?;
+            }
+            return Ok(());
+        }
+        let temp = state.backup_path.with_extension("tsv.tmp");
+        let mut contents = format!("{RECOVERY_HEADER}\n");
+        for (id, r) in &state.active_caps {
+            // Empty role/time columns keep the v2 shape readable by older builds.
+            contents.push_str(&format!(
+                "{}\t{}\t\t{}\t\t{}\n",
+                id.pid,
+                id.creation_time,
+                r.applied_maximum_mb
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                if r.manual { "manual" } else { "automatic" }
+            ));
+        }
+        let mut file =
+            File::create(&temp).map_err(|e| format!("Could not stage recovery data: {e}"))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        replace_file(&temp, &state.backup_path)
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            log_event(state, format!("Could not persist recovery data: {error}"), "error");
+            false
+        }
     }
-    let temp = state.backup_path.with_extension("tsv.tmp");
-    let mut contents = format!("{RECOVERY_HEADER}\n");
-    for (id, r) in &state.active_caps {
-        // Empty role/time columns keep the v2 shape readable by older builds.
-        contents.push_str(&format!(
-            "{}\t{}\t\t{}\t\t{}\n",
-            id.pid,
-            id.creation_time,
-            r.applied_maximum_mb
-                .map(|v| v.to_string())
-                .unwrap_or_default(),
-            if r.manual { "manual" } else { "automatic" }
-        ));
-    }
-    let mut file =
-        File::create(&temp).map_err(|e| format!("Could not stage recovery data: {e}"))?;
-    file.write_all(contents.as_bytes())
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    replace_file(&temp, &state.backup_path)
 }
 
 #[cfg(test)]

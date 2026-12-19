@@ -347,6 +347,14 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
         ));
     }
     let previous = state.settings.manual_role_caps.insert(role, cap_mb);
+    save_manual_cap(state, role, previous)
+}
+
+fn save_manual_cap(
+    state: &mut AppState,
+    role: ProcessRole,
+    previous: Option<u32>,
+) -> Result<(), String> {
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
         rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
@@ -361,12 +369,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     if previous.is_none() {
         return Ok(());
     }
-    if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        rollback(&mut state.settings.manual_role_caps, role, previous);
-        return Err(error);
-    }
-    maybe_episode_optimize(state, now_ms(), memory_pressure());
-    Ok(())
+    save_manual_cap(state, role, previous)
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {

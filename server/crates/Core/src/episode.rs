@@ -33,8 +33,6 @@ impl Triggers {
     }
 
 
-
-
 }
 
 impl Default for Triggers {

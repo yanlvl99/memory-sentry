@@ -732,13 +732,7 @@ fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
 fn cleanup_legacy_node_files(base: &Path) -> Result<(), String> {
     stop_legacy_node_helper(base)?;
     for path in [base.join("helper.js"), base.join("working-set-backup.json")] {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!("Could not delete {}: {error}", path.display()));
-            }
-        }
+        remove_if_exists(&path)?;
     }
     match fs::remove_dir_all(base.join("node_modules")) {
         Ok(()) => {}

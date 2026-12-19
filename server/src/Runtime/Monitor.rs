@@ -14,12 +14,13 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
-// Classification only; role limits live in Core policy.
+// Classification only; built once, shared by the scan thread and its tests.
 pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     static PROFILE: std::sync::OnceLock<memleash::AppProfile> = std::sync::OnceLock::new();
     PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
 }
 
+// Fail-closed discovery guard; tested directly on fabricated snapshots.
 pub(crate) fn guard_scan(
     scan: memleash::AppSnapshot,
 ) -> Result<Vec<memleash::ScannedProcess>, String> {
@@ -322,20 +323,6 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, P
         .collect()
 }
 
-pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
-    match persist_backups(state) {
-        Ok(()) => true,
-        Err(error) => {
-            log_event(
-                state,
-                format!("Could not persist recovery data: {error}"),
-                "error",
-            );
-            false
-        }
-    }
-}
-
 pub(crate) fn apply_episode_cap(
     state: &mut AppState,
     id: episode::ProcessId,
@@ -362,9 +349,7 @@ pub(crate) fn apply_episode_cap(
         }
     }
     let manual = state.settings.manual_role_caps.contains_key(&role);
-    let mut record = previous.clone().unwrap_or_else(|| BackupRecord::new(manual));
-    record.record_applied_cap(cap_mb, manual);
-    state.active_caps.insert(id, record);
+    state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
