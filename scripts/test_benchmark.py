@@ -102,6 +102,26 @@ class CollectorSchemaTest(unittest.TestCase):
         header = re.search(r"\$columns = '([^']+)'", text).group(1)
         self.assertEqual(header.split(","), COLUMNS)
 
+    def test_collector_saves_status_without_exposing_token(self):
+        text = (Path(__file__).parent / "benchmark-collect.ps1").read_text()
+        for required in (
+                "[string]$SettingsPath = ''",
+                "'MemorySentryForSpicetify', 'SpicetifyMemorySentry'",
+                '"http://127.0.0.1:$port/api/status"',
+                "$request.Proxy = $null",
+                "$request.AllowAutoRedirect = $false",
+                "$request.Headers['Authorization'] = \"Bearer $token\"",
+                "$request.Headers['Origin'] = "
+                "'https://xpui.app.spotify.com'",
+                "$payload.Contains($token)",
+                "Save-StatusSnapshot $resolvedSettings $statusStart",
+                "Save-StatusSnapshot $resolvedSettings $statusEnd",
+                "if ($Arm -ne 'A') {"):
+            self.assertIn(required, text)
+        self.assertNotIn("Write-Host $token", text)
+        self.assertNotIn("Write-Output $token", text)
+        self.assertNotIn("$token,", text.split("$row = @(", 1)[1])
+
     def test_collector_numbers_are_culture_invariant(self):
         # pt-BR writes 108,9375 for a double; in a comma CSV that is
         # an extra field. Every numeric cell must go through the
