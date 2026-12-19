@@ -111,24 +111,12 @@ impl Config {
 
     /// Sets or clears the manual limit for a role.
     pub fn with_manual_cap(mut self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
-        self.manual_caps_mb[role_index(role)] = cap_mb.map(|cap| cap.max(MIN_CAP_MB));
+        self.manual_caps_mb[role as usize] = cap_mb.map(|cap| cap.max(MIN_CAP_MB));
         self
     }
 
     pub(crate) fn manual_cap_mb(&self, role: ProcessRole) -> Option<u32> {
-        self.manual_caps_mb[role_index(role)]
-    }
-}
-
-fn role_index(role: ProcessRole) -> usize {
-    match role {
-        ProcessRole::Main => 0,
-        ProcessRole::Gpu => 1,
-        ProcessRole::Renderer => 2,
-        ProcessRole::Utility => 3,
-        ProcessRole::Crashpad => 4,
-        ProcessRole::Helper => 5,
-        ProcessRole::Audio => 6,
+        self.manual_caps_mb[role as usize]
     }
 }
 
@@ -149,31 +137,6 @@ pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
         ProcessRole::Utility | ProcessRole::Helper | ProcessRole::Crashpad => 4,
         ProcessRole::Audio => 25,
-    }
-}
-
-/// How tight automatic caps are in this episode.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum CapLevel {
-    None,
-    Floor,
-    Minimum,
-}
-
-fn cap_level(pressure: MemoryPressure) -> CapLevel {
-    match pressure {
-        // Plenty of memory: trim once, no hard cap to refault against.
-        MemoryPressure::High => CapLevel::None,
-        MemoryPressure::Normal => CapLevel::Floor,
-        MemoryPressure::Low => CapLevel::Minimum,
-    }
-}
-
-fn automatic_cap_mb(role: ProcessRole, level: CapLevel) -> Option<u32> {
-    match level {
-        CapLevel::None => None,
-        CapLevel::Floor => Some(provisional_floor_mb(role)),
-        CapLevel::Minimum => Some(provisional_minimum_floor_mb(role)),
     }
 }
 
@@ -236,7 +199,7 @@ pub enum Action {
 #[derive(Default)]
 struct Episode {
     pending_since_ms: Option<u64>,
-    level: Option<CapLevel>,
+    level: Option<MemoryPressure>,
     trimmed: BTreeSet<ProcessId>,
     /// Cap currently applied per process, so a desired-cap change (pressure escalation, manual limit edited mid-episode) reconciles exactly.
     capped: BTreeMap<ProcessId, u32>,
@@ -305,12 +268,9 @@ impl Policy {
         }
 
         // Tighten-only pressure level for the whole episode.
-        let level = self
-            .episode
-            .level
-            .map_or(cap_level(observation.pressure), |current| {
-                current.max(cap_level(observation.pressure))
-            });
+        let level = self.episode.level.map_or(observation.pressure, |current| {
+            current.max(observation.pressure)
+        });
         self.episode.level = Some(level);
 
         // A capped process absent from the observation is released, not forgotten: the policy applied that cap, and silently dropping the bookkeeping would.
@@ -328,7 +288,7 @@ impl Policy {
         let visible = observation.window == WindowState::VisibleBackground;
         // Under scarcity the action order is part of the contract: housekeeping first.
         let mut ordered: Vec<&Process> = observation.processes.iter().collect();
-        if level == CapLevel::Minimum {
+        if level == MemoryPressure::Low {
             ordered.sort_by_key(|process| housekeeping_order(process.role));
         }
         for process in ordered {
@@ -347,8 +307,12 @@ impl Policy {
             {
                 None
             } else {
-                automatic_cap_mb(process.role, level)
-                    .map(|automatic| self.config.manual_cap_mb(process.role).unwrap_or(automatic))
+                match level {
+                    MemoryPressure::High => None,
+                    MemoryPressure::Normal => Some(provisional_floor_mb(process.role)),
+                    MemoryPressure::Low => Some(provisional_minimum_floor_mb(process.role)),
+                }
+                .map(|automatic| self.config.manual_cap_mb(process.role).unwrap_or(automatic))
             };
 
             if !self.episode.trimmed.contains(&process.id) {

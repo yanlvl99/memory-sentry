@@ -7,8 +7,8 @@ pub const MIN_CAP_MB: u32 = 4;
 /// Upper bound for a manual per-role limit.
 pub const MAX_CAP_MB: u32 = 64;
 
-/// Coarse system memory pressure, mirroring the Windows Low/High memory resource notifications: `High` means plenty of free memory, `Low` means the.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Memory availability: `High` is plentiful, `Low` is scarce; ordering tightens.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MemoryPressure {
     High,
     Normal,

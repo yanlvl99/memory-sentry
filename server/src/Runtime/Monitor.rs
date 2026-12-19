@@ -21,11 +21,6 @@ pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
 }
 
-/// Discovery through MemLeash's scan, fail-closed: partial discovery is an error, never an accepted snapshot (see guard_scan).
-fn scan_snapshot() -> Result<Vec<memleash::ScannedProcess>, String> {
-    guard_scan(memleash::scan(spotify_profile()).map_err(|error| error.to_string())?)
-}
-
 pub(crate) fn guard_scan(
     scan: memleash::AppSnapshot,
 ) -> Result<Vec<memleash::ScannedProcess>, String> {
@@ -112,7 +107,9 @@ pub fn run_monitor() -> Result<(), String> {
     let (tx, rx) = mpsc::channel::<Result<(Vec<memleash::ScannedProcess>, u64), String>>();
     let snapshot_shared = Arc::clone(&shared);
     thread::spawn(move || loop {
-        let result = scan_snapshot();
+        let result = memleash::scan(spotify_profile())
+            .map_err(|error| error.to_string())
+            .and_then(guard_scan);
         // Stamp the observation instant before handing the snapshot over: the main loop drains the channel up to a poll interval later, and CPU windows.
 let result = result.map(|processes| (processes, now_ms()));
         if tx.send(result).is_err() {
