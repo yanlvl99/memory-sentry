@@ -110,20 +110,29 @@ class CollectorSchemaTest(unittest.TestCase):
         text = (Path(__file__).parent / "benchmark-collect.ps1").read_text()
         self.assertIn("[Globalization.CultureInfo]::InvariantCulture", text)
         row = text.split("$row = @(", 1)[1].split(") -join ','", 1)[0]
-        for expression in (
-                "$timestamp", "$tick", "$Block", "$Sequence",
-                "$target.Entry.ProcessId", "$creation", "$SweepLevelMb",
-                "$privateWs", "($process.WorkingSet64 / 1MB)",
-                "($process.PrivateMemorySize64 / 1MB)",
-                "$process.TotalProcessorTime.TotalSeconds",
-                "$target.Entry.PageFaults", "$capped",
-                "$memory.AvailableMBytes", "$memory.PagesInputPersec",
-                "$memory.PageReadsPersec", "0"):
-            self.assertIn(f"Format-InvariantNumber {expression}", row)
+        # Column order: swapping two formatted cells must fail too.
+        expressions = (
+            "$timestamp", "$tick", "$Block", "$Sequence",
+            "$target.Entry.ProcessId", "$creation", "$SweepLevelMb",
+            "$privateWs", "($process.WorkingSet64 / 1MB)",
+            "($process.PrivateMemorySize64 / 1MB)",
+            "$process.TotalProcessorTime.TotalSeconds",
+            "$target.Entry.PageFaults", "$capped",
+            "$memory.AvailableMBytes", "$memory.PagesInputPersec",
+            "$memory.PageReadsPersec", "0")
+        positions = []
+        for expression in expressions:
+            formatted = f"Format-InvariantNumber {expression}"
+            self.assertIn(formatted, row)
+            positions.append(row.index(formatted))
             if expression != "$SweepLevelMb":  # also the if-condition
                 self.assertNotRegex(
                     row, rf"(?<!Format-InvariantNumber )"
                          rf"{re.escape(expression)}\s*[,)]")
+        self.assertEqual(positions, sorted(positions))
+        # The primary metric's source, not just its cell.
+        self.assertIn("$privateWs = if ($perf) "
+                      "{ $perf.WorkingSetPrivate / 1MB }", text)
 
 
 

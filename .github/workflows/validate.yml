@@ -78,6 +78,7 @@ jobs:
           Assert-Formatted $null ''
           Assert-Formatted 0 '0'
           Assert-Formatted 0.0 '0'
+          Assert-Formatted ([int64]133000000000000000) '133000000000000000'
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build server for Windows x64
