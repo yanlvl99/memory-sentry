@@ -557,7 +557,7 @@ pub(crate) enum TrimTarget {
     Role(ProcessRole),
 }
 
-pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<usize, String> {
+pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<(), String> {
     if !state.settings.enabled || state.shutdown_requested {
         return Err("Memory Sentry is off.".to_string());
     }
@@ -593,7 +593,7 @@ pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<us
     if trimmed > 0 {
         log_event(state, format!("Trimmed {trimmed} process(es) on request; no limit applied."), "info");
     }
-    if failures.is_empty() { Ok(trimmed) } else { Err(failures.join("; ")) }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
 
 pub(crate) fn execute_action(

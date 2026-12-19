@@ -43,7 +43,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
         });
         // manualCapMB below is role-only: legacy apps edit it as the role cap.
-
+        let role_cap_text = role_manual_cap.map(|v| v.to_string());
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -65,8 +65,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            role_cap_text.clone().unwrap_or_else(|| "null".to_string()),
+            role_cap_text.unwrap_or_else(|| "null".to_string()),
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             episode::provisional_floor_mb(*role),
         );
@@ -342,6 +342,16 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
+/// Substring parsing reads the first key; duplicates, escapes and the legacy
+/// alias would make scope ambiguous, so every action rejects them.
+fn ambiguous_body(body: &str) -> bool {
+    body.contains("\\u")
+        || ["action", "role", "identity", "tag", "capMB", "pid", "creation"]
+            .iter()
+            .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
+        || (body.contains("\"role\"") && body.contains("\"identity\""))
+}
+
 fn manual_cap_key(
     state: &AppState,
     body: &str,
@@ -352,14 +362,7 @@ fn manual_cap_key(
             "Enable Memory Sentry before {action} a manual limit."
         ));
     }
-    // The substring parser cannot see escaped or duplicated keys; the real
-    // client never sends them, and scope must never widen in silence.
-    if body.contains("\\u")
-        || ["action", "role", "identity", "tag", "capMB", "pid", "creation"]
-            .iter()
-            .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
-        || (body.contains("\"role\"") && body.contains("\"identity\""))
-    {
+    if ambiguous_body(body) {
         return Err("A valid process role is required.".to_string());
     }
     let role = parse_json_string(body, "role")
@@ -479,6 +482,9 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
 }
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
+    if ambiguous_body(body) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
+    }
     let action = parse_json_string(body, "action").unwrap_or_default();
     let result = match action.as_str() {
         "setManualCap" => set_manual_cap(state, body),
@@ -488,7 +494,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             let creation = parse_json_string(body, "creation").and_then(|v| v.parse::<u64>().ok());
             match (pid, creation) {
                 (Some(pid), Some(creation_time)) => {
-                    trim_manual(state, TrimTarget::Process(episode::ProcessId { pid, creation_time })).map(|_| ())
+                    trim_manual(state, TrimTarget::Process(episode::ProcessId { pid, creation_time }))
                 }
                 _ => Err("A process identity is required.".to_string()),
             }
@@ -496,7 +502,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "trimRole" => match parse_json_string(body, "role")
             .and_then(|value| ProcessRole::from_label(&value))
         {
-            Some(role) => trim_manual(state, TrimTarget::Role(role)).map(|_| ()),
+            Some(role) => trim_manual(state, TrimTarget::Role(role)),
             None => Err("A valid process role is required.".to_string()),
         },
         "shutdown" => {
@@ -781,7 +787,6 @@ mod tests {
         assert!(constant_time_equals("", ""));
     }
 
-    #[test]
     #[test]
     fn contract_v1_fixtures_match_the_wire_shape() {
         // Shared with the TypeScript decoder tests; both sides read the same files.

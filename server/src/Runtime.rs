@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn manual_caps_per_role() {
         let caps = parse_manual_role_caps(
-            r#"{"manualRoleCaps":["Renderer:40","Renderer:#7:80","Audio:512","Main:3","Unknown:40"]}"#,
+            r#"{"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}"#,
         );
         assert_eq!(caps.len(), 2);
         assert_eq!(caps.get(&(ProcessRole::Renderer, None)), Some(&40));
@@ -1551,7 +1551,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut state = capped_episode_state(&base);
         let caps_before = state.active_caps.len();
         // Reused pid: same pid, different creation.
-        assert!(trim_manual(&mut state, TrimTarget::Process(episode::ProcessId { pid: 2, creation_time: 999 })).is_err());
+        let refused = trim_manual(&mut state, TrimTarget::Process(episode::ProcessId { pid: 2, creation_time: 999 }));
+        assert!(refused.unwrap_err().contains("no longer running"));
         // Stale snapshot.
         state.snapshot_captured_at_ms = 1;
         assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_err());
@@ -1572,7 +1573,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut blob = vec![0u8; 64 * 1024 * 1024];
         for page in blob.chunks_mut(4096) { page[0] = 1; }
         let before = memleash::inspect(me).expect("inspect").working_set_mb;
-        assert_eq!(trim_manual(&mut state, TrimTarget::Process(episode_id(me))), Ok(1));
+        assert!(trim_manual(&mut state, TrimTarget::Process(episode_id(me))).is_ok());
         let after = memleash::inspect(me).expect("inspect").working_set_mb;
         assert!(after < before - 16.0, "trim freed pages: {before} -> {after}");
         assert_eq!(blob[0], 1);
@@ -1580,7 +1581,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         // Role trim reaches the same descendant (fake renderer removed first).
         state.processes.retain(|p| p.info.id.pid != 2);
         state.snapshot_captured_at_ms = now_ms();
-        assert_eq!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)), Ok(1));
+        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_ok());
         let _ = fs::remove_dir_all(&base);
     }
 

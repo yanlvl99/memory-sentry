@@ -145,7 +145,7 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
 
 pub(crate) const MAX_MANUAL_CAPS: usize = 64;
 
-/// "Role:cap" is the role cap; "Role:tag:cap" caps only that tag.
+/// "Role:cap" is the role cap; "Role:@tag:cap" caps only that tag.
 pub(crate) fn valid_tag(tag: &str) -> bool {
     !tag.is_empty() && tag.len() <= 32
         && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'.' | b'_' | b'-'))
