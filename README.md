@@ -5,13 +5,13 @@
 [![License](https://img.shields.io/github/license/yanlvl99/memory-sentry?label=license)](LICENSE)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 
-Memory Sentry is designed to reduce Spotify Desktop's resident RAM usage while it runs in the background. It does this by applying adaptive working-set limits to individual Spotify processes.
+Memory Sentry is designed to reduce Spotify Desktop's resident RAM usage while it runs in the background. The [episode policy](docs/SERVER.md#current-behavior) is described in the server guide.
 
 The trade-off: Spotify may take longer to become responsive when you bring it back to the foreground.
 
 The dashboard is integrated into Spotify through Spicetify. A separate, per-user Rust process handles the Windows memory operations. Memory Sentry is an independent community project, not an official Spotify or Spicetify product.
 
-![Memory Sentry dashboard inside Spotify, showing per-process memory roles, adaptive and manual limits, and the Spotify process group in Windows Task Manager.](assets/readme-banner.png)
+![Memory Sentry dashboard inside Spotify, showing per-process memory roles and manual limits, and the Spotify process group in Windows Task Manager.](assets/readme-banner.png)
 
 *Dashboard snapshot from one session. This is not a controlled before-and-after benchmark.*
 
@@ -20,11 +20,8 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 ## What it does
 
 - **Per-process limits:** Monitors Spotify's process tree instead of treating the application as one process.
-- **Adaptive control:** Each process starts pinned at a fixed working-set limit; after that, adaptive adjustments move its ceiling using recent memory demand and system memory pressure.
+- **Episode control:** See the [episode policy](docs/SERVER.md#current-behavior).
 - **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, hidden, or in any combination of those states.
-- **Manual limits:** Pin an individual process to a fixed working-set limit while other processes continue using the adaptive policy.
-- **Persistent identities:** Manual and learned settings follow a process identity derived from its role and selected command-line attributes, not its Windows PID.
-- **Recovery:** Releases its caps, returning Spotify to the Windows default limits, when Spotify returns to the foreground or optimization is disabled.
 
 ## Requirements
 
@@ -54,18 +51,16 @@ Open Memory Sentry from Spotify's sidebar.
 
 The main memory mode has two states:
 
-- **Custom:** Runs the adaptive policy and allows individual processes to be pinned to manual limits.
+- **Enabled:** Runs the episode policy and allows manual cap values per role.
 - **Disabled:** Stops applying new limits and releases the caps already applied.
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
-
-A manual limit only overrides the adaptive policy for the selected process. The remaining Spotify processes continue to be managed independently.
 
 ## How it manages memory
 
 Spotify runs multiple processes for different tasks, such as audio, rendering, GPU work, and utility services. Memory Sentry discovers this process tree and classifies its members by role.
 
-When optimization first applies to a process, its working set is pinned at the starting limit for its role, floor and ceiling together. From there the adaptive policy maintains a history of each process's working-set demand and uses it alongside Windows memory-pressure information to move the ceiling. CPU and page-fault signals help detect when a process may need additional headroom. A manual limit pins the process at the value you choose instead.
+When limits apply is the [episode policy](docs/SERVER.md#current-behavior).
 
 On Windows, Memory Sentry applies per-process working-set limits through [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
@@ -81,7 +76,7 @@ For a repeatable way to measure memory changes and restore responsiveness, see t
 
 ### Recovery behavior
 
-Before applying a limit, the server records the affected process so the cap can be released later. Releasing returns the process to the Windows default soft limits; it happens when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
+Before applying a limit, the server records the affected process so the cap can be released later, back to the Windows default soft limits.
 
 If restoration cannot be confirmed, recovery data is retained for another attempt. Do not delete recovery files manually.
 
@@ -91,7 +86,7 @@ Memory Sentry is designed to run locally.
 
 - No telemetry, analytics SDK, crash-reporting service, or remote logging.
 - The server API binds to `127.0.0.1` and requires an internal per-install token.
-- Settings, learned usage profiles, recovery data, and diagnostic logs stay on the PC.
+- Settings, recovery data, and diagnostic logs stay on the PC.
 - Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not intentionally read or stored.
 - The installer runs per-user and does not require administrator privileges.
 

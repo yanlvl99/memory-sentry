@@ -1,5 +1,3 @@
-// Fine print (safety accordion) and the static footer. Splitting it out keeps App.js focused
-// on state + orchestration while the copy itself stays near the strings in I18n.
 function Fineprint() {
   return h('details', { className: 'mss-fineprint' },
     h('summary', null, tx('safetySummary')),

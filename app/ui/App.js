@@ -1,20 +1,7 @@
-// MSSApp: state, effects and imperative handlers, then compose the four screen cards
-// (TopBar, Hero, Settings, Diagnostics) plus the fine print. Kept imperative because the
-// low-limit warning modal uses direct DOM (Spicetify's PopupModal does not accept a vnode)
-// and the polling loop needs a stable effect closure — both stay here, in one file.
-// A cheap stability signature for the polled /api/status payload: everything the dashboard renders,
-// minus the volatile per-poll timestamp (memory.sampledAt) that changes on every request even when
-// nothing else did. When two consecutive polls share this signature the visible data is identical, so
-// the caller skips setState and an idle tab avoids rebuilding the whole vnode tree for no reason.
 function mssStatusSignature(data) {
   if (!data || typeof data !== 'object') return '';
   try {
-    let memory = data.memory;
-    if (memory && typeof memory === 'object') {
-      memory = { ...memory };
-      delete memory.sampledAt;
-    }
-    return JSON.stringify({ ...data, memory });
+    return JSON.stringify(data);
   } catch (_) {
     return null;
   }
@@ -43,17 +30,10 @@ function MSSApp() {
   const [manualMessage, setManualMessage] = R.useState(null);
   const [reloadNonce, setReloadNonce] = R.useState(0);
   const [reconnecting, setReconnecting] = R.useState(false);
-  // Connection health is a three-state signal, not a boolean (presence/heartbeat guidance): 'online'
-  // (last poll ok), 'lost' (we connected before but the last polls failed - transient drop) and
-  // 'missing' (never reached the server this session - it is not installed/running). A single failed
-  // poll must NOT flip the whole dashboard to the setup screen, so we only escalate after tracking
-  // whether we ever connected. everConnected/failCount are refs so the backoff loop reads fresh values
-  // without re-subscribing the effect.
   const [connection, setConnection] = R.useState('unknown');
   const everConnected = R.useRef(false);
   const failCount = R.useRef(0);
-  // Signature of the last status we rendered; a poll whose signature matches leaves the state
-  // untouched so an idle dashboard does not re-render. Reset on (re)connect transitions.
+  // Matching signature skips re-render.
   const lastStatusSig = R.useRef(null);
 
   function applyDebug(next) {
@@ -96,7 +76,7 @@ function MSSApp() {
     setManualMessage(null);
     const nextConfig = mode === 'disabled'
       ? { ...config, enabled: false }
-      : { ...config, enabled: true, autoOptimize: true, customMode: true };
+      : { ...config, enabled: true };
     const saved = await saveSettings(nextConfig);
     if (!saved) return;
     if (config.enabled !== nextConfig.enabled) showActivationToast(nextConfig.enabled);
@@ -115,8 +95,7 @@ function MSSApp() {
       try {
         const data = await MSSRequest('/api/status');
         if (!alive) return;
-        // Skip the re-render entirely when the payload is materially unchanged; error/connection
-        // state still updates so a recovery is reflected even if the numbers did not move.
+        // Unchanged payload skips re-render; errors still update.
         const sig = mssStatusSignature(data);
         if (sig === null || sig !== lastStatusSig.current) {
           lastStatusSig.current = sig;
@@ -134,24 +113,19 @@ function MSSApp() {
           setError(tx('statusError') + ' [' + detail + ']');
           setReconnecting(false);
           failCount.current += 1;
-          // Never reached the server this session -> 'missing' (setup screen), but only after a few
-          // consecutive failures so a slow logon-startup or a single blip does not flash the "not
-          // installed" screen. Reached it before and now failing -> 'lost' (keep the dashboard with the
-          // last data + a reconnect banner). 'unknown' means still loading, not offline.
+          // 'missing' only after repeated failures.
           if (everConnected.current) setConnection('lost');
           else setConnection(failCount.current >= 3 ? 'missing' : 'unknown');
         }
       }
     }
     const isVisible = () => document.visibilityState !== 'hidden';
-    // The visible poll cadence is the SAME setting the server uses for its watched memory refresh
-    // (refresh_interval_ms, clamped identically to 250-10000 on the server). One setting drives both.
-    const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 700));
+    // Poll cadence matches the server refresh setting.
+    const visibleMs = Number(config.refreshIntervalMs) || 1000;
     let timer = 0;
     let inFlight = false;
     async function tick() {
-      // Never overlap: a visibility change or a slow fetch could otherwise start a second concurrent
-      // tick, and both would schedule a timer, doubling the poll rate. Skip if one is already running.
+      // Never overlap ticks.
       if (inFlight) return;
       inFlight = true;
       if (timer) { window.clearTimeout(timer); timer = 0; }
@@ -161,15 +135,13 @@ function MSSApp() {
         inFlight = false;
       }
       if (!alive) return;
-      // Normal cadence while healthy; exponential backoff (capped at 10s) after failures so a down
-      // server is not hammered. A self-rescheduling timeout (not setInterval) lets the delay change
-      // per attempt, which a fixed interval cannot.
+      // Backoff: a down server is not hammered.
       const base = isVisible() ? visibleMs : 4000;
       const delay = failCount.current > 0 ? Math.min(10000, base * 2 ** Math.min(failCount.current, 4)) : base;
       timer = window.setTimeout(tick, delay);
     }
     function onVisibility() {
-      // Coming back into view: poll immediately (skip any backoff wait) and resume the fast cadence.
+      // Visible again: poll now.
       if (isVisible()) { if (timer) window.clearTimeout(timer); void tick(); }
     }
     void tick();
@@ -177,12 +149,6 @@ function MSSApp() {
     return () => { alive = false; if (timer) window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [settingsLoaded, reloadNonce, config.refreshIntervalMs]);
 
-  // Foreground beacon. The server's OS-level window enumeration can transiently miss the titled Spotify
-  // window (a tray hide/show, a DWM transition, focus briefly held by a modal), which used to strand a
-  // capped process even while the user was actively using Spotify. The renderer knows focus and
-  // visibility directly and for free, so it pushes a tiny beacon on every change; the server restores
-  // limits while the beacon stays fresh. Event-driven rather than polled, so it fires the instant focus
-  // returns and still fires under Chromium background throttling (which slows timers, not events).
   R.useEffect(() => {
     function beacon() {
       const focused = document.hasFocus();
@@ -244,11 +210,9 @@ function MSSApp() {
     cancelButton.textContent = tx('cancel');
     actions.append(confirmButton, cancelButton);
     const ackRow = document.createElement('label');
-    ackRow.className = 'mss-ack';
     ackRow.setAttribute('style', 'display:flex;gap:8px;align-items:center;margin:8px 0');
     const ackBox = document.createElement('input');
     ackBox.type = 'checkbox';
-    ackBox.className = 'mss-ack-box';
     const ackText = document.createElement('span');
     ackText.textContent = tx('ackLowLimitRisk');
     ackRow.append(ackBox, ackText);
@@ -378,12 +342,12 @@ function MSSApp() {
     setBusy(true);
     setManualMessage(null);
     try {
-      await MSSRequest('/api/action', { method: 'POST', body: { action: 'setManualCap', identity: process.identity, capMB } });
+      await MSSRequest('/api/action', { method: 'POST', body: { action: 'setManualCap', role: process.role, capMB } });
       const updatedStatus = await MSSRequest('/api/status');
       setStatus(updatedStatus);
-      setManualInputs(previous => ({ ...previous, [MSSProcessKey(process)]: String(capMB) }));
-      const background = ['minimized', 'hidden', 'background-visible'].includes(updatedStatus.spotify?.windowState);
-      setManualMessage({ text: tx(background ? 'limitApplied' : 'limitSavedForBackground'), error: false });
+      setManualInputs(previous => ({ ...previous, [process.role]: String(capMB) }));
+      const applied = (updatedStatus.memory?.targets || []).some(target => target.role === process.role && target.capped);
+      setManualMessage({ text: tx(applied ? 'limitApplied' : 'limitSavedForBackground'), error: false });
     } catch (err) {
       setManualMessage({ text: err?.message || tx('helperApiError'), error: true });
     } finally { setBusy(false); }
@@ -391,10 +355,8 @@ function MSSApp() {
   function scheduleManualLimit(process, key, value) {
     const timers = manualApplyTimers.current;
     if (!manualInputOrigins.current.has(key)) {
-      // Seed the pre-edit origin from SERVER truth, not the visible draft: manualInputs now carries
-      // every keystroke, so an in-progress or abandoned draft must never become the origin the
-      // warning modal restores or the pin action prefers.
-      manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultLimitMB));
+      // Origin is server truth, not the draft.
+      manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultCapMB));
     }
     if (timers.has(key)) window.clearTimeout(timers.get(key));
     const input = String(value);
@@ -402,13 +364,12 @@ function MSSApp() {
     const timer = window.setTimeout(() => {
       timers.delete(key);
       const capMB = Number(input);
-      if (!Number.isInteger(capMB) || capMB < 8 || capMB > 512) {
+      if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
         const origin = manualInputOrigins.current.get(key);
         manualInputOrigins.current.delete(key);
-        // Roll the draft back to the last applied truth so a rejected number never lingers as the
-        // displayed value or the next session's origin.
-        setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultLimitMB) }));
-        setManualMessage({ text: tx('limitRange'), error: true });
+        // Rejected numbers roll back to applied truth.
+        setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultCapMB) }));
+        setManualMessage({ text: tx('limitRange', { min: config.policy.minMB, max: config.policy.maxMB }), error: true });
         return;
       }
       const previousValue = manualInputOrigins.current.get(key);
@@ -421,20 +382,13 @@ function MSSApp() {
     if (!countdownComplete) return;
     confirmedManualWarning.current = warning.readyAt;
     setManualWarning(null);
-    void applyManualLimit({ identity: warning.key, role: warning.role }, warning.capMB);
+    void applyManualLimit({ role: warning.role }, warning.capMB);
   }
   async function requestManualLimit(process, key, capMB, previousValue) {
-    const defaultMB = Number(process.defaultLimitMB);
+    const defaultMB = Number(process.defaultCapMB);
     setManualMessage(null);
-    if (!Number.isInteger(capMB) || capMB < 8 || capMB > 512) {
-      setManualMessage({ text: tx('limitRange'), error: true });
-      return;
-    }
     if (capMB === process.manualCapMB) return;
-    if (capMB === defaultMB) {
-      if (process.manualCapMB != null) await clearManualLimit(process, key);
-      return;
-    }
+    // Typing the default saves manual; Auto clears.
     if (capMB < defaultMB && window.localStorage.getItem('mss.skipLowLimit') !== '1') {
       const readyAt = performance.now() + 5000;
       setManualWarning({ key, pid: process.pid, creation: process.creation, role: process.role, capMB, defaultMB, previousValue: String(previousValue ?? process.manualCapMB ?? defaultMB), readyAt });
@@ -450,10 +404,10 @@ function MSSApp() {
       if (timer) window.clearTimeout(timer);
       manualApplyTimers.current.delete(key);
       manualInputOrigins.current.delete(key);
-      await MSSRequest('/api/action', { method: 'POST', body: { action: 'clearManualCap', identity: process.identity || key } });
+      await MSSRequest('/api/action', { method: 'POST', body: { action: 'clearManualCap', role: process.role } });
       const updatedStatus = await MSSRequest('/api/status');
       setStatus(updatedStatus);
-      setManualInputs(previous => ({ ...previous, [key]: String(process.defaultLimitMB) }));
+      setManualInputs(previous => ({ ...previous, [key]: String(process.defaultCapMB) }));
       setManualMessage({ text: tx('limitCleared'), error: false });
     } catch (err) {
       setManualMessage({ text: err?.message || tx('helperApiError'), error: true });
@@ -462,28 +416,26 @@ function MSSApp() {
 
   async function pinCurrentCeiling(process) {
     if (process.manualCapMB != null) return;
-    const key = MSSProcessKey(process);
-    const capMB = Number(manualInputs[key] ?? process.limitMB ?? process.defaultLimitMB ?? 36);
+    const key = process.role;
+    const capMB = Number(manualInputs[key] ?? process.limitMB ?? process.defaultCapMB);
     await applyManualLimit(process, capMB);
   }
 
   const spotify = status?.spotify || {};
   const memory = status?.memory || {};
   const telemetry = status?.telemetry || {};
-  const helperRunning = Boolean(status?.helper?.running);
+  const helperRunning = status != null;
   const targets = Array.isArray(memory.targets) ? memory.targets : [];
   const dispMB = t => MSSResidentMB(memory, t);
   const listMaxMB = Math.max(1, ...targets.map(dispMB));
   const totalMB = targets.reduce((sum, t) => sum + dispMB(t), 0);
   const sortedTargets = [...targets].sort((a, b) => String(a.role).localeCompare(String(b.role)) || dispMB(b) - dispMB(a));
   const events = Array.isArray(status?.recentEvents) ? status.recentEvents : [];
-  // Only Custom (enabled) and Disabled remain, so per-process caps are always editable when enabled.
+  // Only Enabled and Disabled remain, so per-role caps are always editable when enabled.
   const capsEditable = config.enabled === true;
   const serverLabel = MSSServerLabel(status?.helper);
   const cappedCount = targets.filter(target => target.capped).length;
-  // Only a server we have NEVER reached this session shows the full setup screen. A server that was
-  // connected and then dropped keeps the dashboard (last known data) with a non-blocking banner, so a
-  // momentary hiccup does not throw away the view or claim the app is not installed.
+  // Only a server we have NEVER reached this session shows the full setup screen.
   const serverMissing = connection === 'missing';
   const connectionLost = connection === 'lost' || (status != null && !helperRunning);
 
@@ -516,9 +468,6 @@ function MSSApp() {
   );
 }
 
-// Dedicated full-screen empty state shown when the local Memory Sentry server cannot be reached.
-// Explains why a separate per-user process is required, surfaces the raw diagnostic in a monospace
-// block, offers a numbered recovery path, and probes the connection again on demand.
 function MSSServerOffline(props) {
   const { error, reconnecting, onRetry } = props;
   return h('section', { className: 'mss-offline', role: 'alert' },
@@ -536,8 +485,8 @@ function MSSServerOffline(props) {
       h('button', { className: 'mss-btn mss-btn-primary', onClick: onRetry, disabled: reconnecting },
         reconnecting ? h('span', { className: 'mss-spinner', 'aria-hidden': 'true' }) : null,
         tx(reconnecting ? 'retryWorking' : 'retryButton')),
-      h('button', { className: 'mss-btn mss-btn-secondary', onClick: MSSOpenGitHub }, tx('helperButton')),
-      h('button', { className: 'mss-btn mss-btn-secondary', onClick: MSSOpenInstallGuide }, tx('installGuideButton'))
+      h('button', { className: 'mss-btn mss-btn-secondary', onClick: () => window.open(MSS_RELEASES_URL, '_blank', 'noopener,noreferrer') }, tx('helperButton')),
+      h('button', { className: 'mss-btn mss-btn-secondary', onClick: () => window.open(MSS_INSTALL_GUIDE_URL, '_blank', 'noopener,noreferrer') }, tx('installGuideButton'))
     )
   );
 }

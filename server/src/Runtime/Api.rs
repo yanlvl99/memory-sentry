@@ -1,8 +1,4 @@
-//! Loopback-only HTTP/1.1 API for the dashboard: request framing, trusted-origin and bearer-token checks,
-//! the status/config payload serializers and the per-connection handler. It reads and mutates the
-//! shared state and delegates to the persistence and monitor helpers that remain in the parent.
 
-use memory_sentry_windows as windows;
 use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,103 +9,48 @@ use super::*;
 
 pub(crate) fn public_config(settings: &Settings) -> String {
     format!(
-        "{{\"enabled\":{},\"autoOptimize\":{},\"customMode\":{},\"hiddenDelaySeconds\":{},\"refreshIntervalMs\":{},\"trimToCap\":{},\"optimizeWhenBackground\":{},\"optimizeWhenMinimized\":{},\"optimizeWhenHidden\":{},\"policy\":{{\"minMB\":{},\"maxMB\":{}}}}}",
-        settings.enabled, settings.auto_optimize, settings.custom_mode, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.trim_to_cap, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, MIN_CAP_MB, MAX_CAP_MB
+        "{{\"enabled\":{},\"hiddenDelaySeconds\":{},\"refreshIntervalMs\":{},\"optimizeWhenBackground\":{},\"optimizeWhenMinimized\":{},\"optimizeWhenHidden\":{},\"policy\":{{\"minMB\":{},\"maxMB\":{}}}}}",
+        settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, MIN_CAP_MB, MAX_CAP_MB
     )
 }
 
 pub(crate) fn status_payload(state: &AppState) -> String {
     let targets = descendants(state);
-    let process_count = state.snapshot.processes.len();
-    let private_working_set_available = process_count > 0
+    let private_working_set_available = !state.processes.is_empty()
         && state
-            .snapshot
             .processes
             .iter()
-            .all(|p| p.private_working_set_mb.is_some());
-    let displayed_memory_mb = |process: &windows::ProcessRow| {
-        if private_working_set_available {
-            process.private_working_set_mb
-        } else {
-            process.working_set_mb
-        }
-    };
-    let spotify_total_mb: f64 = state
-        .snapshot
-        .processes
-        .iter()
-        .filter_map(displayed_memory_mb)
-        .sum();
-    let target_total_mb: f64 = targets
-        .iter()
-        .filter_map(|(p, _)| displayed_memory_mb(p))
-        .sum();
-    let capped_count = state
-        .active_caps
-        .values()
-        .filter(|r| {
-            state
-                .snapshot
-                .processes
-                .iter()
-                .any(|p| p.pid == r.pid && p.creation == r.creation)
-        })
-        .count();
-
-    // Assemble the per-process JSON straight into one buffer (comma-separated) rather than building
-    // a String per process into a Vec and then joining: this path runs on every dashboard poll and
-    // scales with the Spotify process count, so avoiding the O(n) intermediate allocations matters.
+            .all(|p| p.metrics.and_then(|m| m.private_working_set_mb).is_some());
+    // One buffer avoids a String per process.
     let mut targets_buf = String::new();
     for (p, role) in targets.iter() {
-        let record = state.active_caps.get(&p.pid).filter(|r| r.creation == p.creation);
-        let profile = state.profiles.get(&p.pid).filter(|profile| profile.creation == p.creation);
+        let record = state.active_caps.get(&episode_id(p.info.id));
         let capped = record.is_some();
-        let current_cap = record
-            .and_then(|r| r.applied_maximum_mb)
-            .or_else(|| profile.map(|p| p.current_cap_mb));
-        let default_cap = role.manual_default_cap_mb();
-        let adaptive_status = profile.map(|p| p.last_reason.as_str()).unwrap_or("baseline");
-        let identity = &p.identity;
-        let sub_label = &p.sub_label;
-        let manual_cap = manual_cap_for_identity(&state.settings, identity, *role);
-        // Learned cross-session usage profile for this identity (local-only telemetry): the EWMA
-        // score and the App-Standby-style bucket it falls in, so the dashboard can show "Perfil
-        // aprendido". Null until this identity has been sampled long enough to persist a score.
-        let learned = state.settings.usage_scores.get(identity).copied();
-        let bucket = learned.map(|score| memory_sentry_core::usage_bucket(score as f64).label());
-        // Demand and floor behind the current target: the percentile the policy aims at and the
-        // effective floor (absolute, state or learned) it may not cross. Surfaced in the debug table so
-        // the decision can be read without guessing.
-        let demand_p95 = profile
-            .and_then(|p| p.demand.percentile_mb(memory_sentry_core::DEMAND_PERCENTILE));
-        let floor = profile.map(|p| p.last_floor_mb).unwrap_or(MIN_CAP_MB);
+        let current_cap = record.and_then(|r| r.applied_maximum_mb);
+        let manual_cap = state.settings.manual_role_caps.get(role).copied();
+        let sample = state
+            .samples
+            .get(&episode_id(p.info.id))
+            .copied()
+            .unwrap_or_default();
         if !targets_buf.is_empty() {
             targets_buf.push(',');
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"privateMB\":{},\"cpuPercent\":{},\"pageFaultCount\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"included\":true,\"limitMB\":{},\"manualCapMB\":{},\"defaultLimitMB\":{},\"adaptiveStatus\":{},\"usageScore\":{},\"usageBucket\":{},\"demandP95MB\":{},\"minimumCapMB\":{}}}",
-            p.pid, json_quote(&p.creation.to_string()), json_quote(role.label()),
-            json_optional_string(sub_label.as_deref()),
-            json_quote(identity),
-            json_optional_number(p.working_set_mb),
-            json_optional_number(p.private_working_set_mb),
-            json_optional_number(p.private_mb),
-            json_optional_number(p.cpu_percent),
-            json_optional_u64(p.page_fault_count),
-            json_optional_u64(p.page_faults_delta),
-            json_optional_number(p.page_faults_per_sec),
-            p.error_code,
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
+            p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
+            json_optional_string(p.sub_label.as_deref()),
+            json_optional_number(p.metrics.map(|m| m.working_set_mb)),
+            json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
+            json_optional_number(sample.cpu_percent),
+            json_optional_u64(sample.page_faults_delta),
+            json_optional_number(sample.page_faults_per_sec),
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            default_cap,
-            json_quote(adaptive_status),
-            learned.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            json_optional_string(bucket),
-            json_optional_number(demand_p95),
-            floor
+            episode::provisional_floor_mb(*role),
         );
     }
 
@@ -139,9 +80,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
                 let _ = write!(failures_buf, "{}", json_quote(failure));
             }
             format!(
-                "{{\"time\":{},\"reason\":{},\"applied\":{},\"processes\":[],\"failures\":[{}]}}",
+                "{{\"time\":{},\"applied\":{},\"failures\":[{}]}}",
                 json_quote(&action.time),
-                json_quote(&action.reason),
                 action.applied,
                 failures_buf
             )
@@ -153,8 +93,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         0
     };
-    // How stale the last dashboard focus/visibility beacon is, surfaced in Debug so the foreground
-    // restore path can be verified on a real machine. Null until the renderer has reported once.
+    // Beacon age, for Debug verification.
     let client_state_age_seconds = if state.client_state_at_ms > 0 {
         Some(now_ms().saturating_sub(state.client_state_at_ms) / 1000)
     } else {
@@ -165,41 +104,34 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         available_mb: 0,
         load_percent: 0,
     });
-    let (sys_total_mb, sys_avail_mb, mem_load) =
-        (system.total_mb, system.available_mb, system.load_percent);
-    // Report the same pressure the adaptive engine acts on (read once per pass in update_caps),
-    // not a separate ratio computed here, so the dashboard and the engine never disagree.
-    let pressure_str = state.current_pressure.map(|p| match p {
-        MemoryPressure::Low => "low",
+let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
+    // Named by availability so it cannot read backwards.
+    let pressure_str = match state.current_pressure {
+        MemoryPressure::Low => "scarce",
         MemoryPressure::Normal => "normal",
-        MemoryPressure::High => "high",
-    }).unwrap_or_else(|| pressure_level(mem_load, sys_avail_mb, sys_total_mb));
+        MemoryPressure::High => "plentiful",
+    };
     let memory = format!(
-        "{{\"spotifyTotalMB\":{},\"targetTotalMB\":{},\"processCount\":{},\"targetCount\":{},\"cappedCount\":{},\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"memoryLoadPercent\":{},\"pressureLevel\":{},\"targets\":[{}],\"sampledAt\":{}}}",
-        json_num(spotify_total_mb), json_num(target_total_mb), process_count, targets.len(), capped_count,
-        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_num(mem_load as f64), json_quote(&pressure_str), targets_buf, json_quote(&iso_now())
+        "{{\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}]}}",
+        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf
     );
     let telemetry = format!(
-        "{{\"lastRestoreDurationMs\":{},\"lastRestoreAt\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultDelta\":{},\"pageFaultsPerSecond\":{},\"sampleIntervalMs\":{},\"adaptiveAdjustments\":{},\"lastAdaptiveAdjustmentAt\":{}}}",
+        "{{\"lastRestoreDurationMs\":{},\"lastRestoreAt\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultDelta\":{},\"pageFaultsPerSecond\":{},\"sampleIntervalMs\":{}}}",
         json_optional_number(state.telemetry.last_restore_duration_ms),
         json_optional_string(state.telemetry.last_restore_at.as_deref()),
         state.telemetry.last_restore_restored,
         state.telemetry.last_restore_failures,
         json_optional_u64(state.telemetry.page_fault_delta),
         json_optional_number(state.telemetry.page_faults_per_second),
-        json_optional_u64(state.telemetry.sample_interval_ms),
-        state.telemetry.adaptive_adjustments,
-        json_optional_string(state.telemetry.last_adaptive_adjustment_at.as_deref())
+        json_optional_u64(state.telemetry.sample_interval_ms)
     );
 
     format!(
-        "{{\"ok\":true,\"helper\":{{\"running\":true,\"version\":{},\"node\":\"Server\",\"runtime\":\"Server\",\"startedAt\":{}}},\"spotify\":{{\"found\":{},\"rootPid\":{},\"windowTitle\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}],\"cap\":{{\"active\":{},\"cappedProcesses\":{},\"adaptive\":true,\"minMB\":{},\"maxMB\":{}}}}}",
+        "{{\"ok\":true,\"helper\":{{\"version\":{},\"startedAt\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
         json_quote(VERSION),
         json_quote(&state.started_at),
-        state.root_pid.is_some(),
         state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
-        json_quote(&state.window_title),
-        json_quote(&state.window_state),
+        json_quote(window_state_label(state)),
         json_quote(&state.window_state_reason),
         hidden_seconds,
         state.client_foreground,
@@ -209,11 +141,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         last_action,
         telemetry,
         json_quote(&state.last_error),
-        events_buf,
-        !state.active_caps.is_empty(),
-        capped_count,
-        MIN_CAP_MB,
-        MAX_CAP_MB
+        events_buf
     )
 }
 
@@ -383,9 +311,7 @@ pub(crate) fn write_http_response(
     let cors = origin.filter(|value| trusted_origin(value)).map(|value| format!(
         "Access-Control-Allow-Origin: {value}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 300\r\nVary: Origin\r\n"
     )).unwrap_or_default();
-    // The response head and body go out as two writes instead of one formatted copy of the whole
-    // exchange: the payload is rebuilt per poll and copying ~15 KB into a second String only to
-    // write it once is pure transient allocation. The bytes on the wire are identical.
+    // Two writes avoid copying the rebuilt payload.
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n",
         body.len(), cors
@@ -397,110 +323,59 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-pub(crate) fn live_target_for_identity(
-    state: &AppState,
-    identity: &str,
-) -> Option<(windows::ProcessRow, ProcessRole)> {
-    if !snapshot_fresh(state, now_ms()) {
-        return None;
-    }
-    descendants(state)
-        .into_iter()
-        .find(|(process, _role)| process.identity == identity)
-}
-
-fn manual_cap_identity(state: &AppState, body: &str, action: &str) -> Result<String, String> {
+fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<ProcessRole, String> {
     if !state.settings.enabled {
         return Err(format!(
-            "Enable Memory Sentry before {action} a manual process limit."
+            "Enable Memory Sentry before {action} a manual role limit."
         ));
     }
-    parse_json_string(body, "identity")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "A valid process identity is required.".to_string())
+    parse_json_string(body, "role")
+        .or_else(|| parse_json_string(body, "identity"))
+        .and_then(|value| ProcessRole::from_label(&value))
+        .ok_or_else(|| "A valid process role is required.".to_string())
 }
 
-fn restore_map_entry(map: &mut BTreeMap<String, u32>, key: String, previous: Option<u32>) {
-    match previous {
-        Some(previous) => {
-            map.insert(key, previous);
-        }
-        None => {
-            map.remove(&key);
-        }
-    }
-}
 
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let identity = manual_cap_identity(state, body, "setting")?;
+    let role = manual_cap_role(state, body, "setting")?;
     let cap_mb = parse_json_number(body, "capMB")
         .and_then(|value| u32::try_from(value).ok())
         .ok_or("A whole-number limit is required.")?;
-    if !(MIN_MANUAL_CAP_MB..=MAX_MANUAL_CAP_MB).contains(&cap_mb) {
+    if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
         return Err(format!(
-            "Manual limits must be between {MIN_MANUAL_CAP_MB} and {MAX_MANUAL_CAP_MB} MB."
+            "Manual limits must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."
         ));
     }
-    // Persist the pin by IDENTITY first: it is the source of truth and survives process restarts.
-    let previous = state.settings.manual_role_caps.insert(identity.clone(), cap_mb);
+    let previous = state.settings.manual_role_caps.insert(role, cap_mb);
+    save_manual_cap(state, role, previous)
+}
+
+fn save_manual_cap(
+    state: &mut AppState,
+    role: ProcessRole,
+    previous: Option<u32>,
+) -> Result<(), String> {
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        restore_map_entry(&mut state.settings.manual_role_caps, identity, previous);
+        rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Save the pin only. A limit is applied exclusively while Spotify is backgrounded: the monitor
-    // loop re-resolves every identity pin each poll once the background delay elapses (see
-    // maybe_auto_optimize). Applying it here would cap a process the user is actively using in the
-    // foreground, which the background-only model forbids.
+    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let identity = manual_cap_identity(state, body, "clearing")?;
-    let previous_identity_cap = state.settings.manual_role_caps.remove(&identity);
-    if previous_identity_cap.is_none() {
+    let role = manual_cap_role(state, body, "clearing")?;
+    let previous = state.settings.manual_role_caps.remove(&role);
+    if previous.is_none() {
         return Ok(());
     }
-    if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        restore_map_entry(
-            &mut state.settings.manual_role_caps,
-            identity,
-            previous_identity_cap,
-        );
-        return Err(error);
-    }
-    // Hand the live process back to the adaptive engine now (best-effort); the loop reconciles too.
-    if let Some((process, _role)) = live_target_for_identity(state, &identity) {
-        let record = state
-            .active_caps
-            .get(&process.pid)
-            .filter(|r| r.creation == process.creation && r.manual)
-            .cloned();
-        if let Some(record) = record {
-            if let Err(error) = restore_one_record(state, &record, "custom pin cleared") {
-                log_event(
-                    state,
-                    format!("Limit for {identity} cleared; live restore deferred: {error}"),
-                    "info",
-                );
-            }
-        }
-    }
-    Ok(())
+    save_manual_cap(state, role, previous)
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
     let mut next = state.settings.clone();
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
-    }
-    if let Some(value) = parse_json_bool(body, "autoOptimize") {
-        next.auto_optimize = value;
-    }
-    if let Some(value) = parse_json_bool(body, "customMode") {
-        next.custom_mode = value && next.enabled;
-    }
-    if let Some(value) = parse_json_bool(body, "trimToCap") {
-        next.trim_to_cap = value;
     }
     if let Some(value) = parse_json_bool(body, "optimizeWhenBackground") {
         next.optimize_when_background = value;
@@ -516,62 +391,100 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     }
     next.hidden_delay_seconds = parse_json_number_f64(body, "hiddenDelaySeconds")
         .unwrap_or(next.hidden_delay_seconds)
-        .clamp(0.5, 60.0);
+        .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
     next.refresh_interval_ms = parse_json_number(body, "refreshIntervalMs")
         .unwrap_or(next.refresh_interval_ms)
-        .clamp(250, 10_000);
+        .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
 
-    let policy_changed = next.auto_optimize != state.settings.auto_optimize
-        || next.custom_mode != state.settings.custom_mode;
     let disabling = state.settings.enabled && !next.enabled;
-    if policy_changed || disabling {
-        // Snapshot before restore_all mutates state.active_caps, so we can roll back if the settings
-        // write below never happens (failed > 0 && !disabling returns early).
-        let previous_caps = state.active_caps.clone();
-        let (_, failed) = restore_all(
-            state,
-            if disabling {
-                "plugin disabled"
-            } else {
-                "policy mode changed"
-            },
-        );
-        if failed > 0 && !disabling {
-            // Roll back the in-memory caps so memory and disk stay consistent; settings are not
-            // written on this error path, so active_caps must match the on-disk settings.
-            state.active_caps = previous_caps;
-            let _ = persist_or_log(state);
-            return Err("The setting was not changed because some caps could not be released.".to_string());
-        }
-        if failed > 0 {
-            log_event(
-                state,
-                format!("Memory Sentry is disabled; retrying restoration of {failed} remaining process limit(s)."),
-                "warn",
-            );
-        }
-    }
-    if policy_changed {
-        state.hidden_since_ms = 0;
-    }
+    // Failed write leaves settings live.
     write_settings(&state.settings_path, &next)?;
     state.settings = next;
     log_event(
         state,
         format!(
-            "Settings updated: enabled={}, autoOptimize={}, hiddenDelaySeconds={}, trimToCap={}, optimizeWhen(bg/min/hidden)={}/{}/{}",
+            "Settings updated: enabled={}, hiddenDelaySeconds={}, optimizeWhen(bg/min/hidden)={}/{}/{}",
             state.settings.enabled,
-            state.settings.auto_optimize,
             state.settings.hidden_delay_seconds,
-            state.settings.trim_to_cap,
             state.settings.optimize_when_background,
             state.settings.optimize_when_minimized,
             state.settings.optimize_when_hidden
         ),
         "info",
     );
-    maybe_auto_optimize(state, now_ms());
+    if disabling {
+        // Release now; failures keep retrying while disabled.
+        let (_, failed) = restore_all(state, "plugin disabled");
+        if failed > 0 {
+            // Disabled observe misses orphan records; queue explicitly.
+            queue_retry(state, episode::Action::ReleaseAll, now_ms());
+            log_event(
+                state,
+                format!(
+                    "Memory Sentry is disabled; retrying restoration of {failed} remaining process limit(s)."
+                ),
+                "warn",
+            );
+        }
+    }
+    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
+}
+
+pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
+    let action = parse_json_string(body, "action").unwrap_or_default();
+    match action.as_str() {
+        "setManualCap" | "clearManualCap" => {
+            let result = if action == "setManualCap" {
+                set_manual_cap(state, body)
+            } else {
+                clear_manual_cap(state, body)
+            };
+            match result {
+                Ok(()) => (
+                    200,
+                    "OK",
+                    format!("{{\"ok\":true,\"status\":{}}}", status_payload(state)),
+                ),
+                Err(error) => (
+                    400,
+                    "Bad Request",
+                    format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error)),
+                ),
+            }
+        }
+        "shutdown" => {
+            // Only partial shutdown forgets caps; full shutdown exits.
+            let result = restore_all(state, "installer shutdown request");
+            if result.1 > 0 {
+                // Released caps must not stay applied in policy bookkeeping.
+                state.policy.forget_caps();
+                queue_retry(state, episode::Action::ReleaseAll, now_ms());
+            } else {
+                state.shutdown_requested = true;
+            }
+            let payload = format!("{{\"ok\":{}}}", result.1 == 0);
+            if result.1 == 0 {
+                (200, "OK", payload)
+            } else {
+                (409, "Conflict", payload)
+            }
+        }
+        _ => (
+            400,
+            "Bad Request",
+            r#"{"ok":false,"error":"Unknown action."}"#.to_string(),
+        ),
+    }
+}
+
+pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
+    let focused = parse_json_bool(body, "focused").unwrap_or(false);
+    let visible = parse_json_bool(body, "visible").unwrap_or(false);
+    state.client_foreground = focused && visible;
+    state.client_state_at_ms = now;
+    // Focus return lifts now.
+    maybe_episode_optimize(state, now, memory_pressure());
 }
 
 pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
@@ -662,25 +575,12 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/api/status") => {
-            // Stamp the watch signal so the monitor loop boosts sampling while the dashboard is open.
             state.last_status_request_ms = now_ms();
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
         }
         ("POST", "/api/window-state") => {
-            // The dashboard renderer reports focus/visibility the instant either changes. A fresh
-            // "focused and on-screen" beacon lets a genuinely foreground Spotify always restore its
-            // limits, even when the server's own window enumeration is mid-transition and unknown (the
-            // bug that left a capped process stuck while the user was actively using Spotify). This
-            // path only releases limits; it never caps, so it cannot violate the foreground invariant.
-            let focused = parse_json_bool(&request.body, "focused").unwrap_or(false);
-            let visible = parse_json_bool(&request.body, "visible").unwrap_or(false);
-            state.client_foreground = focused && visible;
-            let now = now_ms();
-            state.client_state_at_ms = now;
-            // Act now rather than waiting for the next poll, so the ceiling lifts the moment focus
-            // returns. The restore inside is throttled and idempotent, so a burst of events is harmless.
-            maybe_auto_optimize(&mut state, now);
+            apply_window_state(&mut state, &request.body, now_ms());
             write_http_response(stream, 200, "OK", r#"{"ok":true}"#, Some(origin));
         }
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
@@ -697,60 +597,8 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             }
         },
         ("POST", "/api/action") => {
-            let action = parse_json_string(&request.body, "action").unwrap_or_default();
-            if action == "setManualCap" || action == "clearManualCap" {
-                let result = if action == "setManualCap" {
-                    set_manual_cap(&mut state, &request.body)
-                } else {
-                    clear_manual_cap(&mut state, &request.body)
-                };
-                match result {
-                    Ok(()) => {
-                        let payload =
-                            format!("{{\"ok\":true,\"status\":{}}}", status_payload(&state));
-                        write_http_response(stream, 200, "OK", &payload, Some(origin));
-                    }
-                    Err(error) => {
-                        let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
-                        write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
-                    }
-                }
-                return;
-            }
-            if action != "restoreNow" && action != "shutdown" {
-                write_http_response(
-                    stream,
-                    400,
-                    "Bad Request",
-                    r#"{"ok":false,"error":"Unknown action."}"#,
-                    Some(origin),
-                );
-                return;
-            }
-            let result = restore_all(
-                &mut state,
-                if action == "shutdown" {
-                    "installer shutdown request"
-                } else {
-                    "manual request"
-                },
-            );
-            let payload = format!(
-                "{{\"ok\":{},\"restored\":{},\"gone\":0,\"failed\":{}}}",
-                result.1 == 0,
-                result.0,
-                result.1
-            );
-            if result.1 == 0 && action == "shutdown" {
-                state.shutdown_requested = true;
-            }
-            write_http_response(
-                stream,
-                if result.1 == 0 { 200 } else { 409 },
-                if result.1 == 0 { "OK" } else { "Conflict" },
-                &payload,
-                Some(origin),
-            );
+            let (status, reason, payload) = api_action(&mut state, &request.body);
+            write_http_response(stream, status, reason, &payload, Some(origin));
         }
         _ => write_http_response(
             stream,
@@ -770,24 +618,18 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
         .port;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("Could not bind local API on 127.0.0.1:{port}: {error}"))?;
-    // Blocking accept instead of a 20 ms nonblocking poll: the old loop woke ~50 times a second
-    // forever (and took the state lock on every wake) just to look for a connection and re-check
-    // the shutdown flag. A parked accept() costs nothing until one arrives, and the shutdown path
-    // never depended on this thread: the handler sets shutdown_requested, the monitor loop breaks
-    // within its 100 ms cadence, and process exit reaps the parked accept (which also unbinds the
-    // port, as the old break did, a few milliseconds later at exit).
+    // Blocking accept avoids waking 50 times a second.
     thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
                     let clone = Arc::clone(&shared);
-                    // Modest explicit stack: the handler is shallow (no recursion) and every payload
-                    // lives on the heap, so each transient connection thread reserves less memory.
+                    // Shallow handler, heap payloads: small explicit stack.
                     let _ = thread::Builder::new()
                         .stack_size(512 * 1024)
                         .spawn(move || handle_http_request(stream, clone));
                 }
-                // Transient accept failures should not busy-spin the loop in place of the old poll.
+                // No busy-spin on accept failure.
                 Err(_) => thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -795,8 +637,7 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
     Ok(())
 }
 
-/// One loopback request to a running server instance, shared by the launcher health check and
-/// the setup shutdown request. Returns the raw response; callers judge the status line.
+/// Shared by health check and shutdown.
 pub(crate) fn loopback_request(
     port: u16,
     token: &str,
@@ -856,8 +697,7 @@ pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // shortcut: socket-level framing limits (16 KiB headers / 32 KiB body) are only exercised in
-    // live debug runs — these tests cover the pure request-trust helpers.
+    // shortcut: framing limits need live runs; tests cover pure helpers.
 
     #[test]
     fn json_quote_escapes_every_response_breaking_character() {

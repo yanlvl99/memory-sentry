@@ -1,4 +1,3 @@
-// Local API client and formatting helpers shared by the dashboard.
 async function MSSRequest(path, options = {}) {
   let response;
   try {
@@ -29,18 +28,9 @@ function MSSRoleLabel(role) {
   if (!MSS_PT) return role;
   return ({ Main: 'Principal', GPU: 'GPU', Renderer: 'Renderização', Utility: 'Utilitário', Crashpad: 'Relatório de falhas', Helper: 'Auxiliar', Audio: 'Áudio' })[role] || role;
 }
-function MSSOpenGitHub() {
-  window.open(MSS_RELEASES_URL, '_blank', 'noopener,noreferrer');
-}
-
-function MSSOpenInstallGuide() {
-  window.open(MSS_INSTALL_GUIDE_URL, '_blank', 'noopener,noreferrer');
-}
 function MSSDate(value) {
   return value ? new Date(value).toLocaleTimeString(MSS_LOCALE) : '—';
 }
-// Shared value picks so every screen reads memory and ceilings the same way:
-// a private-working-set fallback lives next to the format helper it feeds.
 function MSSResidentMB(memory, process) {
   return Number((
     memory && memory.privateWorkingSet
@@ -53,10 +43,7 @@ function MSSCeilingMB(process, fallbackMB) {
     ? Number(process.limitMB ?? process.manualCapMB ?? fallbackMB)
     : null;
 }
-function MSSProcessKey(process) {
-  return process.identity || `${process.pid}:${process.creation}`;
-}
 function MSSServerLabel(helper) {
   if (!helper) return MSS_PT ? 'Servidor' : 'Server';
-  return `${helper.runtime || 'Server'} ${helper.version || ''}`.trim();
+  return `${MSS_PT ? 'Servidor' : 'Server'} ${helper.version || ''}`.trim();
 }

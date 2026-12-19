@@ -1,7 +1,3 @@
-// The hero card. Everything the tool "is" lives here: the composition bar, the mode picker
-// (which now travels with the bar because they describe the same object), the hover readout,
-// the role legend, and the expandable role panel. App.js passes the derived values; Hero just
-// arranges them.
 function Hero(props) {
   const {
     status, config, memory, spotify, debug, saving, busy, helperRunning,
@@ -12,12 +8,10 @@ function Hero(props) {
   } = props;
 
   const modeDisabled = saving || !helperRunning || typeof status?.config?.enabled !== 'boolean';
-  const isCustom = config.enabled;
+  const isEnabled = config.enabled;
   const isDisabled = !config.enabled;
 
-  // A renderer sub-label is a live disambiguator only: the Chromium id is a per-session counter
-  // that resets each launch, so it means nothing for a lone renderer. Utilities keep their stable
-  // service name (network/media/...) unconditionally.
+  // Sub-labels only disambiguate live renderers.
   const rendererCount = targets.filter(t => t.role === 'Renderer').length;
   const subFor = p => (p.subLabel && !(p.role === 'Renderer' && rendererCount < 2)) ? p.subLabel : null;
 
@@ -27,7 +21,7 @@ function Hero(props) {
   else {
     const mb = dispMB(hovered);
     const pct = totalMB > 0 ? Math.round((mb / totalMB) * 100) : 0;
-    const ceiling = MSSCeilingMB(hovered, Number(hovered.defaultLimitMB || 36));
+    const ceiling = MSSCeilingMB(hovered, hovered.defaultCapMB);
     const stateLabel = MSSProcessTag(hovered);
     const parts = [MSSRoleLabel(hovered.role), String(hovered.pid), `${MSSFormatMB(mb)} MB`, tx('pctOfTotal', { value: pct }), stateLabel];
     if (hovered.subLabel && subFor(hovered)) parts.splice(1, 0, subFor(hovered));
@@ -48,17 +42,17 @@ function Hero(props) {
       h('div', { className: 'mss-hero-id' },
         h('div', { className: 'mss-hero-title' }, tx('heroTitle')),
         h('div', { className: 'mss-hero-stats' },
-          h('span', { className: 'mss-hero-stat' }, `${Number(memory.targetCount || 0).toLocaleString(MSS_LOCALE)} ${tx('processesCard').toLowerCase()} · ${cappedCount} ${tx('withCap')}`),
+          h('span', { className: 'mss-hero-stat' }, `${targets.length.toLocaleString(MSS_LOCALE)} ${tx('processesCard').toLowerCase()} · ${cappedCount} ${tx('withCap')}`),
           targets.length && totalMB > 0 ? h('span', { className: 'mss-hero-stat mss-hero-stat-strong', title: tx(memory.privateWorkingSet ? 'privateWorkingSetNote' : 'ramNote') }, `${MSSFormatMB(totalMB)} MB`) : null,
           h('span', { className: 'mss-hero-stat mss-hero-stat-muted', title: debug ? (spotify.windowStateReason || '') : undefined }, `${MSSWindowLabel(spotify.windowState || 'not-detected')}${debug && spotify.windowStateReason ? ` (${String(spotify.windowStateReason).split(' ')[0]})` : ''} · ${serverLabel}`)
         )
       ),
       h('div', { className: 'mss-seg mss-seg-mode', role: 'group', 'aria-label': tx('modeLabel') },
-        h(MSSSegButton, { label: tx('segCustom'), iconName: 'custom', active: isCustom, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('custom'); } }),
+        h(MSSSegButton, { label: tx('segEnabled'), iconName: 'auto', active: isEnabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('enabled'); } }),
         h(MSSSegButton, { label: tx('segDisabled'), iconName: 'disabled', active: isDisabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('disabled'); } })
       )
     ),
-    isDisabled ? h('div', { className: 'mss-notice mss-notice-warn', role: 'status' }, status?.cap?.cappedProcesses ? tx('pluginDisabledRestoring', { count: status.cap.cappedProcesses }) : tx('pluginDisabledNote')) : null,
+    isDisabled ? h('div', { className: 'mss-notice mss-notice-warn', role: 'status' }, cappedCount ? tx('pluginDisabledRestoring', { count: cappedCount }) : tx('pluginDisabledNote')) : null,
     targets.length && totalMB > 0 ? h('div', { className: 'mss-composition', role: 'group', 'aria-label': tx('compositionAria') }, sortedTargets.map(p => {
       const key = `${p.pid}:${p.creation}`;
       const active = expandedRole === p.role;

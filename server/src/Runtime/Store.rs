@@ -1,6 +1,3 @@
-//! Persistence and event-log layer: on-disk settings, the legacy-layout migration, the JSON/TOML-ish
-//! parsers, the recovery-backup file, and the rolling event log. These operations read and write
-//! the data directory and reuse the shared state, types and constants from the parent module.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -8,10 +5,6 @@ use std::io::Write;
 use std::path::Path;
 use super::*;
 
-/// Copy the current rc single-directory data into the split data directory. Removal of the old
-/// folder is owned by the MSI's RemoveLegacyFolder custom action (which also clears the stale
-/// Inno uninstall registry entry), so this only moves data and never deletes. Already-migrated
-/// installs and unsupported 0.* Node recovery are skipped.
 pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     let old = install_dir()?;
     let data = data_dir()?;
@@ -43,41 +36,38 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-/// The raw value text after `"key":`, shared by every flat JSON reader below.
 fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("\"{key}\"");
     let pos = text.find(&marker)? + marker.len();
     text[pos..].trim_start().strip_prefix(':').map(str::trim_start)
 }
 
-pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
-    let tail = json_value_tail(text, key)?;
-    let mut chars = tail.chars();
-    if chars.next()? != '"' {
-        return None;
-    }
+fn unescape_json_string(chars: &mut std::str::Chars<'_>) -> Option<String> {
     let mut out = String::new();
     let mut escaped = false;
-    for ch in chars {
+    for ch in chars.by_ref() {
         if escaped {
-            match ch {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            }
+            out.push(match ch {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            });
             escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
         } else {
-            match ch {
-                '\\' => escaped = true,
-                '"' => return Some(out),
-                other => out.push(other),
-            }
+            out.push(ch);
         }
     }
     None
+}
+
+pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
+    let mut chars = json_value_tail(text, key)?.chars();
+    (chars.next()? == '"').then(|| unescape_json_string(&mut chars))?
 }
 
 pub(crate) fn parse_json_number(text: &str, key: &str) -> Option<u64> {
@@ -117,8 +107,7 @@ pub(crate) fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
     } else {
         return None;
     };
-    // End the literal at a JSON boundary so a hand typo (tru x, truex) is rejected instead of
-    // partially parsed; quoted values were always a parse miss, as with the number helper.
+    // A literal must end at a JSON boundary; typos reject whole.
     match tail.as_bytes().get(literal.len()) {
         None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']') => Some(value),
         Some(_) => None,
@@ -131,47 +120,18 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
         return None;
     }
     let mut values = Vec::new();
-    loop {
-        while chars
-            .clone()
-            .next()
-            .map(char::is_whitespace)
-            .unwrap_or(false)
-        {
+    let skip_ws = |chars: &mut std::str::Chars<'_>| {
+        while chars.clone().next().is_some_and(char::is_whitespace) {
             chars.next();
         }
+    };
+    loop {
+        skip_ws(&mut chars);
         match chars.next()? {
             ']' => return Some(values),
             '"' => {
-                let mut value = String::new();
-                let mut escaped = false;
-                loop {
-                    let ch = chars.next()?;
-                    if escaped {
-                        value.push(match ch {
-                            'n' => '\n',
-                            'r' => '\r',
-                            't' => '\t',
-                            other => other,
-                        });
-                        escaped = false;
-                    } else if ch == '\\' {
-                        escaped = true;
-                    } else if ch == '"' {
-                        values.push(value);
-                        break;
-                    } else {
-                        value.push(ch);
-                    }
-                }
-                while chars
-                    .clone()
-                    .next()
-                    .map(char::is_whitespace)
-                    .unwrap_or(false)
-                {
-                    chars.next();
-                }
+                values.push(unescape_json_string(&mut chars)?);
+                skip_ws(&mut chars);
                 match chars.next()? {
                     ',' => {}
                     ']' => return Some(values),
@@ -183,56 +143,19 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
     }
 }
 
-/// Shared collector for the flat "identity:value" settings arrays. Each entry is split at the
-/// LAST ':' (identities may contain ':'), and the value survives only when the identity's role
-/// prefix is known and `accept` passes. Hand-edited files therefore cannot poison the map;
-/// anything else is dropped.
-fn collect_cap_map(
-    entries: Vec<String>,
-    accept: impl Fn(u32) -> bool,
-) -> BTreeMap<String, u32> {
-    entries
+/// Identity pins from older files drop on load.
+pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<ProcessRole, u32> {
+    parse_json_string_array(text, "manualRoleCaps")
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|entry| {
-            let (identity, raw) = entry.rsplit_once(':')?;
-            let value = raw.parse::<u32>().ok()?;
-            if !identity_role_prefix_ok(identity) || !accept(value) {
-                return None;
-            }
-            Some((identity.to_string(), value))
+            let (role, raw) = entry.rsplit_once(':')?;
+            let cap = raw.parse::<u32>().ok()?;
+            ProcessRole::from_label(role)
+                .filter(|_| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
+                .map(|role| (role, cap))
         })
         .collect()
-}
-
-pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "manualRoleCaps").unwrap_or_default(),
-        |cap| (MIN_MANUAL_CAP_MB..=MAX_MANUAL_CAP_MB).contains(&cap),
-    )
-}
-
-pub(crate) fn parse_auto_role_caps(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "autoRoleCaps").unwrap_or_default(),
-        |cap| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap),
-    )
-}
-
-/// Cross-session usage telemetry: a per-identity busy-fraction score (0..=100).
-pub(crate) fn parse_usage_scores(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "usageScores").unwrap_or_default(),
-        |score| score <= 100,
-    )
-}
-
-/// Learned safe edge per identity: the lowest ceiling that did not make the process thrash.
-/// Values outside the automatic cap range are dropped.
-pub(crate) fn parse_safe_floors(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "safeFloors").unwrap_or_default(),
-        |cap| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap),
-    )
 }
 
 pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
@@ -245,9 +168,7 @@ pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     Ok(parse_settings(&raw, token))
 }
 
-/// Setup's settings: a readable file keeps every field that parses; only an
-/// invalid or missing token is replaced. Defaults are for a file that cannot
-/// be read at all.
+/// Only an invalid token is replaced.
 pub(crate) fn settings_for_setup(
     path: &Path,
     replacement_token: impl FnOnce() -> Result<String, String>,
@@ -269,49 +190,31 @@ fn parse_settings(raw: &str, token: String) -> Settings {
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
     let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
-    let auto_optimize = parse_json_bool(raw, "autoOptimize").unwrap_or(true);
-    let custom_mode = parse_json_bool(raw, "customMode").unwrap_or(false);
-    // Custom is now the only active mode: whenever the plugin is enabled, run the adaptive engine
-    // with per-process identity pins available. Coerce legacy Automatic/Manual settings on load.
-    let (auto_optimize, custom_mode) = if enabled { (true, true) } else { (auto_optimize, custom_mode) };
     let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
-        .clamp(0.5, 60.0);
+        .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
     let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
-        .clamp(250, 10_000);
-    let trim_to_cap = parse_json_bool(raw, "trimToCap").unwrap_or(true);
-    let optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
+        .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
+    let mut optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
     let optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
     let optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
+    // At least one trigger stays selected, even in a hand-edited file.
+    if !optimize_when_background && !optimize_when_minimized && !optimize_when_hidden {
+        optimize_when_background = true;
+    }
     let manual_role_caps = parse_manual_role_caps(raw);
-    let auto_role_caps = parse_auto_role_caps(raw);
-    let usage_scores = parse_usage_scores(raw);
-    let safe_floors = parse_safe_floors(raw);
     Settings {
         port,
         token,
         enabled,
-        auto_optimize,
-        custom_mode,
         hidden_delay_seconds,
         refresh_interval_ms,
-        trim_to_cap,
         optimize_when_background,
         optimize_when_minimized,
         optimize_when_hidden,
         manual_role_caps,
-        auto_role_caps,
-        usage_scores,
-        safe_floors,
     }
-}
-
-fn join_identity_map(map: &BTreeMap<String, u32>) -> String {
-    map.iter()
-        .map(|(identity, value)| json_quote(&format!("{identity}:{value}")))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
@@ -319,13 +222,15 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let temp = path.with_extension("json.tmp");
-    let manual_role_caps = join_identity_map(&settings.manual_role_caps);
-    let auto_role_caps = join_identity_map(&settings.auto_role_caps);
-    let usage_scores = join_identity_map(&settings.usage_scores);
-    let safe_floors = join_identity_map(&settings.safe_floors);
+    let manual_role_caps = settings
+        .manual_role_caps
+        .iter()
+        .map(|(role, value)| json_quote(&format!("{}:{value}", role.label())))
+        .collect::<Vec<_>>()
+        .join(", ");
     let contents = format!(
-        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"autoOptimize\": {},\n  \"customMode\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"trimToCap\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"autoRoleCaps\": [{}],\n  \"usageScores\": [{}],\n  \"safeFloors\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
-        settings.port, json_quote(&settings.token), settings.enabled, settings.auto_optimize, settings.custom_mode, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.trim_to_cap, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, auto_role_caps, usage_scores, safe_floors, CURRENT_SCHEMA_VERSION, VERSION
+        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
+        settings.port, json_quote(&settings.token), settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, CURRENT_SCHEMA_VERSION, VERSION
     );
     let mut file = File::create(&temp).map_err(|e| format!("Could not stage settings: {e}"))?;
     file.write_all(contents.as_bytes())
@@ -335,8 +240,6 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
     Ok(())
 }
 
-/// Replace an unusable settings file with fresh defaults so boot can continue. The bad
-/// file is preserved as `settings.json.bad`; the only fatal failure is the OS RNG itself.
 pub(crate) fn bootstrap_default_settings(path: &Path) -> Result<Settings, String> {
     if path.exists() {
         let bad = path.with_extension("json.bad");
@@ -394,8 +297,6 @@ pub(crate) fn log_event(state: &mut AppState, message: impl Into<String>, level:
     let _ = append_log_line(&state.log_path, &line);
 }
 
-/// Append one line to a log file, creating its directory and rotating first. The one append
-/// path every log uses; callers that cannot fail on logging ignore the result.
 pub(crate) fn append_log_line(path: &Path, line: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -411,10 +312,7 @@ pub(crate) fn append_log_line(path: &Path, line: &str) -> Result<(), String> {
         .map_err(|error| format!("Could not write log {}: {error}", path.display()))
 }
 
-/// Every app log grows one line at a time and never gets read back for correctness, so all logs
-/// share the same cap as helper.log: when a file passes 512 KB it is renamed beside itself as
-/// `<stem>-<ms>.previous.log` and the next append starts a fresh file. Best effort: rotation
-/// failures are ignored because logging must never break the engine.
+/// All logs share one rotation cap.
 pub(crate) fn rotate_log_if_large(path: &Path) {
     let limit = 512 * 1024;
     if fs::metadata(path)
@@ -432,13 +330,33 @@ pub(crate) fn rotate_log_if_large(path: &Path) {
     }
 }
 
-pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
-    let candidates = [
+pub(crate) fn remove_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not delete {}: {error}", path.display())),
+    }
+}
+
+fn backup_paths(path: &Path) -> [PathBuf; 3] {
+    [
         path.to_path_buf(),
         path.with_extension("previous"),
         path.with_extension("tsv.tmp"),
-    ];
-    let mut records = BTreeMap::<(u32, u64), BackupRecord>::new();
+    ]
+}
+
+/// Stale recovery must not survive a declared success.
+pub(crate) fn remove_backup_files(path: &Path) -> Result<(), String> {
+    for candidate in backup_paths(path) {
+        remove_if_exists(&candidate)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, BackupRecord> {
+    let candidates = backup_paths(path);
+    let mut records = BTreeMap::new();
     for candidate in candidates {
         let Ok(raw) = fs::read_to_string(&candidate) else {
             continue;
@@ -448,13 +366,11 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
                 continue;
             }
             let fields: Vec<&str> = line.split('\t').collect();
-            // v2 records carry no original limits: releasing a cap returns the process to the
-            // Windows default soft limits, so identity plus the applied cap is all recovery
-            // needs. v1 files written by older builds have three extra columns (the captured
-            // original minimum/maximum/flags) between the role and the applied cap; skip them.
-            let (applied, applied_at, manual) = match fields.len() {
-                6 => (fields[3], fields[4], fields[5]),
-                8.. => (fields[6], fields[7], fields.get(8).copied().unwrap_or("")),
+            // v2 needs no original limits: release restores Windows defaults.
+            // Role and applied-at columns in v1/v2 files are ignored.
+            let (applied, manual) = match fields.len() {
+                6 => (fields[3], fields[5]),
+                8.. => (fields[6], fields.get(8).copied().unwrap_or("")),
                 _ => continue,
             };
             let (Ok(pid), Ok(creation)) = (fields[0].parse::<u32>(), fields[1].parse::<u64>())
@@ -464,52 +380,55 @@ pub(crate) fn load_backup_file(path: &Path) -> Vec<BackupRecord> {
             if pid == 0 || creation == 0 {
                 continue;
             }
-            let record = BackupRecord {
-                pid,
-                creation,
-                role: fields[2].to_string(),
-                applied_maximum_mb: applied.parse::<u32>().ok(),
-                applied_at: applied_at.to_string(),
-                manual: manual == "manual",
-            };
-            records.insert((pid, creation), record);
+            records.insert(
+                episode::ProcessId { pid, creation_time: creation },
+                BackupRecord {
+                    applied_maximum_mb: applied.parse::<u32>().ok(),
+                    manual: manual == "manual",
+                },
+            );
         }
     }
-    records.into_values().collect()
+    records
 }
 
-pub(crate) fn persist_backups(state: &AppState) -> Result<(), String> {
-    if let Some(parent) = state.backup_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
+    let result = (|| -> Result<(), String> {
+        if let Some(parent) = state.backup_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        if state.active_caps.is_empty() {
+            // A file left behind resurrects released records at startup.
+            return remove_backup_files(&state.backup_path);
+        }
+        let temp = state.backup_path.with_extension("tsv.tmp");
+        let mut contents = format!("{RECOVERY_HEADER}\n");
+        for (id, r) in &state.active_caps {
+            // Empty role/time columns keep the v2 shape readable by older builds.
+            contents.push_str(&format!(
+                "{}\t{}\t\t{}\t\t{}\n",
+                id.pid,
+                id.creation_time,
+                r.applied_maximum_mb
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                if r.manual { "manual" } else { "automatic" }
+            ));
+        }
+        let mut file =
+            File::create(&temp).map_err(|e| format!("Could not stage recovery data: {e}"))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        replace_file(&temp, &state.backup_path)
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            log_event(state, format!("Could not persist recovery data: {error}"), "error");
+            false
+        }
     }
-    if state.active_caps.is_empty() {
-        let _ = fs::remove_file(&state.backup_path);
-        let _ = fs::remove_file(state.backup_path.with_extension("previous"));
-        let _ = fs::remove_file(state.backup_path.with_extension("tsv.tmp"));
-        return Ok(());
-    }
-    let temp = state.backup_path.with_extension("tsv.tmp");
-    let mut contents = format!("{RECOVERY_HEADER}\n");
-    for r in state.active_caps.values() {
-        contents.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\n",
-            r.pid,
-            r.creation,
-            r.role,
-            r.applied_maximum_mb
-                .map(|v| v.to_string())
-                .unwrap_or_default(),
-            r.applied_at
-                .replace(['\t', '\r', '\n'], " "),
-            if r.manual { "manual" } else { "automatic" }
-        ));
-    }
-    let mut file =
-        File::create(&temp).map_err(|e| format!("Could not stage recovery data: {e}"))?;
-    file.write_all(contents.as_bytes())
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    replace_file(&temp, &state.backup_path)
 }
 
 #[cfg(test)]
@@ -549,16 +468,13 @@ mod tests {
     fn setup_settings_keep_everything_but_an_invalid_token() {
         let dir = unique_dir("setup-settings");
         let path = dir.join("settings.json");
-        fs::write(&path, "{\"port\": 39001, \"token\": \"not-hex\", \"enabled\": false, \"trimToCap\": false, \"manualRoleCaps\": [\"Audio:36\"], \"usageScores\": [\"Renderer:#1:40\"], \"safeFloors\": [\"Main:20\"]}")
+        fs::write(&path, "{\"port\": 39001, \"token\": \"not-hex\", \"enabled\": false, \"manualRoleCaps\": [\"Audio:36\"]}")
             .expect("settings file");
         let settings = settings_for_setup(&path, || Ok("a".repeat(32))).expect("settings");
         assert_eq!(settings.port, 39001);
         assert_eq!(settings.token, "a".repeat(32));
         assert!(!settings.enabled);
-        assert!(!settings.trim_to_cap);
-        assert_eq!(settings.manual_role_caps.get("Audio"), Some(&36));
-        assert_eq!(settings.usage_scores.get("Renderer:#1"), Some(&40));
-        assert_eq!(settings.safe_floors.get("Main"), Some(&20));
+        assert_eq!(settings.manual_role_caps.get(&ProcessRole::Audio), Some(&36));
         // Unreadable file: defaults carrying the replacement token.
         let missing = settings_for_setup(&dir.join("missing.json"), || Ok("b".repeat(32)))
             .expect("defaults");
@@ -579,9 +495,9 @@ mod tests {
         .expect("v1 file");
         let records = load_backup_file(&v1);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].pid, 42);
-        assert_eq!(records[0].applied_maximum_mb, Some(36));
-        assert!(records[0].manual);
+        let record = &records[&episode::ProcessId { pid: 42, creation_time: 100 }];
+        assert_eq!(record.applied_maximum_mb, Some(36));
+        assert!(record.manual);
 
         // v2: the original-limit columns are gone.
         let v2 = dir.join("v2.tsv");
@@ -592,9 +508,9 @@ mod tests {
         .expect("v2 file");
         let records = load_backup_file(&v2);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].pid, 43);
-        assert_eq!(records[0].applied_maximum_mb, Some(28));
-        assert!(!records[0].manual);
+        let record = &records[&episode::ProcessId { pid: 43, creation_time: 200 }];
+        assert_eq!(record.applied_maximum_mb, Some(28));
+        assert!(!record.manual);
 
         let _ = fs::remove_dir_all(dir);
     }

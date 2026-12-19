@@ -2,20 +2,18 @@
 
 The server is the per-user Rust process that does the Windows memory work for the Spicetify Custom App: process discovery and classification, working-set limits, the loopback dashboard API, per-install authentication, recovery persistence, per-user startup, and guarded upgrade/uninstall commands. For installation steps, see [INSTALLATION.md](INSTALLATION.md); for behavior measurements, see [BENCHMARKING.md](BENCHMARKING.md).
 
-Process discovery, classification, command lines, memory counters and the working-set operations come from the MemLeash library, pinned by commit in `server/Cargo.toml`. What stays local is the policy, the API, persistence, window-state classification and the installer's process enumeration.
+Process discovery, classification, command lines, memory counters and the working-set operations come from the MemLeash library, pinned by commit in `server/Cargo.toml`. What stays local is the policy, the API and persistence. Window-state classification is MemLeash's, over the principal process's windows; the installer's process enumeration is MemLeash's `find_by_name`, narrowed by its `image_path` match and stopped through its identity-revalidated `terminate`, fail-closed when a same-name process cannot be read.
 
 ## Current behavior
 
-After the configured background delay, the server applies adaptive working-set limits across Spotify's process tree, with behavior varying by process role and identity. In Custom mode, a process can instead be pinned manually while its siblings keep adapting. Pins and learned profiles persist across Spotify restarts and PID changes, while applied caps are recorded per process instance so they can be released on recovery. The algorithm and its thresholds are described in [BENCHMARKING.md](BENCHMARKING.md), not duplicated here.
-
-This is the behavior the current code implements, not a settled design: the policy is still being evaluated and may change.
+After the configured background delay in a selected trigger state (minimized, visible but unfocused, or hidden in the tray), each process in Spotify's tree is trimmed once per background episode and, when memory pressure calls for it, capped at its role floor — housekeeping roles first when memory is scarce. A visible window and plentiful memory stay trim-only. A process with an active audio session is never trimmed or capped. Returning to the foreground, an unknown window state, or disabling releases everything, and startup releases whatever a previous run left. A manual limit is per role and only sets the cap value when the trigger and pressure already call for a cap. Role floors are provisional starting points for pilot calibration, not measured values. A cap trims first, then pins floor and ceiling at the same value — trimming after pinning would empty the working set past the hard floor. If pinning fails with a Win32 error, the server falls back to a ceiling-only cap at the same value and logs it as such.
 
 ## Safety model
 
 1. Each working-set change verifies the target process creation timestamp before modifying or releasing limits, so a reused PID is never touched.
-2. A recovery record is durable before a process's first limit: initial and manual limits are persisted before applying, while re-base and adaptive adjustments update the recorded value after applying. Releasing returns the process to the Windows default soft limits; no original limits are read or restored.
+2. A recovery record carrying the new value is durable before a limit is applied. Releasing returns the process to the Windows default soft limits; no original limits are read or restored. A failed action is retried by the monitor; a queued trim or cap only runs while its trigger still holds.
 3. A failed release retains its recovery record and can block upgrade or uninstall.
-4. Discovery is fail-closed: a partial scan (a skipped process, unavailable audio sessions, or every command line unreadable) is a discovery error that blocks applying or adapting until a complete pass lands, and existing limits are not released on a bad snapshot.
+4. Discovery is fail-closed: a partial scan (a skipped process, unavailable audio sessions, or every command line unreadable) is a discovery error that blocks applying limits until a complete pass lands, and existing limits are not released on a bad snapshot.
 5. The server API binds only to `127.0.0.1`, requires a per-install token, and checks the Host header and the Spotify HTTPS Origin.
 6. The Custom App does not download or execute the server; it only talks to the local API.
 7. Setup is per-user and does not request elevation or disable Windows security tools.

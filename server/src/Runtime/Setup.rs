@@ -1,7 +1,3 @@
-//! Install, configuration, autostart and upgrade operations for the Memory Sentry server. These
-//! are the CLI-time entry points (configure / swap / pre-uninstall / restore-limits / check-os)
-//! plus Spicetify integration. They reuse the shared runtime state and persistence helpers that
-//! remain in the parent module (visible to descendants through `use super::*;`).
 
 use super::*;
 use memory_sentry_windows as windows;
@@ -36,9 +32,6 @@ fn write_configured_app(index_path: &Path, token: &str) -> Result<(), String> {
     replace_file(&temp, index_path)
 }
 
-/// Rewrites only the token declaration. A placeholder that happens to appear outside
-/// `const MSS_TOKEN = '__MSS_TOKEN__'` stays untouched - that is the failure mode that used to
-/// blank the dashboard on install, so a stray literal fails closed instead of being substituted.
 fn replace_token_declaration(source: &str, token: &str) -> Result<String, String> {
     const DECLARATION: &str = "const MSS_TOKEN = '__MSS_TOKEN__'";
     let start = source.find(DECLARATION).ok_or_else(|| {
@@ -53,8 +46,6 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-/// Expands `%NAME%` references in a registry value using the process
-/// environment (e.g. `%USERPROFILE%` in a user PATH entry).
 fn expand_env_vars(value: &str) -> String {
     let mut expanded = String::with_capacity(value.len());
     let mut rest = value;
@@ -76,12 +67,6 @@ fn expand_env_vars(value: &str) -> String {
     expanded
 }
 
-/// Reads the `Path` value of a registry key with `reg query`, returning its
-/// folders in order. The MSI `ConfigureApp` action runs under the Windows
-/// Installer service, whose environment was built before the user installed
-/// Spicetify, so the PATH the installer process sees can be stale — the
-/// registry holds the current one. Missing keys or unreadable values yield
-/// an empty list.
 fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
     let output = Command::new("reg")
         .args(["query", &format!("{hive}\\{key}"), "/v", "Path"])
@@ -112,21 +97,11 @@ fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
     folders
 }
 
-fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<PathBuf> {
-    checked.push(candidate.clone());
-    candidate.is_file().then_some(candidate)
-}
-
-/// Locates `spicetify.exe`, returning the path found and every location that
-/// was checked (used in the error message so `setup.log` shows where the
-/// installer looked instead of only repeating that it was not found).
+/// Checked locations feed the setup error message.
 fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
-    // Candidate locations in the order they are checked; the checked list feeds the error
-    // message so setup.log shows where the installer looked.
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    // PATH from the process environment first, then from the registry — a
-    // process started before Spicetify was installed keeps a stale copy.
+    // Registry PATH may be newer than this process copy.
     let mut folders: Vec<PathBuf> = std::env::var("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -158,10 +133,7 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
                 .join("Links")
                 .join("spicetify.exe"),
         );
-        // WinGet portable packages extract under
-        // `WinGet\Packages\Spicetify.Spicetify_*` — the suffix changes per
-        // version, so sweep the folders with that prefix. Some portable zips
-        // extract one folder deep.
+        // WinGet package suffixes vary by version; sweep matching folders.
         let packages = root.join("Microsoft").join("WinGet").join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -208,8 +180,9 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
 
     let mut checked = Vec::new();
     for candidate in candidates {
-        if let Some(found) = check_candidate(candidate, &mut checked) {
-            return (Some(found), checked);
+        checked.push(candidate.clone());
+        if candidate.is_file() {
+            return (Some(candidate), checked);
         }
     }
     (None, checked)
@@ -283,9 +256,7 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
     }
 }
 
-/// Best-effort removal of the pre-split Custom App so an upgrade does not leave a duplicate
-/// sidebar icon. It drops the old `custom_apps` entry and deletes the old folder; the pending
-/// `spicetify apply` refreshes the client. Missing entries are ignored.
+/// Pre-split app would duplicate the icon.
 fn cleanup_legacy_custom_app(cli: &Path) {
     let removal = format!("{LEGACY_APP_NAME}-");
     let _ = Command::new(cli)
@@ -304,9 +275,7 @@ fn cleanup_legacy_custom_app(cli: &Path) {
 
 pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let (os_name, build) = windows::detect_supported_client_os()?;
-    // Reject a mismatched-architecture installer (e.g. the x64 package chosen on an ARM64 PC that
-    // cannot emulate it) before touching any file. The MSI ConfigureApp custom action runs with
-    // Return="check", so returning Err rolls the whole install back with this message.
+    // Reject mismatched-architecture installers.
     let built_arch = match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",
@@ -326,8 +295,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let data = data_dir()?;
     let legacy = install_dir()?;
     let settings_path = data.join("settings.json");
-    // Tolerate a stray wrapping quote or trailing backslash from the caller's command line so a
-    // well-intentioned path never looks like a missing package.
+    // Tolerate stray quotes/backslashes in caller paths.
     let app_dir = PathBuf::from(app_dir_arg.trim().trim_matches('"').trim_end_matches('\\'));
     let index_path = app_dir.join("index.js");
     if !index_path.is_file() || !app_dir.join("manifest.json").is_file() {
@@ -337,47 +305,18 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
         );
     }
 
-    // Legacy Node installations must restore before this server takes over.
-    let legacy_backup = legacy.join("working-set-backup.json");
-    let legacy_helper = legacy.join("helper.js");
-    if legacy_backup.exists() {
-        if !legacy_helper.is_file() {
-            return Err("A legacy Node recovery backup exists but helper.js is missing. Restore the old limits before migrating; recovery data was preserved.".to_string());
-        }
-        stop_legacy_node_helper(&legacy)?;
-        let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits, then rerun setup.")?;
-        let result = Command::new(node)
-            .arg(&legacy_helper)
-            .arg("--restore-limits")
-            .output()
-            .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
-        if !result.status.success() {
-            return Err("The previous helper could not restore every working-set limit. Installation stopped and the recovery backup was preserved.".to_string());
-        }
-        cleanup_legacy_node_files(&legacy)?;
-    } else if legacy_helper.exists() {
-        // No legacy backup means the previous helper is idle; stop only this project's
-        // matching Node process and remove its now-obsolete runtime files.
-        cleanup_legacy_node_files(&legacy)?;
-    }
+    restore_legacy_node(&legacy, true)?;
 
-    // Carry the previous single-directory settings/logs into the data folder before reading them,
-    // so an upgrade keeps the user's configuration. Copy-only and idempotent; the installer removes
-    // the legacy folder afterwards.
+    // Migrate before reading to keep configuration.
     migrate_legacy_layout()?;
 
-    // One settings parser for setup and the monitor. A readable file keeps
-    // every field that parses (saved port, caps, usage, floors, toggles);
-    // only an invalid token is replaced, by the one already in the Custom
-    // App or a fresh one, so app and server agree. Defaults are only for a
-    // file that cannot be read at all.
+    // One settings parser for setup and the monitor.
     let settings = settings_for_setup(&settings_path, || {
         load_app_token(&index_path).map(Ok).unwrap_or_else(windows::random_token)
     })?;
     write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
-    // Start the local API before "spicetify apply" restarts Spotify, so the
-    // Custom App does not race server startup during its first render.
+    // API first: no startup race on first render.
     let cli = configure_spicetify(APP_NAME)?;
     cleanup_legacy_custom_app(&cli);
     if let Err(error) = launch_monitor() {
@@ -492,48 +431,46 @@ fn unregister_spicetify() -> Result<(), String> {
     Ok(())
 }
 
-fn read_legacy_node_backup() -> bool {
-    if let Ok(dir) = install_dir() {
-        dir.join("working-set-backup.json").exists()
-    } else {
-        false
+// Legacy Node limits restore through the old helper before this server acts.
+fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> {
+    let helper = legacy.join("helper.js");
+    if !legacy.join("working-set-backup.json").exists() {
+        return if cleanup_idle && helper.exists() {
+            cleanup_legacy_node_files(legacy)
+        } else {
+            Ok(())
+        };
     }
+    if !helper.is_file() {
+        return Err("A legacy Node recovery backup exists but helper.js is missing. Restore the old limits before migrating; recovery data was preserved.".to_string());
+    }
+    stop_legacy_node_helper(legacy)?;
+    let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits, then rerun setup.")?;
+    let result = Command::new(node)
+        .arg(&helper)
+        .arg("--restore-limits")
+        .output()
+        .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
+    if !result.status.success() {
+        return Err("The previous helper could not restore every working-set limit. Stopped and the recovery backup was preserved.".to_string());
+    }
+    cleanup_legacy_node_files(legacy)
 }
 
 pub fn prepare_upgrade() -> Result<(), String> {
     let program = program_dir()?;
     let data = data_dir()?;
     let legacy = install_dir()?;
-    // Settings may still live in the old single directory until this upgrade migrates them.
+    // Old layout may still hold settings.
     let settings_path = if data.join("settings.json").is_file() {
         data.join("settings.json")
     } else {
         legacy.join("settings.json")
     };
 
-    // Migrate the previous Node helper only after its own recovery command succeeds.
-    if read_legacy_node_backup() {
-        let legacy_helper = legacy.join("helper.js");
-        if !legacy_helper.is_file() {
-            return Err("A legacy Node recovery backup exists but helper.js is missing. Recovery data was preserved.".to_string());
-        }
-        stop_legacy_node_helper(&legacy)?;
-        let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits.".to_string())?;
-        let output = Command::new(node)
-            .arg(&legacy_helper)
-            .arg("--restore-limits")
-            .output()
-            .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
-        if !output.status.success() {
-            return Err(
-                "Legacy recovery failed. Upgrade stopped and the backup was preserved.".to_string(),
-            );
-        }
-        cleanup_legacy_node_files(&legacy)?;
-    }
+    restore_legacy_node(&legacy, false)?;
 
-    // Ask a running instance of the server to restore limits and exit. This is best-effort: an
-    // unreadable settings file must not block the forced stop that follows.
+    // Ask a running instance of the server to restore limits and exit.
     if settings_path.is_file() {
         if let Ok(settings) = load_settings(&settings_path) {
             let _ = request_shutdown(settings.port, &settings.token);
@@ -541,38 +478,31 @@ pub fn prepare_upgrade() -> Result<(), String> {
         thread::sleep(Duration::from_millis(400));
     }
 
-    // Stop any running server before migrating data or replacing files, matching either the old
-    // single-directory executable or the new program-directory executable so a lingering
-    // pre-split process releases its file lock and the single-instance mutex.
+    // Stop either install layout before replacing files.
     let old_exe = legacy.join("MemorySentry.exe");
     let installed_exe = program.join("MemorySentry.exe");
     windows::force_terminate_installed_process(&old_exe)?;
     windows::force_terminate_installed_process(&installed_exe)?;
 
-    // With the previous instance stopped, the old directory is unlocked and data can move.
+    // Stopped instance unlocks the data.
     migrate_legacy_layout()?;
 
-    // Recover any durable records left behind by a crash or an unresponsive helper.
+    // Crash records still recover.
     let backup_path = data.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
     let mut failures = Vec::new();
-    for record in &records {
-        if let Err(error) = release_record(record) {
+    for id in records.keys() {
+        if let Err(error) = release_id(*id) {
             failures.push(error.message);
         }
     }
     if !failures.is_empty() {
         return Err(format!("Upgrade stopped because some working-set limits could not be restored; recovery data was preserved:\n{}", failures.join("\n")));
     }
-    let _ = fs::remove_file(&backup_path);
-    let _ = fs::remove_file(backup_path.with_extension("previous"));
-    let _ = fs::remove_file(backup_path.with_extension("tsv.tmp"));
+    remove_backup_files(&backup_path)?;
     Ok(())
 }
 
-/// Replace the installed server with a new build while Spotify keeps running.
-/// The running instance restores its limits and exits, the new executable is put in
-/// place, and the monitor is relaunched; the plugin reconnects on its next poll.
 pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
     let source = PathBuf::from(new_exe_arg);
     if !source.is_file() {
@@ -598,7 +528,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok());
         if active_pid
-            .map(|pid| windows::process_matches_executable(pid, &installed_exe))
+            .map(|pid| memleash::ProcessId::from_pid(pid).and_then(memleash::image_path).is_ok_and(|actual| windows::image_path_matches(&actual, &installed_exe)))
             .unwrap_or(false)
         {
             thread::sleep(Duration::from_millis(100));
@@ -606,10 +536,10 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
             break;
         }
     }
-    // A process that ignored the shutdown request is force-terminated before replacement.
+    // Ignored shutdown: force-stop.
     windows::force_terminate_installed_process(&installed_exe)?;
 
-    // In-place swap is only possible after the old process released the executable.
+    // Swap needs the exe released.
     let same_file = source
         .canonicalize()
         .ok()
@@ -643,8 +573,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
 }
 
 pub fn pre_uninstall() -> Result<(), String> {
-    // Do not make the user close Spotify just to uninstall. Restore and stop the helper first,
-    // remove its logon launch registration, then let spicetify apply refresh/restart Spotify.
+    // Do not make the user close Spotify just to uninstall.
     let base = data_dir()?;
     prepare_upgrade()?;
     unregister_startup()?;
@@ -692,57 +621,156 @@ fn cleanup_legacy_startup() {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HelperIdentity {
+    Confirmed,
+    Ambiguous,
+    NotHelper,
+}
+
+/// Only an absolute script path right after the executable confirms identity;
+/// anything that could be the helper blocks deletion instead of being killed.
+fn command_line_runs_helper(command_line: &str, helper: &Path) -> HelperIdentity {
+    let mut token = String::new();
+    let mut started = false;
+    let mut quoted = false;
+    let mut chars = command_line.chars().peekable();
+    let mut tokens = Vec::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            // A quoted empty argument is still an argument: dropping it
+            // would shift the helper into the script position.
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            '\\' if chars.peek() == Some(&'"') => {
+                token.push(chars.next().unwrap());
+                started = true;
+            }
+            ch if ch.is_whitespace() && !quoted => {
+                if started {
+                    tokens.push(std::mem::take(&mut token));
+                    started = false;
+                }
+            }
+            ch => {
+                token.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        tokens.push(token);
+    }
+    // No executable token means the command line could not be read.
+    if tokens.first().is_none_or(|exe| exe.is_empty()) {
+        return HelperIdentity::Ambiguous;
+    }
+    let Ok(helper) = fs::canonicalize(helper) else {
+        return HelperIdentity::Ambiguous;
+    };
+    let is_helper = |token: &str| {
+        Path::new(token).is_absolute()
+            && fs::canonicalize(token).is_ok_and(|path| path == helper)
+    };
+    let script = match tokens.get(1).map(String::as_str) {
+        Some("--") => tokens.get(2),
+        _ => tokens.get(1),
+    };
+    if script.is_some_and(|token| is_helper(token)) {
+        return HelperIdentity::Confirmed;
+    }
+    // A helper path or bare helper.js anywhere else may be the script behind
+    // Node options we do not parse, or a relative launch: never guess.
+    let mentions = tokens.iter().skip(1).any(|token| {
+        is_helper(token)
+            || (!Path::new(token).is_absolute()
+                && Path::new(token)
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("helper.js")))
+    });
+    if mentions {
+        HelperIdentity::Ambiguous
+    } else {
+        HelperIdentity::NotHelper
+    }
+}
+
 fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
     let helper = base.join("helper.js");
     if !helper.exists() {
         return Ok(());
     }
-    let safe_path = helper.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$target = '{}'; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains($target) -and $_.CommandLine.Contains('helper.js') }} | ForEach-Object {{ Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }}; exit 0",
-        safe_path
-    );
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Could not stop the legacy Memory Sentry Node process: {e}"))?;
-    if !output.success() {
-        return Err("Could not stop the legacy Memory Sentry Node process safely; recovery files were preserved.".to_string());
+    // Unreadable Node processes block deletion: identity must be confirmed.
+    let discovery = memleash::find_by_name("node.exe")
+        .map_err(|error| format!("Could not enumerate Node processes; recovery files were preserved: {error}"))?;
+    if discovery.skipped > 0 {
+        return Err(format!(
+            "{} Node process(es) could not be read; recovery files were preserved.",
+            discovery.skipped
+        ));
+    }
+    for process in discovery.processes {
+        let command_line = match memleash::command_line(process.id) {
+            Ok(command_line) => command_line,
+            Err(memleash::Error::ProcessGone { .. } | memleash::Error::PidReused { .. }) => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Could not read Node PID {} command line; recovery files were preserved: {error}",
+                    process.id.pid
+                ));
+            }
+        };
+        match command_line_runs_helper(&command_line, &helper) {
+            HelperIdentity::Confirmed => {}
+            HelperIdentity::NotHelper => continue,
+            HelperIdentity::Ambiguous => {
+                return Err(format!(
+                    "Node PID {} may run the legacy helper; identity could not be confirmed and recovery files were preserved.",
+                    process.id.pid
+                ));
+            }
+        }
+        if !memleash::terminate(process.id, 1, Duration::from_secs(3)).map_err(|error| {
+            format!("Could not stop legacy helper PID {}; recovery files were preserved: {error}", process.id.pid)
+        })? {
+            return Err(format!(
+                "Legacy helper PID {} did not exit; recovery files were preserved.",
+                process.id.pid
+            ));
+        }
     }
     Ok(())
 }
 
 fn cleanup_legacy_node_files(base: &Path) -> Result<(), String> {
     stop_legacy_node_helper(base)?;
-    let _ = fs::remove_file(base.join("helper.js"));
-    let _ = fs::remove_file(base.join("working-set-backup.json"));
-    let _ = fs::remove_dir_all(base.join("node_modules"));
+    for path in [base.join("helper.js"), base.join("working-set-backup.json")] {
+        remove_if_exists(&path)?;
+    }
+    match fs::remove_dir_all(base.join("node_modules")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not delete legacy node_modules: {error}")),
+    }
     cleanup_legacy_startup();
     Ok(())
 }
 
 pub fn restore_limits_command() -> Result<(), String> {
     let base = data_dir()?;
-    if read_legacy_node_backup() {
+    if install_dir().is_ok_and(|dir| dir.join("working-set-backup.json").exists()) {
         return Err("This installation still has the legacy Node recovery format. Use its installed Node helper to restore limits before changing versions.".to_string());
     }
     let backup_path = base.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
     let mut failed = Vec::new();
-    for record in &records {
-        match release_record(record) {
-            Ok(ReleaseOutcome::Released) => println!("Released PID {}", record.pid),
+    for id in records.keys() {
+        match release_id(*id) {
+            Ok(ReleaseOutcome::Released) => println!("Released PID {}", id.pid),
             Ok(ReleaseOutcome::ProcessGone | ReleaseOutcome::PidReused) => {
-                println!("Skipped exited/reused PID {}", record.pid)
+                println!("Skipped exited/reused PID {}", id.pid)
             }
             Err(error) => failed.push(error.message),
         }
@@ -753,9 +781,7 @@ pub fn restore_limits_command() -> Result<(), String> {
             failed.join("\n")
         ));
     }
-    let _ = fs::remove_file(&backup_path);
-    let _ = fs::remove_file(backup_path.with_extension("previous"));
-    let _ = fs::remove_file(backup_path.with_extension("tsv.tmp"));
+    remove_backup_files(&backup_path)?;
     println!("Recovery completed. {} record(s) processed.", records.len());
     Ok(())
 }
@@ -774,6 +800,64 @@ mod tests {
         let expected = format!("const MSS_TOKEN = '{}';", TOKEN);
         assert!(updated.contains(&expected));
         assert_eq!(updated.matches(TOKEN).count(), 1);
+    }
+
+    #[test]
+    fn helper_identity_is_the_script_token() {
+        let base = std::env::temp_dir().join(format!(
+            "mss-legacy-helper-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let install = base.join("SpicetifyMemorySentryLongName");
+        fs::create_dir_all(install.join("sub")).expect("install dir");
+        let helper = install.join("helper.js");
+        fs::write(&helper, "").expect("helper file");
+        let absolute = helper.to_string_lossy().into_owned();
+        let mut cases: Vec<(String, HelperIdentity)> = vec![
+            (format!(r#""C:\Program Files\nodejs\node.exe" "{absolute}""#), HelperIdentity::Confirmed),
+            (format!("node.exe --max-old-space-size=512 {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe --title foo {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe -- {absolute} --eval x"), HelperIdentity::Confirmed),
+            ("node.exe helper.js".to_string(), HelperIdentity::Ambiguous),
+            (r"node.exe .\helper.js".to_string(), HelperIdentity::Ambiguous),
+            (r"node.exe sub\..\helper.js".to_string(), HelperIdentity::Ambiguous),
+            (format!(r"node.exe \\?\{absolute}"), HelperIdentity::Confirmed),
+            (format!("node.exe {}", absolute.replace('\\', "/")), HelperIdentity::Confirmed),
+            (format!("node.exe {}", absolute.to_ascii_uppercase()), HelperIdentity::Confirmed),
+            (format!(r#"node.exe --eval "require('{absolute}')""#), HelperIdentity::NotHelper),
+            (format!("node.exe -e code {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe other.js {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe {absolute}.bak"), HelperIdentity::NotHelper),
+            (format!("node.exe --require {absolute} other.js"), HelperIdentity::Ambiguous),
+            ("node.exe --version".to_string(), HelperIdentity::NotHelper),
+            (format!(r#"node.exe "" "{absolute}""#), HelperIdentity::Ambiguous),
+            (format!(r#""" "{absolute}""#), HelperIdentity::Ambiguous),
+            (String::new(), HelperIdentity::Ambiguous),
+            ("   ".to_string(), HelperIdentity::Ambiguous),
+            (r"node.exe other\helper.js".to_string(), HelperIdentity::Ambiguous),
+            (
+                format!(
+                    "node.exe {}",
+                    base.join("Elsewhere").join("helper.js").display()
+                ),
+                HelperIdentity::NotHelper,
+            ),
+        ];
+        // 8.3 aliases exist only where the volume generates them.
+        let short = base.join("SPICET~1").join("helper.js");
+        if fs::canonicalize(&short).is_ok() {
+            cases.push((format!("node.exe {}", short.display()), HelperIdentity::Confirmed));
+            cases.push((r"node.exe ..\SPICET~1\helper.js".to_string(), HelperIdentity::Ambiguous));
+        }
+        for (command_line, expected) in cases {
+            assert_eq!(
+                command_line_runs_helper(&command_line, &helper),
+                expected,
+                "{command_line}"
+            );
+        }
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

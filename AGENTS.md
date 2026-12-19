@@ -6,8 +6,8 @@ open issues, in-progress checklists, or benchmark readings belong elsewhere.
 
 ## What Memory Sentry is
 
-An open-source utility that reduces Spotify Desktop's resident RAM while it runs in the background,
-by applying adaptive working-set limits to individual Spotify processes. It manages the **resident
+An open-source utility that reduces Spotify Desktop's resident RAM while it runs in the background;
+the episode policy lives in `docs/SERVER.md` and is not repeated elsewhere. It manages the **resident
 working set** only; it does not decommit memory or reduce committed memory. The project is
 experimental.
 
@@ -20,18 +20,16 @@ Two parts, never conflated:
   Settings, Diagnostics, Footer, App). It talks to the server over a loopback HTTP API.
 - **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the Windows
   memory operations. It is a Cargo workspace:
-  - `crates/Core` (`memory-sentry-core`): platform-independent adaptive policy and unit tests. No
+  - `crates/Core` (`memory-sentry-core`): platform-independent episode policy and unit tests. No
     Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (window-state
-    classification, the installer's process enumeration, arch check, single-instance lock).
+  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (arch check, single-instance lock, token generation).
     `#![cfg(windows)]`. Process discovery and classification, command lines, memory counters,
-    working-set caps/trims/pins, window enumeration, foreground and audio-session detection and
-    system memory readings come from the MemLeash library, pinned by commit in
+    working-set caps/trims/pins, window enumeration and classification, foreground and audio-session detection,
+    system memory readings and the installer's process enumeration, image-path match and forced stop come from the MemLeash library, pinned by commit in
     `server/Cargo.toml`; releasing a cap returns the process to the Windows default soft limits.
   - `src/`: the `memory-sentry-server` binary. `Runtime.rs` (facade) plus in-crate modules
     `Runtime/{Setup,Store,Api,Monitor}.rs`, and `main.rs` (CLI entry: configure, monitor, launch,
-    swap, uninstall). The Spotify profile (executable name, Chromium role tokens, sub-labels) is
-    built in `Monitor.rs` with MemLeash's profile builder.
+    swap, uninstall). The Spotify profile is MemLeash's Chromium preset, classification only, in `Monitor.rs`.
 
 The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships the server
 (`MemorySentry.exe`) and the Custom App. `scripts/build-package.ps1` builds it.
@@ -55,7 +53,7 @@ Packaging: `scripts/build-package.ps1`. Safe, non-mutating binary checks: `--ver
 
 ## Documentation responsibilities
 
-Keep each document to its own purpose; do not duplicate the adaptive algorithm across files.
+Keep each document to its own purpose; do not duplicate the episode policy across files.
 
 - `README.md` — landing page: what it is, trade-off, requirements, install pointer, doc index.
 - `docs/INSTALLATION.md` — install, upgrade, repair, uninstall, data/log retention.

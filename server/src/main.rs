@@ -1,15 +1,9 @@
-//! Command-line entry point for the Memory Sentry server.
-//!
-//! Windows 10 and Windows 11 desktop editions only. The platform-independent
-//! policy remains testable cross-platform, but Win32 operations fail closed off Windows.
 
 #[cfg(windows)]
 mod Runtime;
 
-use memory_sentry_core::{
-    ADJUSTMENT_COOLDOWN_MS, MemoryTier, decide_adjustment, faults_since, memory_tier,
-    DemandHistogram, MemoryPressure, PolicySample, ProcessRole,
-};
+use memory_sentry_core::episode;
+use memory_sentry_core::{faults_since, MemoryPressure, ProcessRole};
 
 #[cfg(windows)]
 fn log_setup_failure(error: &str) {
@@ -75,73 +69,45 @@ fn main() {
 }
 
 fn run_self_test() -> Result<(), String> {
-    // --- DemandHistogram: observe + percentile_mb ---
-    let mut hist = DemandHistogram::default();
-    for mb in [10.0, 20.0, 30.0, 40.0, 50.0] {
-        hist.observe(mb);
-    }
-    let p50 = hist.percentile_mb(50.0).ok_or("percentile_mb returned None")?;
-    if !(30.0..=40.0).contains(&p50) {
-        return Err(format!("DemandHistogram p50 = {p50}, expected 30-40"));
-    }
-
-    // --- faults_since: normal and 32-bit wraparound ---
+    // Fault counter delta, including 32-bit wraparound.
     if faults_since(100, 150) != 50 {
         return Err("faults_since normal delta wrong".to_string());
     }
-    // 32-bit counter wrapped: previous near max, current small
     if faults_since(u32::MAX as u64 - 100, 100) != 201 {
         return Err("faults_since wraparound delta wrong".to_string());
     }
 
-    // --- decide_adjustment: valid input returns Some ---
-    let valid = PolicySample {
-        role: ProcessRole::Utility,
-        current_cap_mb: 24,
-        working_set_mb: 20.0,
-        cpu_percent: 5.0,
-        busy_percent: 5.0,
-        cpu_ewma: 5.0,
-        faults_per_sec: 0.0,
-        demand_p95_mb: 30.0,
-        pressure: MemoryPressure::Normal,
-        minimum_cap_mb: 4,
-        system_total_mb: 16384,
-        last_adjustment_ms: 0,
-        now_ms: ADJUSTMENT_COOLDOWN_MS,
+    // Audio is never touched.
+    let renderer = episode::Process {
+        id: episode::ProcessId { pid: 2, creation_time: 7 },
+        role: ProcessRole::Renderer,
+        audio_active: false,
     };
-    let adj = decide_adjustment(valid).ok_or("decide_adjustment returned None for valid input")?;
-    if adj.next_cap_mb == 0 {
-        return Err("decide_adjustment returned zero cap".to_string());
+    let mut policy = episode::Policy::new(episode::Config::default());
+    let observe = |policy: &mut episode::Policy, now_ms, window, processes: &[episode::Process]| {
+        policy.observe(episode::Observation {
+            now_ms,
+            window,
+            pressure: MemoryPressure::Normal,
+            processes,
+        })
+    };
+    if !observe(&mut policy, 0, episode::WindowState::Minimized, &[renderer]).is_empty() {
+        return Err("episode acted before the background delay".to_string());
     }
-
-    // --- decide_adjustment: invalid input returns None ---
-    let mut invalid = valid.clone();
-    invalid.working_set_mb = f64::NAN;
-    if decide_adjustment(invalid).is_some() {
-        return Err("decide_adjustment should reject NaN working set".to_string());
+    let actions = observe(&mut policy, 10_000, episode::WindowState::Minimized, &[renderer]);
+    if !matches!(actions.as_slice(), [episode::Action::TrimAndCap { .. }]) {
+        return Err(format!("episode minimized action wrong: {actions:?}"));
     }
-    let mut invalid = valid.clone();
-    invalid.current_cap_mb = 0; // below role minimum
-    if decide_adjustment(invalid).is_some() {
-        return Err("decide_adjustment should reject cap below minimum".to_string());
+    let actions = observe(&mut policy, 11_000, episode::WindowState::Foreground, &[renderer]);
+    if actions != [episode::Action::ReleaseAll] {
+        return Err(format!("episode foreground release wrong: {actions:?}"));
     }
-    let mut invalid = valid.clone();
-    invalid.now_ms = 0; // inside cooldown
-    if decide_adjustment(invalid).is_some() {
-        return Err("decide_adjustment should reject cooldown".to_string());
+    let audio = episode::Process { audio_active: true, ..renderer };
+    if !observe(&mut policy, 20_000, episode::WindowState::Minimized, &[audio]).is_empty()
+        || !observe(&mut policy, 30_000, episode::WindowState::Minimized, &[audio]).is_empty()
+    {
+        return Err("episode touched active audio".to_string());
     }
-
-    // --- memory_tier: known RAM sizes ---
-    if memory_tier(4096) != MemoryTier::Small {
-        return Err("memory_tier 4GB should be Small".to_string());
-    }
-    if memory_tier(16384) != MemoryTier::Medium {
-        return Err("memory_tier 16GB should be Medium".to_string());
-    }
-    if memory_tier(65536) != MemoryTier::Large {
-        return Err("memory_tier 64GB should be Large".to_string());
-    }
-
     Ok(())
 }
