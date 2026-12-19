@@ -43,34 +43,32 @@ fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text[pos..].trim_start().strip_prefix(':').map(str::trim_start)
 }
 
-pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
-    let tail = json_value_tail(text, key)?;
-    let mut chars = tail.chars();
-    if chars.next()? != '"' {
-        return None;
-    }
+fn unescape_json_string(chars: &mut std::str::Chars<'_>) -> Option<String> {
     let mut out = String::new();
     let mut escaped = false;
-    for ch in chars {
+    for ch in chars.by_ref() {
         if escaped {
-            match ch {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            }
+            out.push(match ch {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            });
             escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
         } else {
-            match ch {
-                '\\' => escaped = true,
-                '"' => return Some(out),
-                other => out.push(other),
-            }
+            out.push(ch);
         }
     }
     None
+}
+
+pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
+    let mut chars = json_value_tail(text, key)?.chars();
+    (chars.next()? == '"').then(|| unescape_json_string(&mut chars))?
 }
 
 pub(crate) fn parse_json_number(text: &str, key: &str) -> Option<u64> {
@@ -135,27 +133,7 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
         match chars.next()? {
             ']' => return Some(values),
             '"' => {
-                let mut value = String::new();
-                let mut escaped = false;
-                loop {
-                    let ch = chars.next()?;
-                    if escaped {
-                        value.push(match ch {
-                            'n' => '\n',
-                            'r' => '\r',
-                            't' => '\t',
-                            other => other,
-                        });
-                        escaped = false;
-                    } else if ch == '\\' {
-                        escaped = true;
-                    } else if ch == '"' {
-                        values.push(value);
-                        break;
-                    } else {
-                        value.push(ch);
-                    }
-                }
+                values.push(unescape_json_string(&mut chars)?);
                 while chars
                     .clone()
                     .next()

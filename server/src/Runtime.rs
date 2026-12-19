@@ -275,18 +275,14 @@ mod tests {
         }
     }
 
-    fn process_row(pid: u32, cmd: &str) -> memleash::ScannedProcess {
-        scanned(pid, Some(cmd))
-    }
-
     fn capped_episode_state(base: &std::path::Path) -> AppState {
         let mut state = build_state(base.to_path_buf(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.window_state_label = "minimized";
         state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
+        let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
         renderer.info.parent_pid = 1;
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
@@ -633,9 +629,9 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
+        let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
         renderer.info.parent_pid = 1;
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
@@ -671,7 +667,7 @@ mod tests {
         state.snapshot_captured_at_ms = 20_000;
         state.pending_actions.clear();
         state.processes[1].is_audio = true;
-        let mut utility = process_row(3, "spotify.exe --type=utility");
+        let mut utility = scanned(3, Some("spotify.exe --type=utility"));
         utility.info.parent_pid = 1;
         state.processes.push(utility);
         let cap_retry = episode::Action::Cap {
@@ -711,9 +707,9 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
+        let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
         renderer.info.parent_pid = 1;
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
@@ -776,9 +772,9 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
+        let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
         renderer.info.parent_pid = 1;
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
@@ -814,9 +810,9 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
-        let mut main = process_row(1, "spotify.exe");
+        let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
+        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
         renderer.info.parent_pid = 1;
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
@@ -1104,7 +1100,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
         state.root_pid = Some(10);
         let row = |cpu_time_ms, page_fault_count| {
-            let mut row = process_row(10, "spotify.exe");
+            let mut row = scanned(10, Some("spotify.exe"));
             row.info.id.creation_time = 5;
             row.metrics = Some(memleash::ProcessMetrics {
                 working_set_mb: 20.0,
@@ -1167,7 +1163,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let base = std::env::temp_dir().join(format!("mss-tree-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let row = |pid, ppid, cmd| {
-            let mut row = process_row(pid, cmd);
+            let mut row = scanned(pid, Some(cmd));
             row.info.parent_pid = ppid;
             row
         };
@@ -1344,8 +1340,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!((window, label), (episode::WindowState::Unknown, "not-running"));
         assert_eq!(state.root_pid, None);
         state.processes = vec![
-            process_row(u32::MAX - 3, "spotify.exe"),
-            process_row(u32::MAX - 7, "spotify.exe --type=utility"),
+            scanned(u32::MAX - 3, Some("spotify.exe")),
+            scanned(u32::MAX - 7, Some("spotify.exe --type=utility")),
         ];
         let (window, label, _) = observe_window_state(&mut state, false);
         assert_eq!((window, label), (episode::WindowState::Unknown, "window-not-found"));
@@ -1363,8 +1359,8 @@ accept_snapshot(&mut state, Vec::new(), now);
             &mut state,
             Ok((
                 vec![
-                    process_row(u32::MAX - 3, "spotify.exe"),
-                    process_row(u32::MAX - 7, "spotify.exe --type=renderer"),
+                    scanned(u32::MAX - 3, Some("spotify.exe")),
+                    scanned(u32::MAX - 7, Some("spotify.exe --type=renderer")),
                 ],
                 10_000,
             )),
@@ -1502,7 +1498,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             .settings
             .manual_role_caps
             .insert("Renderer".to_string(), 40);
-        let mut utility = process_row(3, "spotify.exe --type=utility");
+        let mut utility = scanned(3, Some("spotify.exe --type=utility"));
         utility.info.parent_pid = 1;
         state.processes.push(utility);
         let mut recycled = BackupRecord::new(3, 999, false);
