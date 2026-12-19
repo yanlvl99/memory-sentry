@@ -39,22 +39,25 @@ JavaScript app; this is a presentation and typing change, not a behavior one.
 ## Layout and accessibility decisions
 
 The page follows the host it lives in, not a generic dashboard template:
-Spotify's settings surfaces (near-black surfaces from `--spice-*` tokens,
-14 px text, 20-24 px titles, pill buttons and filter chips, green only for
-the on-state of a switch) and dense desktop utilities (40 px table rows,
-32 px controls, sentence-case column headers, tabular numbers).
+Spotify's surfaces (near-black `--spice-*` tokens, 14 px text, 20-24 px
+titles, pill controls, white selected chips/segments, green only for the
+on-state of a switch, the status dot and slider fill) and dense desktop
+utilities (44 px role rows, 32 px controls, sentence-case column headers,
+tabular numbers right-aligned in fixed columns).
 
-Anti-patterns that read as generated UI and are banned here, from the
-anti-slop catalogues below: hero-metric summary (uppercase eyebrow, giant
-number, supporting stats), identical cards, gradients/glass/glow, coloured
-side stripes, green on every state, a paragraph explaining every control,
-uniform generous spacing, one radius on everything, decorative icons,
-instructional hints for controls that already look clickable, unlabelled
-data-viz bars, and sliders for discrete values. The summary
-is one line (label, total, meta, mode switch); the state column is blank
-when the limit applied and only speaks for exceptions (over limit, not
-applied); selected chips and segments are white on black like the host,
-not green-tinted. Delay and refresh are short number fields, not sliders.
+The summary keeps the composition bar: a 24 px stacked bar, one segment
+per process in role order, segments identified by the matching role dots
+in the table below rather than a separate legend, each segment opening
+its role. Around it, the generated-UI tells are removed: no uppercase
+eyebrow over the total (sentence-case label, 32 px total), no green
+segmented mode or green-tinted chips (white selected, like the host), no
+state column shouting green for the normal case (muted text; colour only
+for over-limit/not-applied exceptions), no side-stripe banners, no
+instructional hint under the bar, no circled chevrons, and section
+headings in sentence case at 20 px. Settings keep their one-line
+descriptions in a fixed 240 px label column with controls on one shared
+track; the expanded role panel is a flat 8 px surface, not a bordered
+card.
 
 ### Measured scale
 
@@ -66,19 +69,18 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Type | 12/16, 14/20, 16/22, 20/28, 24/32 | Fluent 2 type ramp; Spotify text sits at 14, titles 20-24 |
 | Page | max 920 px, 24 px inline padding | Spotify content inset; settings column |
 | Controls | 32 px tall | Fluent/Primer/Carbon default field height |
-| Table rows | 40 px, header 32 px | Dense utility rows; 14/20 text + 10/10 padding |
-| Settings rows | 12 px vertical padding, label/control grid | Spotify settings rows on the 4 px grid |
+| Table rows | 44 px role, 36 px process, header 32 px | Desktop data-table density (44-48 px rows); 14/20 text + 12/12 padding |
+| Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 4 px fields, 8 px surfaces, pill buttons/chips/switch | Fluent radius ramp; Spotify pill buttons, 8 px cards |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | `--spice-text/subtext/main/card/button` | Spicetify host tokens, so themes restyle the page |
 
 Alignment is measured on the rendered mock, not eyeballed: page content
 872 px inside the 920 px column (24 px padding each side), header, summary,
-table and settings sharing the same left edge, Resident column starting
-216 px from that edge (200 px role column + 16 px gap) at the same x in
-header, role rows and expanded process rows, 40 px role rows, 57 px
-settings rows (12 + 32 + 12 + hairline), 32 px chips and inputs, 40x24
-switches.
+bar, table and settings sharing the same left and right edges, Resident
+and Limit columns at the same x in header, role rows and expanded process
+rows, 44 px role rows, 24 px composition bar, 32 px chips/inputs/segmented
+controls and 40x24 switches.
 
 - Targets are at least 32 px tall, focus is a visible 2 px outline, sliders
   and inputs carry labels, toggles expose `aria-pressed`/`aria-checked`, and
@@ -106,3 +108,9 @@ switches.
   <https://ui-playbook.suspense.site/systems/work-tool>
 - Spicetify `--spice-*` host tokens:
   <https://deepwiki.com/spicetify/cli/4-theming-system>
+- Spotify design tokens and surfaces (near-black tiers, pill geometry,
+  green reserved for active/primary): <https://www.shadcn.io/design/spotify>
+- Desktop data-table density and stacked-bar composition:
+  <https://timgraf.com/ux-design/designing-for-data-rich-interfaces-a-comprehensive-ux-guide-to-tables-dashboards-and-data-visualization-that-actually-works/>
+- Anti-slop audit (hero metric, uniform radius/spacing, green everywhere):
+  <https://skillmd.com/skills/alpham8/ui-audit-redesign>
