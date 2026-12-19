@@ -130,6 +130,7 @@ try {
       }
     }
     foreach ($target in $targets) {
+      $creation = ''
       try {
         $process = Get-Process -Id $target.Entry.ProcessId -ErrorAction Stop
         if ($process.SessionId -ne $sessionId -and $target.Name -ne 'Memory Compression') { continue }
@@ -166,8 +167,12 @@ try {
         ) -join ','
         $writer.WriteLine($row)
       } catch {
-        # Process exited mid-sweep: skip it; a missing sample is data,
-        # a dead collector is not.
+        # Exited mid-sweep: skip. Still running but unreadable: fail
+        # loudly, or the tree sum silently shrinks.
+        $still = Get-Process -Id $target.Entry.ProcessId `
+          -ErrorAction SilentlyContinue
+        if ($still -and (-not $creation -or
+            $still.StartTime.ToFileTimeUtc() -eq $creation)) { throw }
         continue
       }
     }
