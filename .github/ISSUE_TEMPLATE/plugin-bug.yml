@@ -25,39 +25,16 @@ body:
         - label: I searched existing issues and this is not a duplicate.
           required: true
 
-  - type: input
-    id: memory-sentry-version
+  - type: textarea
+    id: versions
     attributes:
-      label: Memory Sentry version
-      description: Shown in the dashboard or in the Setup filename.
-      placeholder: e.g. 1.0.0-rc.3
-    validations:
-      required: true
-
-  - type: input
-    id: spotify-version
-    attributes:
-      label: Spotify version
-      description: Spotify > Settings > About.
-      placeholder: e.g. 1.2.60.564
-    validations:
-      required: true
-
-  - type: input
-    id: spicetify-version
-    attributes:
-      label: Spicetify CLI version
-      description: Output of `spicetify -v`.
-      placeholder: e.g. 2.40.0
-    validations:
-      required: true
-
-  - type: input
-    id: windows-version
-    attributes:
-      label: Windows version and build
-      description: Run `winver` and copy the version and build number.
-      placeholder: e.g. Windows 11 24H2 (26100.2033)
+      label: Versions
+      description: In the Memory Sentry dashboard, use **Copy versions** (Settings) and paste the result here. If the dashboard does not open, write the Memory Sentry, Spotify, Windows and Spicetify versions you can find.
+      placeholder: |
+        Memory Sentry: ...
+        Spotify: ...
+        Windows: ...
+        Spicetify: ...
     validations:
       required: true
 
@@ -73,7 +50,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: List the exact steps that trigger the problem. For policy/settings issues, include the dashboard memory mode, the enabled trigger states (window behind, minimized, hidden), selected delay, and Spotify window state.
+      description: List the exact steps that trigger the problem. For policy/settings issues, include whether it is Enabled, the selected Optimize when states (out of focus, minimized, tray), the background delay, and Spotify window state.
       placeholder: |
         1. Open Spotify
         2. Select Memory Sentry in the sidebar

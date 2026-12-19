@@ -12,14 +12,14 @@ body:
         - Install Memory Sentry with the **official installer** from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases) and keep Spicetify installed.
         - Search [existing issues](https://github.com/yanlvl99/memory-sentry/issues) first.
         - **Do not delete recovery files, manually bypass an uninstall stop, or run Setup as Administrator** to work around a problem. Report it instead.
-        - For suspected malware or antivirus false positives, use [SECURITY.md](https://github.com/yanlvl99/memory-sentry/blob/main/SECURITY.md) instead of this form.
+        - Antivirus false positive? See [SECURITY.md](https://github.com/yanlvl99/memory-sentry/blob/main/SECURITY.md#antivirus-false-positives) — report it as a normal issue with the antivirus name and detection, and do not disable your antivirus.
 
   - type: checkboxes
     id: preflight
     attributes:
       label: Before submitting
       options:
-        - label: I installed Memory Sentry with the official release installer, as a normal user (not Administrator).
+        - label: I used the official release installer as a normal user (not Administrator) — or my antivirus blocked it, which is what I am reporting.
           required: true
         - label: Spotify Desktop and Spicetify CLI are installed for the same Windows user.
           required: true
@@ -43,30 +43,16 @@ body:
     validations:
       required: true
 
-  - type: input
-    id: memory-sentry-version
+  - type: textarea
+    id: versions
     attributes:
-      label: Memory Sentry version
-      description: Shown in the dashboard, Setup filename, or `MemorySentry.exe --version`.
-      placeholder: e.g. 1.0.0-rc.3
-    validations:
-      required: true
-
-  - type: input
-    id: spotify-version
-    attributes:
-      label: Spotify version
-      description: Spotify > Settings > About.
-      placeholder: e.g. 1.2.60.564
-    validations:
-      required: true
-
-  - type: input
-    id: windows-version
-    attributes:
-      label: Windows version and build
-      description: Run `winver` and copy the version and build number.
-      placeholder: e.g. Windows 10 22H2 (19045.5011)
+      label: Versions
+      description: In the Memory Sentry dashboard, use **Copy versions** (Settings) and paste the result here. If the dashboard does not open, write the Memory Sentry, Spotify, Windows and Spicetify versions you can find.
+      placeholder: |
+        Memory Sentry: ...
+        Spotify: ...
+        Windows: ...
+        Spicetify: ...
     validations:
       required: true
 
@@ -91,9 +77,9 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Include the Spotify window state (foreground, visible in background, minimized, or hidden), the dashboard memory mode (Custom or Disabled), per-process limit mode (Automatic/Manual), selected background delay, and how long the issue took to appear.
+      description: Include the Spotify window state (foreground, visible in background, minimized, or hidden), whether Memory Sentry is Enabled or Disabled, the selected Optimize when states, the background delay, and how long the issue took to appear.
       placeholder: |
-        1. Start playback and note the dashboard mode, per-process limit mode, and delay
+        1. Start playback and note Enabled/Disabled and the Optimize when states, and delay
         2. Minimize Spotify and wait for the delay plus time for the issue to appear
         3. Restore Spotify to the foreground and describe what happened
     validations:
