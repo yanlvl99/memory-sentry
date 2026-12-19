@@ -503,10 +503,15 @@ fn restore_records(
 }
 
 pub(crate) fn memory_pressure() -> MemoryPressure {
-    use std::sync::OnceLock;
-    static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
-    // Handles live for the process.
-    if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
+    // Handles live for the process; a failed creation is retried, not cached.
+    static WATCHER: Mutex<Option<memleash::MemoryWatcher>> = Mutex::new(None);
+    let Ok(mut watcher) = WATCHER.lock() else {
+        return MemoryPressure::Normal;
+    };
+    if watcher.is_none() {
+        *watcher = memleash::MemoryWatcher::new().ok();
+    }
+    if let Some(watcher) = watcher.as_ref() {
         if let Ok(availability) = watcher.availability() {
             return match availability {
                 memleash::MemoryAvailability::Low => MemoryPressure::Low,
