@@ -77,7 +77,7 @@ fn run_self_test() -> Result<(), String> {
         return Err("faults_since wraparound delta wrong".to_string());
     }
 
-    // Audio is never touched.
+    // Active audio caps at the audio floor.
     let renderer = episode::Process {
         id: episode::ProcessId { pid: 2, creation_time: 7 },
         role: ProcessRole::Renderer,
@@ -104,10 +104,12 @@ fn run_self_test() -> Result<(), String> {
         return Err(format!("episode foreground release wrong: {actions:?}"));
     }
     let audio = episode::Process { audio_active: true, ..renderer };
-    if !observe(&mut policy, 20_000, episode::WindowState::Minimized, &[audio]).is_empty()
-        || !observe(&mut policy, 30_000, episode::WindowState::Minimized, &[audio]).is_empty()
-    {
-        return Err("episode touched active audio".to_string());
+    if !observe(&mut policy, 20_000, episode::WindowState::Minimized, &[audio]).is_empty() {
+        return Err("episode acted before the background delay".to_string());
+    }
+    let actions = observe(&mut policy, 30_000, episode::WindowState::Minimized, &[audio]);
+    if actions != [episode::Action::TrimAndCap { id: audio.id, cap_mb: 46 }] {
+        return Err(format!("episode active audio action wrong: {actions:?}"));
     }
     Ok(())
 }
