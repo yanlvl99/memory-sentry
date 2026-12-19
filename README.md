@@ -21,11 +21,11 @@ An ARM64 installer is also published, but it has not been tested on real ARM64 h
 
 ## Installation
 
-1. Download the `x64` MSI and its `.sha256` checksum from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases), and verify the checksum.
+1. Download the `x64` MSI from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases).
 2. Run the MSI as the same user that runs Spotify and Spicetify. **Do not run it as Administrator.**
 3. When Spotify reloads, open **Memory Sentry** from its sidebar.
 
-The per-user MSI from GitHub Releases is the only supported installation. Installers are unsigned and may trigger SmartScreen warnings; the checksum confirms file integrity, not publisher identity. Do not disable Windows security tools to get past a warning.
+The per-user MSI from GitHub Releases is the only supported installation. Installers are unsigned and may trigger SmartScreen warnings. Do not disable Windows security tools to get past a warning.
 
 Upgrade and uninstall: [Installation Guide](docs/INSTALLATION.md).
 
