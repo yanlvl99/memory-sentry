@@ -14,14 +14,13 @@ import {
 } from "./api";
 import { ApiError, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
-import { Fragment, h, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
+import { Fragment, h, notify, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 const TRIGGER_KEYS: TriggerKey[] = ["optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden"];
-const MENU_WIDTH = 264;
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
 // Bar segments and role dots share these colours.
@@ -98,36 +97,40 @@ function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): 
   );
 }
 
-function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
-  return {
-    x: Math.max(8, Math.min(x, innerWidth - MENU_WIDTH - 8)),
-    y: Math.max(8, Math.min(y, innerHeight - height - 8)),
-  };
-}
-
+type MenuAnchor = { x: number; y: number; top?: number; rightAlign?: boolean };
 function MenuShell(props: {
   className: string;
   role: string;
   label: string;
-  x: number;
-  y: number;
+  anchor: MenuAnchor;
   onClose: () => void;
   children?: ReactNode;
 }): ReactElement {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState({ x: props.x, y: props.y });
+  const [pos, setPos] = useState({ x: props.anchor.x, y: props.anchor.y });
   useLayoutEffect(() => {
     const fit = (): void => {
-      const rect = ref.current?.getBoundingClientRect();
-      if (!rect) return;
-      const dx = rect.right > innerWidth - 8 ? innerWidth - 8 - rect.right : rect.left < 8 ? 8 - rect.left : 0;
-      const dy = rect.bottom > innerHeight - 8 ? innerHeight - 8 - rect.bottom : rect.top < 8 ? 8 - rect.top : 0;
-      if (dx || dy) setPos((p) => ({ x: p.x + dx, y: p.y + dy }));
+      const el = ref.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const page = el.closest(".mss-page")?.getBoundingClientRect();
+      const left = Math.max(8, (page?.left ?? 0) + 8);
+      const right = Math.min(innerWidth - 8, (page?.right ?? innerWidth) - 8);
+      const bottom = Math.min(innerHeight - 8, page && page.bottom > 0 ? page.bottom - 8 : innerHeight - 8);
+      let x = props.anchor.rightAlign ? props.anchor.x - rect.width : props.anchor.x;
+      if (x + rect.width > right) x = props.anchor.x - rect.width;
+      x = Math.max(left, Math.min(x, right - rect.width));
+      let y = props.anchor.y;
+      if (y + rect.height > bottom) y = (props.anchor.top ?? props.anchor.y) - 4 - rect.height;
+      y = Math.max(8, Math.min(y, bottom - rect.height));
+      const dx = x - rect.left;
+      const dy = y - rect.top;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) setPos((p) => ({ x: p.x + dx, y: p.y + dy }));
     };
     fit();
     addEventListener("resize", fit);
     return () => removeEventListener("resize", fit);
-  }, [pos.x, pos.y]);
+  });
   return h(
     "div",
     {
@@ -249,7 +252,6 @@ export function App(): ReactElement {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [manualInvalid, setManualInvalid] = useState<Record<string, boolean>>({});
   const [expandedRole, setExpandedRole] = useState<Role | null>(null);
@@ -264,8 +266,8 @@ export function App(): ReactElement {
   const [debug, setDebug] = useState<boolean>(() => stored("mss.debugMode") === "1");
   const everConnected = useRef(false);
   const origins = useRef(new Map<string, string>());
-  const [menu, setMenu] = useState<{ x: number; y: number; target: Target | null; role: Role } | null>(null);
-  const [limitMenu, setLimitMenu] = useState<{ x: number; y: number; role: Role; tag?: string | undefined; pid: number; custom: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ anchor: MenuAnchor; target: Target | null; role: Role } | null>(null);
+  const [limitMenu, setLimitMenu] = useState<{ anchor: MenuAnchor; role: Role; tag?: string | undefined; pid: number; custom: boolean } | null>(null);
   const menuTrigger = useRef<Element | null>(null);
   const closeMenu = (): void => {
     setMenu(null);
@@ -321,12 +323,6 @@ export function App(): ReactElement {
   useEffect(() => {
     if (expandedRole) document.getElementById("mss-detail-back")?.focus();
   }, [expandedRole]);
-
-  useEffect(() => {
-    if (!notice || notice.error) return;
-    const timer = setTimeout(() => setNotice(null), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   const config: Config | null = status?.config ?? null;
 
@@ -404,7 +400,7 @@ export function App(): ReactElement {
   const focusTab = (screen: Screen): void => { setTimeout(() => document.getElementById(`mss-tab-${screen}`)?.focus(), 0); };
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
     const ok = await copyText(text);
-    setNotice({ text: ok ? success : t.copyFailed, error: !ok });
+    notify(ok ? success : t.copyFailed, !ok);
   }
 
   function cachedUpdate(installed: string): { update: UpdateInfo | null; fresh: boolean } | null {
@@ -476,7 +472,7 @@ export function App(): ReactElement {
     if (!config || saving || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
     setMessage(null);
-    if (await persist({ ...config, enabled })) setNotice({ text: enabled ? t.activated : t.deactivated, error: false });
+    if (await persist({ ...config, enabled }) && enabled) notify(t.activated);
   }
 
   function setTrigger(key: TriggerKey, value: boolean): void {
@@ -496,9 +492,9 @@ export function App(): ReactElement {
       const updated = await action();
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      setNotice({ text: done(updated), error: false });
+      notify(done(updated));
     } catch (err) {
-      setNotice({ text: errorText(err), error: true });
+      notify(errorText(err), true);
     } finally {
       setBusy(false);
     }
@@ -573,21 +569,11 @@ export function App(): ReactElement {
   const header = h(Header, {
     connection,
     enabled: status?.config.enabled,
+    onEnable: () => void setMode(true),
     screen: effectiveScreen,
     updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
   });
-  const noticeBanner = notice
-    ? h("div", {
-        className: `mss-toast${notice.error ? " mss-toast-error" : ""}`,
-        role: notice.error ? "alert" : "status",
-      },
-        h("span", { className: "mss-toast-icon", "aria-hidden": "true" },
-          notice.error ? "!" : h(Icon, { name: "check" })),
-        h("span", { className: "mss-toast-text" }, notice.text),
-        h("button", { type: "button", className: "mss-toast-close", "aria-label": t.dismiss,
-          onClick: () => setNotice(null) }, "×"))
-    : null;
   const panel = (...content: ReactNode[]): ReactElement =>
     h(
       "div",
@@ -599,7 +585,7 @@ export function App(): ReactElement {
       ...content,
     );
   const shell = (content: ReactElement): ReactElement =>
-    h("main", { className: "mss-page" }, header, noticeBanner, panel(content));
+    h("main", { className: "mss-page" }, header, panel(content));
 
   if (connection === "incompatible" && !status) {
     return shell(
@@ -648,9 +634,9 @@ export function App(): ReactElement {
     busy,
     debug,
     onToggle: () => setExpandedRole(entry.role),
-    onMenu: (x: number, y: number, target: Target | null) => {
+    onMenu: (anchor: MenuAnchor, target: Target | null) => {
       menuTrigger.current = document.activeElement;
-      setMenu({ ...clampMenu(x, y, target ? 134 : 102), target, role: entry.role });
+      setMenu({ anchor, target, role: entry.role });
     },
   });
 
@@ -658,7 +644,6 @@ export function App(): ReactElement {
     "main",
     { className: "mss-page" },
     header,
-    noticeBanner,
     status.lastError ? banner(localizeEvent(status.lastError), "error") : null,
     connection === "lost" ? banner(t.connectionLost, "warn") : null,
     connection === "incompatible"
@@ -687,7 +672,7 @@ export function App(): ReactElement {
             setExpandedRole(null);
             setTimeout(() => document.getElementById(`mss-role-${detailEntry.role}`)?.focus(), 0);
           },
-          onLimitMenu: (x: number, y: number, target: Target, tag?: string) => {
+          onLimitMenu: (anchor: MenuAnchor, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
             const { pinned, inherited } = limitScope(target, tag);
             const key = scopeKey(detailEntry.role, tag);
@@ -695,7 +680,7 @@ export function App(): ReactElement {
             setManualInputs((prev) => ({ ...prev, [key]: String(pinned ?? inherited) }));
             setManualInvalid((prev) => ({ ...prev, [key]: false }));
             setLimitMenu({
-              ...clampMenu(x, y, 207),
+              anchor,
               role: detailEntry.role,
               tag,
               pid: target.pid,
@@ -857,8 +842,7 @@ export function App(): ReactElement {
               className: "mss-menu mss-limit-menu",
               role: "dialog",
               label: fmt(t.limitFor, { scope }),
-              x: limitMenu.x,
-              y: limitMenu.y,
+              anchor: limitMenu.anchor,
               onClose: closeMenu,
             },
               h("div", { className: "mss-menu-head" }, fmt(t.limitFor, { scope })),
@@ -949,8 +933,7 @@ export function App(): ReactElement {
             className: "mss-menu",
             role: "menu",
             label: t.processActions,
-            x: menu.x,
-            y: menu.y,
+            anchor: menu.anchor,
             onClose: closeMenu,
           },
             h("div", { className: "mss-menu-head" },
@@ -1134,6 +1117,7 @@ const NAV: { screen: Screen; label: string }[] = [
 function Header(props: {
   connection: Connection;
   enabled?: boolean | undefined;
+  onEnable: () => void;
   screen: Screen;
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
@@ -1213,8 +1197,14 @@ function Header(props: {
         { className: "mss-header-actions" },
         label
           ? h(
-              "span",
-              { className: `mss-status mss-status-${tone}`, role: "status" },
+              tone === "disabled" ? "button" : "span",
+              {
+                className: `mss-status mss-status-${tone}`,
+                role: tone === "disabled" ? undefined : "status",
+                type: tone === "disabled" ? "button" : undefined,
+                title: tone === "disabled" ? t.activated : undefined,
+                onClick: tone === "disabled" ? props.onEnable : undefined,
+              },
               h("span", { className: "mss-dot", "aria-hidden": "true" }),
               label,
             )
@@ -1505,7 +1495,7 @@ interface RoleRowProps {
   menuOpen: boolean;
   openLimit: string | null;
   onToggle: () => void;
-  onMenu: (x: number, y: number, target: Target | null) => void;
+  onMenu: (anchor: MenuAnchor, target: Target | null) => void;
 }
 
 function LimitValue(props: {
@@ -1514,7 +1504,7 @@ function LimitValue(props: {
   label: string;
   disabled: boolean;
   expanded: boolean;
-  onOpen: (x: number, y: number) => void;
+  onOpen: (anchor: MenuAnchor) => void;
 }): ReactElement {
   const sourceText = props.source === "manual" ? t.manual : props.source === "role" ? t.fromRole : t.automatic;
   return h(
@@ -1526,10 +1516,10 @@ function LimitValue(props: {
       "aria-haspopup": "dialog",
       "aria-expanded": props.expanded,
       "aria-disabled": props.disabled || undefined,
-      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
+      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number; top: number } } }) => {
         if (props.disabled) return;
         const rect = event.currentTarget.getBoundingClientRect();
-        props.onOpen(rect.right - MENU_WIDTH, rect.bottom + 4);
+        props.onOpen({ x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true });
       },
     },
     h("span", { className: "mss-limit-source" }, sourceText),
@@ -1541,7 +1531,7 @@ function LimitValue(props: {
 function KebabButton(props: {
   label: string;
   expanded: boolean;
-  onOpen: (x: number, y: number) => void;
+  onOpen: (anchor: MenuAnchor) => void;
 }): ReactElement {
   return h(
     "button",
@@ -1551,9 +1541,9 @@ function KebabButton(props: {
       "aria-label": props.label,
       "aria-haspopup": "menu",
       "aria-expanded": props.expanded,
-      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
+      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number; top: number } } }) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        props.onOpen(rect.right - MENU_WIDTH, rect.bottom + 4);
+        props.onOpen({ x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true });
       },
     },
     h(Icon, { name: "kebab-horizontal" }),
@@ -1580,7 +1570,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
         onClick: props.onToggle,
         onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
           event.preventDefault();
-          props.onMenu(event.clientX, event.clientY, null);
+          props.onMenu({ x: event.clientX, y: event.clientY }, null);
         },
       },
       h(
@@ -1600,7 +1590,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
 
 function RoleDetail(props: RoleRowProps & {
   onBack: () => void;
-  onLimitMenu: (x: number, y: number, target: Target, tag?: string) => void;
+  onLimitMenu: (anchor: MenuAnchor, target: Target, tag?: string) => void;
 }): ReactElement {
   const first = props.processes[0];
   if (!first) return h(Fragment, null);
@@ -1610,7 +1600,7 @@ function RoleDetail(props: RoleRowProps & {
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
       event.preventDefault();
-      props.onMenu(event.clientX, event.clientY, target);
+      props.onMenu({ x: event.clientX, y: event.clientY }, target);
     };
   const limitButton = (target: Target, tag?: string): ReactElement => {
     const { pinned, inherited } = limitScope(target, tag);
@@ -1620,7 +1610,7 @@ function RoleDetail(props: RoleRowProps & {
       label: tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role }),
       disabled: controlsDisabled,
       expanded: props.openLimit === scopeKey(props.role, tag),
-      onOpen: (x: number, y: number) => props.onLimitMenu(x, y, target, tag),
+      onOpen: (anchor: MenuAnchor) => props.onLimitMenu(anchor, target, tag),
     });
   };
   return h(
@@ -1650,7 +1640,7 @@ function RoleDetail(props: RoleRowProps & {
       h(KebabButton, {
         label: `${t.processActions} · ${props.role}`,
         expanded: props.menuOpen && props.menuPid === null,
-        onOpen: (x: number, y: number) => props.onMenu(x, y, null),
+        onOpen: (anchor: MenuAnchor) => props.onMenu(anchor, null),
       }),
     ),
     h(
@@ -1689,7 +1679,7 @@ function RoleDetail(props: RoleRowProps & {
           h(KebabButton, {
             label: `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
             expanded: props.menuOpen && props.menuPid === process.pid,
-            onOpen: (x: number, y: number) => props.onMenu(x, y, process),
+            onOpen: (anchor: MenuAnchor) => props.onMenu(anchor, process),
           }),
         );
       }),

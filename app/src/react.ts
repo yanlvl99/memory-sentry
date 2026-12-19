@@ -29,7 +29,7 @@ interface HostReact {
   useRef<T>(initial: T): { current: T };
 }
 
-declare const Spicetify: { React?: HostReact } | undefined;
+declare const Spicetify: { React?: HostReact; showNotification?: (text: string, isError?: boolean, msTimeout?: number) => void } | undefined;
 
 export const React: HostReact | null =
   typeof Spicetify !== "undefined" && Spicetify?.React ? Spicetify.React : null;
@@ -64,3 +64,7 @@ export function useRef<T>(initial: T): { current: T } {
 }
 
 export const Fragment: symbol = React ? React.Fragment : Symbol("fragment");
+
+export function notify(text: string, isError = false): void {
+  if (typeof Spicetify !== "undefined") Spicetify?.showNotification?.(text, isError, isError ? 8000 : 4000);
+}
