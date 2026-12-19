@@ -183,56 +183,21 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
     }
 }
 
-/// Shared collector for the flat "identity:value" settings arrays. Each entry is split at the
-/// LAST ':' (identities may contain ':'), and the value survives only when the identity's role
-/// prefix is known and `accept` passes. Hand-edited files therefore cannot poison the map;
-/// anything else is dropped.
-fn collect_cap_map(
-    entries: Vec<String>,
-    accept: impl Fn(u32) -> bool,
-) -> BTreeMap<String, u32> {
-    entries
+/// Manual limits are per role: only a bare known role label survives, so
+/// per-process identity pins from older settings files are dropped on load
+/// instead of silently becoming role limits. Values outside the manual
+/// range are dropped the same way.
+pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
+    parse_json_string_array(text, "manualRoleCaps")
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|entry| {
-            let (identity, raw) = entry.rsplit_once(':')?;
-            let value = raw.parse::<u32>().ok()?;
-            if !identity_role_prefix_ok(identity) || !accept(value) {
-                return None;
-            }
-            Some((identity.to_string(), value))
+            let (role, raw) = entry.rsplit_once(':')?;
+            let cap = raw.parse::<u32>().ok()?;
+            (ProcessRole::is_known_label(role) && (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
+                .then(|| (role.to_string(), cap))
         })
         .collect()
-}
-
-pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "manualRoleCaps").unwrap_or_default(),
-        |cap| (MIN_MANUAL_CAP_MB..=MAX_MANUAL_CAP_MB).contains(&cap),
-    )
-}
-
-pub(crate) fn parse_auto_role_caps(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "autoRoleCaps").unwrap_or_default(),
-        |cap| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap),
-    )
-}
-
-/// Cross-session usage telemetry: a per-identity busy-fraction score (0..=100).
-pub(crate) fn parse_usage_scores(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "usageScores").unwrap_or_default(),
-        |score| score <= 100,
-    )
-}
-
-/// Learned safe edge per identity: the lowest ceiling that did not make the process thrash.
-/// Values outside the automatic cap range are dropped.
-pub(crate) fn parse_safe_floors(text: &str) -> BTreeMap<String, u32> {
-    collect_cap_map(
-        parse_json_string_array(text, "safeFloors").unwrap_or_default(),
-        |cap| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap),
-    )
 }
 
 pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
@@ -269,41 +234,32 @@ fn parse_settings(raw: &str, token: String) -> Settings {
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
     let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
-    let auto_optimize = parse_json_bool(raw, "autoOptimize").unwrap_or(true);
-    let custom_mode = parse_json_bool(raw, "customMode").unwrap_or(false);
-    // Custom is now the only active mode: whenever the plugin is enabled, run the adaptive engine
-    // with per-process identity pins available. Coerce legacy Automatic/Manual settings on load.
-    let (auto_optimize, custom_mode) = if enabled { (true, true) } else { (auto_optimize, custom_mode) };
+    // Dead fields from older files (autoOptimize, customMode, trimToCap,
+    // autoRoleCaps, usageScores, safeFloors) are simply not read anymore.
     let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
         .clamp(0.5, 60.0);
     let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
         .clamp(250, 10_000);
-    let trim_to_cap = parse_json_bool(raw, "trimToCap").unwrap_or(true);
-    let optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
+    let mut optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
     let optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
     let optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
+    // At least one trigger stays selected, even in a hand-edited file.
+    if !optimize_when_background && !optimize_when_minimized && !optimize_when_hidden {
+        optimize_when_background = true;
+    }
     let manual_role_caps = parse_manual_role_caps(raw);
-    let auto_role_caps = parse_auto_role_caps(raw);
-    let usage_scores = parse_usage_scores(raw);
-    let safe_floors = parse_safe_floors(raw);
     Settings {
         port,
         token,
         enabled,
-        auto_optimize,
-        custom_mode,
         hidden_delay_seconds,
         refresh_interval_ms,
-        trim_to_cap,
         optimize_when_background,
         optimize_when_minimized,
         optimize_when_hidden,
         manual_role_caps,
-        auto_role_caps,
-        usage_scores,
-        safe_floors,
     }
 }
 
@@ -320,12 +276,9 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
     }
     let temp = path.with_extension("json.tmp");
     let manual_role_caps = join_identity_map(&settings.manual_role_caps);
-    let auto_role_caps = join_identity_map(&settings.auto_role_caps);
-    let usage_scores = join_identity_map(&settings.usage_scores);
-    let safe_floors = join_identity_map(&settings.safe_floors);
     let contents = format!(
-        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"autoOptimize\": {},\n  \"customMode\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"trimToCap\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"autoRoleCaps\": [{}],\n  \"usageScores\": [{}],\n  \"safeFloors\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
-        settings.port, json_quote(&settings.token), settings.enabled, settings.auto_optimize, settings.custom_mode, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.trim_to_cap, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, auto_role_caps, usage_scores, safe_floors, CURRENT_SCHEMA_VERSION, VERSION
+        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
+        settings.port, json_quote(&settings.token), settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, CURRENT_SCHEMA_VERSION, VERSION
     );
     let mut file = File::create(&temp).map_err(|e| format!("Could not stage settings: {e}"))?;
     file.write_all(contents.as_bytes())
@@ -549,16 +502,13 @@ mod tests {
     fn setup_settings_keep_everything_but_an_invalid_token() {
         let dir = unique_dir("setup-settings");
         let path = dir.join("settings.json");
-        fs::write(&path, "{\"port\": 39001, \"token\": \"not-hex\", \"enabled\": false, \"trimToCap\": false, \"manualRoleCaps\": [\"Audio:36\"], \"usageScores\": [\"Renderer:#1:40\"], \"safeFloors\": [\"Main:20\"]}")
+        fs::write(&path, "{\"port\": 39001, \"token\": \"not-hex\", \"enabled\": false, \"manualRoleCaps\": [\"Audio:36\"]}")
             .expect("settings file");
         let settings = settings_for_setup(&path, || Ok("a".repeat(32))).expect("settings");
         assert_eq!(settings.port, 39001);
         assert_eq!(settings.token, "a".repeat(32));
         assert!(!settings.enabled);
-        assert!(!settings.trim_to_cap);
         assert_eq!(settings.manual_role_caps.get("Audio"), Some(&36));
-        assert_eq!(settings.usage_scores.get("Renderer:#1"), Some(&40));
-        assert_eq!(settings.safe_floors.get("Main"), Some(&20));
         // Unreadable file: defaults carrying the replacement token.
         let missing = settings_for_setup(&dir.join("missing.json"), || Ok("b".repeat(32)))
             .expect("defaults");

@@ -1,14 +1,13 @@
 //! The Spotify process monitor. This module owns the polling loop and everything derived from it:
-//! discovering processes through MemLeash's scan, applying and restoring working-set
-//! ceilings, tracking the foreground/background window state, and driving the adaptive policy
-//! decisions via the Core crate. The shared types, constants and path/time helpers live in the
-//! parent module and reach this one through `use super::*;`.
+//! discovering processes through MemLeash's scan, feeding observations to the Core episode
+//! policy, executing its actions through MemLeash, and tracking the foreground/background
+//! window state. The shared types, constants and path/time helpers live in the parent module
+//! and reach this one through `use super::*;`.
 
+use memory_sentry_core::episode;
 use memory_sentry_core::{
-    apply_fixed_limit_sequence, decide_adjustment, estimate_cpu_percent,
-    estimate_faults_per_second, faults_since, memory_tier, usage_ewma, AdjustmentReason,
-    DemandHistogram, FixedLimitOutcome, FixedLimitTrim, MemoryPressure, ProcessRole,
-    DEMAND_PERCENTILE, MAX_CAP_MB, MIN_CAP_MB,
+    estimate_cpu_percent, estimate_faults_per_second, faults_since, MemoryPressure, ProcessRole,
+    MAX_CAP_MB, MIN_CAP_MB,
 };
 use memory_sentry_windows as windows;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -20,53 +19,11 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
-// The Spotify process profile, built once from MemLeash's builder. Rule order is the old local
-// classifier's: a live audio session wins over every token, then the audio-service tokens, the
-// root process, and the Chromium child types, with the spaced `--type = x` spellings kept because
-// command lines in the wild carry both. The builder requires a RoleConfig per role, but nothing
-// reads it: role limits live in the Core policy, so one placeholder serves every role.
+// The Spotify profile is MemLeash's Chromium preset, classification only: role limits live in
+// the Core policy, so the preset's RoleConfigs are dropped instead of placeholdered locally.
 pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     static PROFILE: std::sync::OnceLock<memleash::AppProfile> = std::sync::OnceLock::new();
-    PROFILE.get_or_init(|| {
-        let config = memleash::RoleConfig::new(MIN_CAP_MB, MAX_CAP_MB);
-        let contains = memleash::MatchRule::cmd_contains;
-        memleash::AppProfile::builder("Spotify.exe")
-            .role("Audio", memleash::MatchRule::IsAudio, config)
-            .role("Audio", contains("audio.mojom.audioservice"), config)
-            .role("Audio", contains("--utility-sub-type=audio"), config)
-            .role("Audio", contains("--utility-sub-type = audio"), config)
-            .role("Audio", contains("audio-service"), config)
-            .role("Main", memleash::MatchRule::IsRoot, config)
-            .role_with_sub(
-                "Renderer",
-                contains("--type=renderer"),
-                memleash::SubLabelRule::flag_value("--renderer-client-id", "#"),
-                config,
-            )
-            .role_with_sub(
-                "Renderer",
-                contains("--type = renderer"),
-                memleash::SubLabelRule::flag_value("--renderer-client-id", "#"),
-                config,
-            )
-            .role("GPU", contains("--type=gpu-process"), config)
-            .role("GPU", contains("--type = gpu-process"), config)
-            .role_with_sub(
-                "Utility",
-                contains("--type=utility"),
-                memleash::SubLabelRule::flag_head("--utility-sub-type", '.'),
-                config,
-            )
-            .role_with_sub(
-                "Utility",
-                contains("--type = utility"),
-                memleash::SubLabelRule::flag_head("--utility-sub-type", '.'),
-                config,
-            )
-            .role("Crashpad", contains("crashpad"), config)
-            .fallback("Helper", config)
-            .build()
-    })
+    PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
 }
 
 pub(crate) fn role_from_label(label: &str) -> ProcessRole {
@@ -81,35 +38,17 @@ pub(crate) fn role_from_label(label: &str) -> ProcessRole {
     }
 }
 
-/// A spawned Chromium child carries a `--type` switch; the root never does. This is how the
-/// window scan tells the main process apart from helpers that own titled windows too.
-pub(crate) fn is_child_process_command(cmd: &str) -> bool {
-    let lower = cmd.to_ascii_lowercase();
-    lower.contains("--type=") || lower.contains("--type =")
-}
-
-/// One scanned process as a dashboard/monitor row. Role, identity and sub-label come from the
-/// scan's classification; the one marker the profile cannot express, a renderer without a
-/// client id but with `--extension-process`, is applied here as the `ext` sub-label.
+/// One scanned process as a dashboard/monitor row. Role, identity, sub-label and the
+/// principal marker come from the scan's classification.
 pub(crate) fn row_from_scanned(process: memleash::ScannedProcess) -> windows::ProcessRow {
-    let cmd = process.command_line.unwrap_or_default();
-    let mut sub_label = process.sub_label;
-    let mut identity = process.identity;
-    if sub_label.is_none()
-        && process.role == "Renderer"
-        && cmd.to_ascii_lowercase().contains("--extension-process")
-    {
-        sub_label = Some("ext".to_string());
-        identity = "Renderer:ext".to_string();
-    }
     let metrics = process.metrics;
     windows::ProcessRow {
         pid: process.info.id.pid,
         ppid: process.info.parent_pid,
-        cmd,
+        cmd: process.command_line.unwrap_or_default(),
         role: process.role,
-        identity,
-        sub_label,
+        identity: process.identity,
+        sub_label: process.sub_label,
         creation: process.info.id.creation_time,
         cpu_time_ms: metrics.map(|m| m.cpu_time_ms).unwrap_or(0.0),
         cpu_percent: None,
@@ -120,6 +59,8 @@ pub(crate) fn row_from_scanned(process: memleash::ScannedProcess) -> windows::Pr
         page_faults_delta: None,
         page_faults_per_sec: None,
         error_code: if metrics.is_none() { -1 } else { 0 },
+        audio_active: process.is_audio,
+        is_main: process.is_main,
     }
 }
 
@@ -156,6 +97,7 @@ pub(crate) fn adapt_scan(scan: memleash::AppSnapshot) -> Result<windows::Snapsho
 }
 
 pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
+    let policy = episode::Policy::new(episode_config(&settings));
     AppState {
         settings_path: base.join("settings.json"),
         backup_path: base.join("working-set-backup.tsv"),
@@ -164,20 +106,19 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         started_at: iso_now(),
         snapshot: windows::Snapshot::default(),
         snapshot_ok: false,
-        snapshot_at_ms: 0,
         root_pid: None,
         window_title: String::new(),
-        window_state: "not-detected".to_string(),
+        window_state: episode::WindowState::Unknown,
+        window_state_label: "not-detected",
         window_state_reason: "startup".to_string(),
         hidden_since_ms: 0,
         client_foreground: false,
         client_state_at_ms: 0,
-        last_restore_attempt_at_ms: 0,
         last_memory_sample_at_ms: 0,
         last_status_request_ms: 0,
         active_caps: BTreeMap::new(),
-        profiles: BTreeMap::new(),
-        target_retry_at_ms: BTreeMap::new(),
+        policy,
+        pending_actions: Vec::new(),
         page_fault_baselines: BTreeMap::new(),
         cpu_baselines: BTreeMap::new(),
         telemetry: Telemetry::default(),
@@ -185,7 +126,7 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         last_error: String::new(),
         last_action: None,
         shutdown_requested: false,
-        current_pressure: None,
+        current_pressure: memory_pressure(),
     }
 }
 
@@ -210,17 +151,9 @@ pub fn run_monitor() -> Result<(), String> {
     for record in load_backup_file(&state.backup_path) {
         state.active_caps.insert(record.pid, record);
     }
-    if !state.active_caps.is_empty() {
-        let result = restore_all(&mut state, "recovery at startup");
-        log_event(
-            &mut state,
-            format!(
-                "Startup recovery: {} restored/gone, {} pending.",
-                result.0, result.1
-            ),
-            if result.1 > 0 { "warn" } else { "info" },
-        );
-    }
+    startup_recovery_with(&mut state, now_ms(), |state| {
+        restore_all(state, "recovery at startup")
+    });
     let pid_file = base.join("helper.pid");
     let _ = fs::write(&pid_file, std::process::id().to_string());
 
@@ -255,7 +188,7 @@ pub fn run_monitor() -> Result<(), String> {
 
     {
         let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Adaptive cap={MIN_CAP_MB}-{MAX_CAP_MB} MB. No external telemetry."), "info");
+        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Episode policy, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. No external telemetry."), "info");
     }
 
     loop {
@@ -264,20 +197,7 @@ pub fn run_monitor() -> Result<(), String> {
                 Ok(s) => s,
                 Err(_) => return Err("State lock poisoned".to_string()),
             };
-            match snapshot_result {
-                Ok(snapshot) => accept_snapshot(&mut s, snapshot),
-                Err(error) => {
-                    s.snapshot_ok = false;
-                    if s.last_error != error {
-                        s.last_error = error.clone();
-                        log_event(
-                            &mut s,
-                            format!("Process discovery failed: {error}"),
-                            "error",
-                        );
-                    }
-                }
-            }
+            apply_snapshot_result(&mut s, snapshot_result);
         }
 
         let should_shutdown = {
@@ -285,31 +205,14 @@ pub fn run_monitor() -> Result<(), String> {
                 Ok(s) => s,
                 Err(_) => return Err("State lock poisoned".to_string()),
             };
-            let is_foreground = spotify_process_is_foreground(
-                memleash::foreground_pid(),
-                s.snapshot.processes.iter().map(|process| process.pid),
-            );
-            let (current_window_state, reason) = observe_window_state(&mut s, is_foreground);
-            if current_window_state != s.window_state {
-                let message = format!("Spotify window state: {current_window_state} ({reason})");
-                s.window_state = current_window_state.clone();
-                s.window_state_reason = reason;
-                log_event(&mut s, message, "info");
-            }
-            let now = now_ms();
-            let watched = now.saturating_sub(s.last_status_request_ms) < WATCH_STALE_MS;
-            // The watched memory cadence is now a user-tunable setting (the dashboard refresh rate),
-            // already clamped on load; the idle cadence stays the economical fixed interval.
-            let memory_interval = if watched {
-                s.settings.refresh_interval_ms
-            } else {
-                MEMORY_SAMPLE_INTERVAL_MS
-            };
-            if now.saturating_sub(s.last_memory_sample_at_ms) >= memory_interval {
-                refresh_memory(&mut s, now);
-            }
-            maybe_auto_optimize(&mut s, now);
-            s.shutdown_requested
+            monitor_pass_with(
+                &mut s,
+                now_ms(),
+                memleash::foreground_pid,
+                observe_window_state,
+                refresh_memory,
+                maybe_episode_optimize,
+            )
         };
         if should_shutdown {
             break;
@@ -318,23 +221,110 @@ pub fn run_monitor() -> Result<(), String> {
     }
 
     let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-    let result = restore_all(&mut s, "server shutdown");
+    shutdown_recovery_with(&mut s, |state| restore_all(state, "server shutdown"));
+    let _ = fs::remove_file(&pid_file);
+    Ok(())
+}
+
+/// Startup recovery over the restore seam: records a previous run left
+/// are released before the API starts, and a failure is queued for the
+/// retry queue — the policy has no bookkeeping for those records, so it
+/// would never emit this release itself. The selective retry releases
+/// only records no episode desires.
+pub(crate) fn startup_recovery_with(
+    state: &mut AppState,
+    now: u64,
+    restore: impl FnOnce(&mut AppState) -> (usize, usize),
+) {
+    if state.active_caps.is_empty() {
+        return;
+    }
+    let result = restore(state);
+    if result.1 > 0 {
+        queue_retry(state, episode::Action::ReleaseAll, now);
+    }
     log_event(
-        &mut s,
+        state,
+        format!(
+            "Startup recovery: {} restored/gone, {} pending.",
+            result.0, result.1
+        ),
+        if result.1 > 0 { "warn" } else { "info" },
+    );
+}
+
+/// Final restore after the monitor loop exits, over the same seam.
+pub(crate) fn shutdown_recovery_with(
+    state: &mut AppState,
+    restore: impl FnOnce(&mut AppState) -> (usize, usize),
+) {
+    let result = restore(state);
+    log_event(
+        state,
         format!(
             "Shutdown recovery: {} restored/gone, {} pending.",
             result.0, result.1
         ),
         if result.1 > 0 { "error" } else { "info" },
     );
-    // Persist the cross-session usage EWMA on the way out. It is also flushed whenever a cap
-    // adjusts, but a mostly-quiet process may never trigger one - this guarantees the learned
-    // profile survives to the next launch so the first minutes are already personalized.
-    if let Err(error) = write_settings(&s.settings_path, &s.settings) {
-        log_event(&mut s, format!("Could not persist usage profile at shutdown: {error}"), "warn");
+}
+
+/// One discovery result into the state: a failed scan marks the snapshot
+/// not-ok (so no pass trusts the stale tree) and logs once per error.
+pub(crate) fn apply_snapshot_result(
+    state: &mut AppState,
+    snapshot_result: Result<windows::Snapshot, String>,
+) {
+    match snapshot_result {
+        Ok(snapshot) => accept_snapshot(state, snapshot),
+        Err(error) => {
+            state.snapshot_ok = false;
+            let message = format!("Process discovery failed: {error}");
+            if state.last_error != message {
+                log_event(state, message, "error");
+            }
+        }
     }
-    let _ = fs::remove_file(&pid_file);
-    Ok(())
+}
+
+/// One monitor-loop pass over its seams: observe the window, record any
+/// transition before the episode pass reads it, refresh memory on its
+/// cadence, run the episode pass, and report whether shutdown was
+/// requested. The seams keep the wiring itself testable; production
+/// passes the live foreground/window/memory/episode functions.
+pub(crate) fn monitor_pass_with(
+    state: &mut AppState,
+    now: u64,
+    foreground_pid: impl FnOnce() -> Option<u32>,
+    observe: impl FnOnce(&mut AppState, bool) -> (episode::WindowState, &'static str, String),
+    refresh: impl FnOnce(&mut AppState, u64),
+    optimize: impl FnOnce(&mut AppState, u64),
+) -> bool {
+    let is_foreground = spotify_process_is_foreground(
+        foreground_pid(),
+        state.snapshot.processes.iter().map(|process| process.pid),
+    );
+    let (current_window_state, label, reason) = observe(state, is_foreground);
+    if current_window_state != state.window_state || label != state.window_state_label {
+        let message = format!("Spotify window state: {label} ({reason})");
+        state.window_state = current_window_state;
+        state.window_state_label = label;
+        state.window_state_reason = reason;
+        log_event(state, message, "info");
+    }
+    let watched = now.saturating_sub(state.last_status_request_ms) < WATCH_STALE_MS;
+    // The watched memory cadence is now a user-tunable setting (the dashboard refresh rate),
+    // already clamped on load; the idle cadence stays the economical fixed interval.
+    let memory_interval = if watched {
+        state.settings.refresh_interval_ms
+    } else {
+        MEMORY_SAMPLE_INTERVAL_MS
+    };
+    if now.saturating_sub(state.last_memory_sample_at_ms) >= memory_interval {
+        refresh(state, now);
+    }
+    optimize(state, now);
+    state.shutdown_requested
 }
 
 pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snapshot) {
@@ -389,24 +379,16 @@ pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snaps
     }
 
     state.snapshot = snapshot;
-    state.snapshot_at_ms = sampled_at;
     state.snapshot_ok = true;
     // Window state is observed once per cycle in the monitor loop, which also logs transitions;
     // observing here too would consume the transition before the loop could report it.
     state.last_error.clear();
-    // Drop stale profiles only when the snapshot proves that a PID has a new creation identity.
-    let active: BTreeMap<u32, u64> = state
+    let active: std::collections::BTreeMap<u32, u64> = state
         .snapshot
         .processes
         .iter()
         .map(|p| (p.pid, p.creation))
         .collect();
-    state
-        .profiles
-        .retain(|pid, profile| active.get(pid).copied() == Some(profile.creation));
-    state
-        .target_retry_at_ms
-        .retain(|(pid, creation), _| active.get(pid).copied() == Some(*creation));
     state
         .cpu_baselines
         .retain(|(pid, creation), _| active.get(pid).copied() == Some(*creation));
@@ -421,47 +403,20 @@ pub(crate) fn spotify_process_is_foreground(
         .unwrap_or(false)
 }
 
-/// Whether an identity string's leading segment is a known role. Guards against malformed keys
-/// surviving in the settings file; identities may themselves contain ':' (e.g. `Renderer:#7`).
-pub(crate) fn identity_role_prefix_ok(identity: &str) -> bool {
-    ProcessRole::is_known_label(identity.split(':').next().unwrap_or(""))
-}
-
-/// In Custom mode a manual cap stored under an EXACT identity key is a "pin": that process keeps
-/// its fixed ceiling while the rest of the fleet stays adaptive. Only an exact identity match
-/// counts, so a bare-role default never pins every sibling of the role.
-pub(crate) fn identity_pin_cap(settings: &Settings, process: &windows::ProcessRow) -> Option<u32> {
-    settings.manual_role_caps.get(&process.identity).copied()
-}
-
 pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, ProcessRole)> {
     let Some(root_pid) = state.root_pid else {
         return Vec::new();
     };
-    let mut ids = BTreeSet::new();
-    ids.insert(root_pid);
-    loop {
-        let before = ids.len();
-        for process in &state.snapshot.processes {
-            if ids.contains(&process.ppid) {
-                ids.insert(process.pid);
-            }
-        }
-        if ids.len() == before {
-            break;
-        }
-    }
+    let ids = memleash::descendant_pids(
+        state.snapshot.processes.iter().map(|p| (p.pid, p.ppid)),
+        root_pid,
+    );
     state
         .snapshot
         .processes
         .iter()
         .filter(|p| ids.contains(&p.pid))
-        .map(|p| {
-            (
-                p.clone(),
-                role_from_label(&p.role),
-            )
-        })
+        .map(|p| (p.clone(), role_from_label(&p.role)))
         .collect()
 }
 
@@ -470,27 +425,6 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, Process
 // and fault baselines without allocating a String per process per pass.
 pub(crate) fn target_key(pid: u32, creation: u64) -> (u32, u64) {
     (pid, creation)
-}
-
-pub(crate) fn ensure_profile(state: &mut AppState, pid: u32, creation: u64, role: ProcessRole, now: u64) {
-    if state.profiles.get(&pid).map(|p| p.creation) == Some(creation) {
-        return;
-    }
-    let baseline = role.baseline_cap_mb().unwrap_or(24);
-    state.profiles.insert(
-        pid,
-        AdaptiveProfile {
-            creation,
-            current_cap_mb: baseline,
-            demand: DemandHistogram::default(),
-            cpu_ewma: Some(10),
-            last_floor_mb: MIN_CAP_MB,
-            last_evaluated_snapshot_at_ms: state.snapshot_at_ms,
-            last_adjustment_at_ms: 0,
-            last_reason: "baseline".to_string(),
-            last_trim_at_ms: now.saturating_sub(TRIM_COOLDOWN_MS),
-        },
-    );
 }
 
 pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
@@ -507,76 +441,15 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
     }
 }
 
-// Whether applying a fixed limit first empties the working set. The setting
-// name reads backwards in the stored schema: trim_to_cap means the limit
-// itself does the trimming, so the explicit empty only runs when it is off
-// and the process currently sits above the limit.
-fn trim_before_fixed_limit(trim_to_cap: bool, working_set_mb: Option<f64>, limit_mb: u32) -> bool {
-    !trim_to_cap
-        && working_set_mb
-            .map(|mb| mb > limit_mb as f64)
-            .unwrap_or(false)
-}
-
-// Apply a fixed working-set limit: trim first when asked, then pin floor and
-// ceiling at the same value. The order matters because EmptyWorkingSet
-// ignores a hard floor and empties the working set regardless; trimming
-// first releases the pages, and the pinned limits then bound how far the
-// working set grows back. A pin that fails with a Win32 error (a refused
-// hard-floor reservation is one cause) falls back to a ceiling-only cap at
-// the same value: the process stays limited, just without the floor. Only
-// when that fallback
-// also fails does the error reach the caller; the process then keeps
-// whatever limit it already had (none, for a first application), and
-// callers roll back their recovery record as before.
-fn apply_fixed_limit(
-    pid: u32,
-    creation: u64,
-    limit_mb: u32,
-    trim_to_cap: bool,
-    working_set_mb: Option<f64>,
-) -> Result<FixedLimitOutcome<memleash::Error>, memleash::Error> {
-    apply_fixed_limit_sequence(
-        trim_before_fixed_limit(trim_to_cap, working_set_mb, limit_mb),
-        || memleash::empty_working_set(process_id(pid, creation)),
-        || memleash::set_working_set_limits(process_id(pid, creation), limit_mb, limit_mb),
-        |error| pin_failure(error).allows_ceiling_fallback(),
-        || memleash::cap(process_id(pid, creation), limit_mb),
-    )
-}
-
-/// How a pin failure bears on the ceiling-only fallback. Only a Win32 error
-/// can still be capped ceiling-only; a reused PID, an invalid limit or a
-/// failed open would fail the fallback identically, so those surface
-/// directly instead of being masked by a second failure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PinFailure {
-    Win32,
-    Other,
-}
-
-impl PinFailure {
-    fn allows_ceiling_fallback(self) -> bool {
-        self == PinFailure::Win32
-    }
-}
-
-fn pin_failure(error: &memleash::Error) -> PinFailure {
-    match error {
-        memleash::Error::Win32 { .. } => PinFailure::Win32,
-        _ => PinFailure::Other,
-    }
-}
-
 // Log suffix describing how a fixed limit landed: pinned, ceiling-only
 // fallback after a Win32 pin error, and what the trim step did. Keeping the
 // three apart is what makes the fallback visible in the log instead of
 // looking like a pin.
-fn fixed_limit_note(outcome: &FixedLimitOutcome<memleash::Error>) -> String {
+fn fixed_limit_note(outcome: &memleash::PinOutcome) -> String {
     let trim = match outcome.trim {
-        FixedLimitTrim::Trimmed => ", one-time trim requested",
-        FixedLimitTrim::TrimFailed => ", one-time trim failed",
-        FixedLimitTrim::NotRequested => "",
+        memleash::PinTrim::Trimmed => ", one-time trim requested",
+        memleash::PinTrim::TrimFailed => ", one-time trim failed",
+        memleash::PinTrim::NotRequested => "",
     };
     match &outcome.pin_error {
         None => format!(" pinned{trim}"),
@@ -584,63 +457,81 @@ fn fixed_limit_note(outcome: &FixedLimitOutcome<memleash::Error>) -> String {
     }
 }
 
-pub(crate) fn apply_initial_cap(
+/// Apply one episode cap. The recovery record carrying the new value is
+/// durable before the limit changes; a crash between persist and apply
+/// leaves a record claiming a cap that never landed, which the startup
+/// release harmlessly returns to the defaults. On failure the previous
+/// record (if any) is restored, so recovery never claims a limit that is
+/// not in effect, and the caller queues the action for retry.
+fn apply_episode_cap(
     state: &mut AppState,
-    process: &windows::ProcessRow,
+    id: episode::ProcessId,
     role: ProcessRole,
-    now: u64,
-) -> Result<bool, String> {
-    if state.active_caps.get(&process.pid).map(|r| r.creation) == Some(process.creation) {
-        ensure_profile(state, process.pid, process.creation, role, now);
-        return Ok(false);
-    }
-    // Do not restore a stale backup to a process that has reused the PID.
-    if state.active_caps.contains_key(&process.pid) {
-        state.active_caps.remove(&process.pid);
-        let _ = persist_or_log(state);
-    }
-    let before = process.working_set_mb;
-    let baseline = configured_auto_cap(&state.settings, process, role)
-        .unwrap_or_else(|| role.baseline_cap_mb().unwrap_or(24));
-    // The record carries the cap being applied and is durable before the limit changes, the
-    // same shape as the manual path. A crash between persist and apply leaves a record claiming
-    // a cap that never landed, which the startup release harmlessly returns to the defaults.
-    let mut record = BackupRecord::new(process.pid, process.creation, role, false);
-    record.record_applied_cap(role, baseline, false);
-    state.active_caps.insert(process.pid, record);
-    if !persist_or_log(state) {
-        state.active_caps.remove(&process.pid);
-        return Err("Recovery record could not be saved; no memory limit was changed.".to_string());
-    }
-    let outcome = match apply_fixed_limit(
-        process.pid,
-        process.creation,
-        baseline,
-        state.settings.trim_to_cap,
-        before,
-    ) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            state.active_caps.remove(&process.pid);
-            let _ = persist_or_log(state);
-            return Err(error.to_string());
+    cap_mb: u32,
+    trim_first: bool,
+) -> Result<(), String> {
+    apply_episode_cap_with_pin(state, id, role, cap_mb, trim_first, |trim_first| {
+        memleash::pin_working_set(process_id(id.pid, id.creation_time), cap_mb, trim_first)
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// Seam over the pin call so the persist-before-apply order, the
+/// `trim_first` pass-through and the previous-record restore on failure
+/// are testable without touching a real process.
+pub(crate) fn apply_episode_cap_with_pin(
+    state: &mut AppState,
+    id: episode::ProcessId,
+    role: ProcessRole,
+    cap_mb: u32,
+    trim_first: bool,
+    pin: impl FnOnce(bool) -> Result<memleash::PinOutcome, String>,
+) -> Result<(), String> {
+    let previous = state
+        .active_caps
+        .get(&id.pid)
+        .filter(|record| record.creation == id.creation_time)
+        .cloned();
+    if state.active_caps.contains_key(&id.pid) && previous.is_none() {
+        // A stale record for a recycled PID: drop it without touching the
+        // new process, whose own record is written below.
+        state.active_caps.remove(&id.pid);
+        if !persist_or_log(state) {
+            return Err(
+                "Could not clear stale recovery data; no memory limit was changed.".to_string(),
+            );
         }
-    };
-    ensure_profile(state, process.pid, process.creation, role, now);
-    log_event(
-        state,
-        format!(
-            "Applied automatic fixed limit to {} PID {} at {baseline} MB:{} {} MB before.",
-            role.label(),
-            process.pid,
-            fixed_limit_note(&outcome),
-            before
-                .map(|v| format!("{v:.1}"))
-                .unwrap_or_else(|| "unknown".to_string())
-        ),
-        "info",
-    );
-    Ok(true)
+    }
+    let manual = state.settings.manual_role_caps.contains_key(role.label());
+    let mut record = previous
+        .clone()
+        .unwrap_or_else(|| BackupRecord::new(id.pid, id.creation_time, role, manual));
+    record.record_applied_cap(role, cap_mb, manual);
+    state.active_caps.insert(id.pid, record);
+    if !persist_or_log(state) {
+        restore_previous_record(state, id.pid, previous);
+        return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
+    }
+    match pin(trim_first) {
+        Ok(outcome) => {
+            log_event(
+                state,
+                format!(
+                    "Applied {} limit to PID {} at {cap_mb} MB{}.",
+                    role.label(),
+                    id.pid,
+                    fixed_limit_note(&outcome)
+                ),
+                "info",
+            );
+            Ok(())
+        }
+        Err(error) => {
+            restore_previous_record(state, id.pid, previous);
+            let _ = persist_or_log(state);
+            Err(error)
+        }
+    }
 }
 
 fn restore_previous_record(state: &mut AppState, pid: u32, previous: Option<BackupRecord>) {
@@ -654,72 +545,26 @@ fn restore_previous_record(state: &mut AppState, pid: u32, previous: Option<Back
     }
 }
 
-pub(crate) fn apply_manual_cap(
-    state: &mut AppState,
-    process: &windows::ProcessRow,
-    role: ProcessRole,
-    cap_mb: u32,
-) -> Result<(), String> {
-    // The range is enforced where the cap enters: the API rejects out-of-range values and the
-    // settings parser drops them, so a cap reaching here is already valid.
-    let previous = state
-        .active_caps
-        .get(&process.pid)
-        .filter(|record| record.creation == process.creation)
-        .cloned();
-    if state.active_caps.contains_key(&process.pid) && previous.is_none() {
-        state.active_caps.remove(&process.pid);
-        if !persist_or_log(state) {
-            return Err(
-                "Could not clear stale recovery data; no manual limit was changed.".to_string(),
-            );
-        }
-    }
-    let mut record = previous
-        .clone()
-        .unwrap_or_else(|| BackupRecord::new(process.pid, process.creation, role, true));
-    record.record_applied_cap(role, cap_mb, true);
-    state.active_caps.insert(process.pid, record);
-    if !persist_or_log(state) {
-        restore_previous_record(state, process.pid, previous);
-        return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
-    }
-    let outcome = match apply_fixed_limit(
-        process.pid,
-        process.creation,
-        cap_mb,
-        state.settings.trim_to_cap,
-        process.working_set_mb,
-    ) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            restore_previous_record(state, process.pid, previous);
-            let _ = persist_or_log(state);
-            return Err(error.to_string());
-        }
-    };
-    log_event(
-        state,
-        format!(
-            "Applied manual {} limit to PID {}: {cap_mb} MB{}.",
-            role.label(),
-            process.pid,
-            fixed_limit_note(&outcome)
-        ),
-        "info",
-    );
-    Ok(())
-}
-
 /// Release one record and log the outcome. Gone and reused PIDs are success: there is nothing
-/// left to release and the new process must not be touched. The record and profile only go
-/// away once the release is confirmed, so a failed release keeps them for the next retry.
+/// left to release and the new process must not be touched. The record only goes
+/// away once the release is confirmed, so a failed release keeps it for the next retry.
 fn release_and_log(
     state: &mut AppState,
     record: &BackupRecord,
     reason: &str,
 ) -> Result<(), ReleaseError> {
-    match release_record(record) {
+    release_and_log_with(state, record, reason, release_record)
+}
+
+/// Seam over the release call so record removal/preservation is testable
+/// without touching a real process.
+fn release_and_log_with(
+    state: &mut AppState,
+    record: &BackupRecord,
+    reason: &str,
+    release: impl FnOnce(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
+) -> Result<(), ReleaseError> {
+    match release(record) {
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
@@ -744,7 +589,6 @@ fn release_and_log(
         Err(error) => return Err(error),
     }
     state.active_caps.remove(&record.pid);
-    state.profiles.remove(&record.pid);
     Ok(())
 }
 
@@ -762,8 +606,61 @@ pub(crate) fn restore_one_record(
     Ok(())
 }
 
+/// Access-denied counts as a failure everywhere: reporting success while a
+/// cap may still sit on a protected process would drop the retry. The
+/// durable record is preserved either way; only the log level is softer.
 pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) {
     let records: Vec<BackupRecord> = state.active_caps.values().cloned().collect();
+    restore_records(state, records, reason)
+}
+
+/// Release only the records the policy no longer desires. A queued
+/// release-all retry (startup recovery, a failed foreground release) must
+/// never lift a cap a later episode applied, but the stale records beside
+/// it still release instead of waiting for that episode to end.
+pub(crate) fn restore_undesired(state: &mut AppState, reason: &str) -> (usize, usize) {
+    restore_undesired_with(state, reason, release_record)
+}
+
+/// Seam over the release call so the desired/undesired filter is testable:
+/// a record the policy still desires is never released here, and a failed
+/// release keeps its record.
+pub(crate) fn restore_undesired_with(
+    state: &mut AppState,
+    reason: &str,
+    release: impl FnMut(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
+) -> (usize, usize) {
+    let records: Vec<BackupRecord> = state
+        .active_caps
+        .values()
+        .filter(|record| {
+            state
+                .policy
+                .desired_cap(episode::ProcessId {
+                    pid: record.pid,
+                    creation_time: record.creation,
+                })
+                .is_none()
+        })
+        .cloned()
+        .collect();
+    restore_records_with(state, records, reason, release)
+}
+
+fn restore_records(
+    state: &mut AppState,
+    records: Vec<BackupRecord>,
+    reason: &str,
+) -> (usize, usize) {
+    restore_records_with(state, records, reason, release_record)
+}
+
+fn restore_records_with(
+    state: &mut AppState,
+    records: Vec<BackupRecord>,
+    reason: &str,
+    mut release: impl FnMut(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
+) -> (usize, usize) {
     if records.is_empty() {
         return (0, 0);
     }
@@ -775,16 +672,10 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
     let mut restored_or_gone = 0usize;
     let mut failed = 0usize;
     for record in records {
-        match release_and_log(state, &record, reason) {
+        match release_and_log_with(state, &record, reason, &mut release) {
             Ok(()) => restored_or_gone += 1,
             Err(error) => {
-                // Access denied means we can no longer modify that process - it is exiting,
-                // already gone, or protected. The durable backup is intact and restoration is
-                // retried, so this is benign and must not raise the red helper-error banner or
-                // count as a failure. Any other error still surfaces.
-                if !error.access_denied {
-                    failed += 1;
-                }
+                failed += 1;
                 log_event(
                     state,
                     format!("{}; recovery was preserved.", error.message),
@@ -801,26 +692,20 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
     (restored_or_gone, failed)
 }
 
-/// Coarse system memory pressure for the adaptive policy. The primary signal is the OS memory
+/// Coarse system memory pressure for the episode policy. The primary signal is the OS memory
 /// resource notification, the same Low/High condition Windows uses to ask applications to shrink
 /// or grow; the available/total ratio is only a fallback when the notification cannot be read.
-fn memory_pressure() -> MemoryPressure {
-    use std::sync::OnceLock;
-    static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
-    // The notification handles live for the process; re-creating them per pass would churn handles
-    // at the monitor cadence.
-    if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
-        if let Ok(availability) = watcher.availability() {
-            return match availability {
-                memleash::MemoryAvailability::Low => MemoryPressure::Low,
-                memleash::MemoryAvailability::High => MemoryPressure::High,
-                memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
-            };
-        }
+pub(crate) fn pressure_from_availability(
+    availability: memleash::MemoryAvailability,
+) -> MemoryPressure {
+    match availability {
+        memleash::MemoryAvailability::Low => MemoryPressure::Low,
+        memleash::MemoryAvailability::High => MemoryPressure::High,
+        memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
     }
-    let Ok(memory) = memleash::system_memory() else {
-        return MemoryPressure::Normal;
-    };
+}
+
+pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> MemoryPressure {
     let available_pct = if memory.total_mb > 0 {
         memory
             .available_mb
@@ -839,539 +724,387 @@ fn memory_pressure() -> MemoryPressure {
     }
 }
 
+fn memory_pressure() -> MemoryPressure {
+    use std::sync::OnceLock;
+    static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
+    // The notification handles live for the process; re-creating them per pass would churn handles
+    // at the monitor cadence.
+    if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
+        if let Ok(availability) = watcher.availability() {
+            return pressure_from_availability(availability);
+        }
+    }
+    match memleash::system_memory() {
+        Ok(memory) => pressure_from_system_memory(memory),
+        Err(_) => MemoryPressure::Normal,
+    }
+}
+
 pub(crate) fn snapshot_fresh(state: &AppState, now: u64) -> bool {
+    // Freshness is the capture instant, not when the loop accepted the
+    // snapshot: a snapshot held in the channel is already that old.
     state.snapshot_ok
-        && state.snapshot_at_ms > 0
-        && now.saturating_sub(state.snapshot_at_ms) <= SNAPSHOT_STALE_MS
+        && state.snapshot.captured_at_ms > 0
+        && now.saturating_sub(state.snapshot.captured_at_ms) <= SNAPSHOT_STALE_MS
 }
 
-pub(crate) fn update_caps(state: &mut AppState, now: u64) {
-    if !snapshot_fresh(state, now) {
-        return;
+/// Settings as an episode-policy configuration. The delay and the three
+/// trigger toggles are the existing settings, not a second copy; manual
+/// limits are per role and already range-checked on load and on save.
+pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
+    let triggers = episode::Triggers::new(
+        settings.optimize_when_minimized,
+        settings.optimize_when_background,
+        settings.optimize_when_hidden,
+    )
+    .unwrap_or_default();
+    let mut config = episode::Config::new(
+        settings.enabled,
+        triggers,
+        (settings.hidden_delay_seconds * 1000.0) as u64,
+    );
+    for (label, cap_mb) in &settings.manual_role_caps {
+        if !ProcessRole::is_known_label(label) {
+            continue;
+        }
+        let role = role_from_label(label);
+        config = config.with_manual_cap(role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
     }
-    let targets = descendants(state);
-    // Installed-RAM tier is read once per pass and fed to every sample so headroom scales with the
-    // machine. GlobalMemoryStatusEx is cheap; no need to cache it across the loop.
-    let system_total_mb = memleash::system_memory().map(|m| m.total_mb).unwrap_or(0);
-    // System pressure is read once per pass: it decides how much headroom the target keeps.
-    let pressure = memory_pressure();
-    state.current_pressure = Some(pressure);
-    for (process, role) in targets {
-        let record = state.active_caps.get(&process.pid).cloned();
-        let Some(record) = record else {
-            continue;
-        };
-        if record.creation != process.creation {
-            continue;
-        }
-        // A manual (pinned) cap is a fixed ceiling: leave it for the manual path, never adapt it.
-        if record.manual {
-            continue;
-        }
-        let identity = process.identity.clone();
-        ensure_profile(state, process.pid, process.creation, role, now);
-        let profile_snapshot_at = state
-            .profiles
-            .get(&process.pid)
-            .map(|p| p.last_evaluated_snapshot_at_ms)
-            .unwrap_or(0);
-        if profile_snapshot_at == state.snapshot_at_ms {
-            continue;
-        }
-        let interval = if profile_snapshot_at > 0 {
-            state.snapshot_at_ms.saturating_sub(profile_snapshot_at)
-        } else {
-            0
-        };
-        let current_cap = record
-            .applied_maximum_mb
-            .or_else(|| state.profiles.get(&process.pid).map(|p| p.current_cap_mb))
-            .unwrap_or(role.baseline_cap_mb().unwrap_or(24));
-        // A stored cap can fall outside the current role's range when the process is reclassified
-        // (Spotify moves the audio session between Main and a dedicated Audio process, for example).
-        // The policy refuses to act on an out-of-range cap, so without this the process would be
-        // frozen at an invalid ceiling forever. Re-base it into range and let the next pass adapt.
-        let role_min = role.minimum_cap_mb().unwrap_or(MIN_CAP_MB);
-        let role_max = role
-            .maximum_cap_mb()
-            .unwrap_or(MAX_CAP_MB)
-            .saturating_add(memory_tier(system_total_mb).maximum_bonus_mb())
-            .min(MAX_CAP_MB);
-        // Effective floor for this identity in this window state: the absolute minimum, the role's
-        // state floor (Audio 25, a visible-background Renderer 38) and the learned safe edge.
-        let effective_floor = state
-            .settings
-            .safe_floors
-            .get(&identity)
-            .copied()
-            .unwrap_or(MIN_CAP_MB)
-            .max(role.state_floor_mb(state.window_state == "background-visible"))
-            .max(role_min)
-            .min(role_max);
-        let rebased = current_cap.clamp(effective_floor, role_max);
-        if rebased != current_cap {
-            match memleash::cap(process_id(process.pid, process.creation), rebased) {
-                Ok(()) => {
-                    if let Some(record) = state.active_caps.get_mut(&process.pid) {
-                        record.record_applied_cap(role, rebased, false);
-                    }
-                    if let Some(profile) = state.profiles.get_mut(&process.pid) {
-                        profile.current_cap_mb = rebased;
-                        profile.last_reason = "role-rebased".to_string();
-                    }
-                    let _ = persist_or_log(state);
-                    log_event(
-                        state,
-                        format!(
-                            "Re-based {} PID {} cap from {} MB to {} MB for its current role.",
-                            role.label(),
-                            process.pid,
-                            current_cap,
-                            rebased
-                        ),
-                        "info",
-                    );
-                }
-                Err(error) => log_event(
-                    state,
-                    format!("Could not re-base PID {} cap: {error}", process.pid),
-                    "warn",
-                ),
-            }
-            continue;
-        }
-        let cpu = process.cpu_percent;
-        let working_set = process.working_set_mb;
-        let observed_ws = working_set.unwrap_or(current_cap as f64);
-        if let Some(profile) = state.profiles.get_mut(&process.pid) {
-            profile.last_evaluated_snapshot_at_ms = state.snapshot_at_ms;
-            profile.last_floor_mb = effective_floor;
-            profile.demand.observe(observed_ws);
-            if let Some(cpu) = cpu {
-                profile.cpu_ewma = Some(usage_ewma(profile.cpu_ewma, cpu));
-            }
-        }
-        // Cross-session usage telemetry: fold this window's instantaneous busy
-        // fraction - the process's own CPU busy percent, independent of the cap - into a slow EWMA
-        // keyed by identity, persisted with the settings. Skipped on cold/zero-length windows so a
-        // fresh launch seeds from the learned prior, not a bogus first sample. Local-only, never
-        // uploaded (see PRIVACY.md).
-        if let (Some(cpu), true) = (cpu, interval > 0) {
-            let blended = usage_ewma(state.settings.usage_scores.get(&identity).copied(), cpu);
-            state.settings.usage_scores.insert(identity.clone(), blended);
-        }
-        let profile = match state.profiles.get(&process.pid) {
-            Some(p) => p.clone(),
-            None => continue,
-        };
-        let cpu = cpu.unwrap_or(0.0);
-        let ws = observed_ws;
-        // Page faults per second for the exact window this row's delta came from, stamped by the
-        // sampler that took it. Never divide that delta by the snapshot interval: the memory refresh
-        // advances the counter faster, so the two windows differ and the quotient would be diluted.
-        let faults_per_sec = process.page_faults_per_sec.unwrap_or(0.0);
-        // Target input: a high percentile of recent working-set demand. The learned cross-session
-        // score, when present, seeds the busy fraction before this session has its own samples.
-        let demand_p95_mb = profile
-            .demand
-            .percentile_mb(DEMAND_PERCENTILE)
-            .unwrap_or(ws);
-        let busy_percent = state
-            .settings
-            .usage_scores
-            .get(&identity)
-            .copied()
-            .or(profile.cpu_ewma)
-            .unwrap_or(10) as f64;
-        let profile_sample = memory_sentry_core::PolicySample {
-            role,
-            current_cap_mb: current_cap,
-            working_set_mb: ws,
-            cpu_percent: cpu,
-            busy_percent,
-            cpu_ewma: profile.cpu_ewma.unwrap_or(10) as f64,
-            faults_per_sec,
-            demand_p95_mb,
-            pressure,
-            minimum_cap_mb: effective_floor,
-            system_total_mb,
-            last_adjustment_ms: profile.last_adjustment_at_ms,
-            now_ms: now,
-        };
-        if let Some(decision) = decide_adjustment(profile_sample) {
-            let old_cap = current_cap;
-            let next_cap = decision.next_cap_mb;
-            match memleash::cap(process_id(process.pid, process.creation), next_cap) {
-                Ok(()) => {
-                    if let Some(record) = state.active_caps.get_mut(&process.pid) {
-                        record.record_applied_cap(role, next_cap, false);
-                    }
-                    state.settings.auto_role_caps.insert(identity.clone(), next_cap);
-                    // A relief increase is the engine finding this identity's safe edge: remember it
-                    // so the next quiet window cannot descend back into the cap that just starved it.
-                    if matches!(
-                        decision.reason,
-                        AdjustmentReason::ThrashRelief | AdjustmentReason::CpuStarvation
-                    ) {
-                        let floor = state
-                            .settings
-                            .safe_floors
-                            .entry(identity.clone())
-                            .or_insert(MIN_CAP_MB);
-                        if next_cap > *floor {
-                            *floor = next_cap;
-                        }
-                    }
-                    if let Some(profile) = state.profiles.get_mut(&process.pid) {
-                        profile.current_cap_mb = next_cap;
-                        profile.last_adjustment_at_ms = now;
-                        profile.last_reason = match decision.reason {
-                            AdjustmentReason::DemandIncrease => "demand-increase",
-                            AdjustmentReason::DemandDecrease => "demand-decrease",
-                            AdjustmentReason::ThrashRelief => "thrash-relief",
-                            AdjustmentReason::CpuStarvation => "cpu-starvation",
-                        }
-                        .to_string();
-                    }
-                    state.telemetry.adaptive_adjustments += 1;
-                    state.telemetry.last_adaptive_adjustment_at = Some(iso_now());
-                    let mut trimmed = false;
-                    if !state.settings.trim_to_cap
-                        && next_cap < old_cap
-                        && ws > next_cap as f64 + 4.0
-                        && now.saturating_sub(profile.last_trim_at_ms) >= TRIM_COOLDOWN_MS
-                    {
-                        trimmed = memleash::empty_working_set(process_id(
-                            process.pid,
-                            process.creation,
-                        ))
-                        .is_ok();
-                        if let Some(p) = state.profiles.get_mut(&process.pid) {
-                            p.last_trim_at_ms = now;
-                        }
-                    }
-                    if let Err(error) = persist_backups(state) {
-                        log_event(state, format!("Adjusted PID {} to {next_cap} MB but could not persist updated recovery state: {error}", process.pid), "error");
-                    } else if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-                        log_event(state, format!("Adjusted PID {} to {next_cap} MB but could not persist settings: {error}", process.pid), "error");
-                    } else {
-                        log_event(state, format!(
-                            "Adaptive cap {} {} PID {} from {old_cap} MB to {next_cap} MB (CPU {:.1}%, working set {:.1} MB{}).",
-                            if next_cap > old_cap { "raised" } else { "lowered" }, role.label(), process.pid, cpu, ws,
-                            if trimmed { ", one-time trim requested" } else { "" }
-                        ), "info");
-                    }
-                }
-                Err(error) => log_event(
-                    state,
-                    format!("Adaptive update skipped for PID {}: {error}", process.pid),
-                    "warn",
-                ),
-            }
-        }
-    }
+    config
 }
 
-/// Cap lookup keyed on a precomputed identity: the exact per-process identity wins, else the
-/// bare-role entry acts as the shared default.
-fn cap_for_identity(caps: &BTreeMap<String, u32>, identity: &str, role: ProcessRole) -> Option<u32> {
-    caps.get(identity)
-        .copied()
-        .or_else(|| caps.get(role.label()).copied())
-}
-
-pub(crate) fn manual_cap_for_identity(
-    settings: &Settings,
-    identity: &str,
-    role: ProcessRole,
-) -> Option<u32> {
-    cap_for_identity(&settings.manual_role_caps, identity, role)
-}
-
-pub(crate) fn configured_auto_cap(
-    settings: &Settings,
-    process: &windows::ProcessRow,
-    role: ProcessRole,
-) -> Option<u32> {
-    cap_for_identity(
-        &settings.auto_role_caps,
-        &process.identity,
-        role,
+/// Execute one policy action through MemLeash, in the order the policy
+/// emitted it (housekeeping first under scarcity). Identity is revalidated
+/// by the library on every call.
+fn execute_action(
+    state: &mut AppState,
+    action: episode::Action,
+    targets: &[(windows::ProcessRow, ProcessRole)],
+) -> Result<(), String> {
+    execute_action_with(
+        state,
+        action,
+        targets,
+        |state, id, role| {
+            memleash::empty_working_set(process_id(id.pid, id.creation_time))
+                .map_err(|error| error.to_string())?;
+            log_event(
+                state,
+                format!("Trimmed {} PID {}.", role.label(), id.pid),
+                "info",
+            );
+            Ok(())
+        },
+        apply_episode_cap,
     )
 }
 
-pub(crate) fn should_manage_limits(settings: &Settings, window_state: &str) -> bool {
-    match window_state {
-        "background-visible" => settings.optimize_when_background,
-        "minimized" => settings.optimize_when_minimized,
-        "hidden" => settings.optimize_when_hidden,
-        _ => false,
-    }
-}
-
-pub(crate) fn background_delay_elapsed(since: u64, now: u64, delay_seconds: f64) -> bool {
-    since > 0 && (now.saturating_sub(since) as f64) >= delay_seconds * 1000.0
-}
-
-/// Reads the live window list and records which window represents Spotify now.
-/// Detection no longer depends on a remembered handle: the window manager is asked
-/// on every pass, so hiding to the tray, a destroyed window and a recreated one are
-/// all classified from current facts instead of from cached state.
-pub(crate) fn observe_window_state(state: &mut AppState, is_foreground: bool) -> (String, String) {
-    let pids: Vec<u32> = state.snapshot.processes.iter().map(|p| p.pid).collect();
-    let evidence = |rule: &str, list: &[memleash::WindowCandidate]| {
-        format!(
-            "{rule} candidates={} onScreen={} iconic={} foreground={}",
-            list.len(),
-            list.iter().filter(|window| window.on_screen).count(),
-            list.iter().filter(|window| window.iconic).count(),
-            is_foreground,
-        )
+/// Seam over the trim and cap calls so the action-to-`trim_first` mapping
+/// is testable: `TrimAndCap` trims first, `Cap` never does.
+pub(crate) fn execute_action_with(
+    state: &mut AppState,
+    action: episode::Action,
+    targets: &[(windows::ProcessRow, ProcessRole)],
+    mut trim: impl FnMut(&mut AppState, episode::ProcessId, ProcessRole) -> Result<(), String>,
+    mut cap: impl FnMut(
+        &mut AppState,
+        episode::ProcessId,
+        ProcessRole,
+        u32,
+        bool,
+    ) -> Result<(), String>,
+) -> Result<(), String> {
+    let role_of = |id: episode::ProcessId| {
+        targets
+            .iter()
+            .find(|(p, _)| p.pid == id.pid && p.creation == id.creation_time)
+            .map(|(_, role)| *role)
+            .unwrap_or(ProcessRole::Helper)
     };
-    if pids.is_empty() {
-        state.root_pid = None;
-        state.window_title.clear();
-        return ("not-running".to_string(), evidence("no-processes", &[]));
-    }
-    // A window without a usable area is a support surface (Spotify keeps a 1x1 "GDI+ Window",
-    // plus IME and 0x0 helper windows); a real window hidden to the tray keeps its last size,
-    // so the area floor separates "hidden" from leftover garbage. Sorted so the representative
-    // pick is deterministic between passes.
-    let mut candidates: Vec<memleash::WindowCandidate> = memleash::find_windows(&pids)
-        .into_iter()
-        .filter(|window| window.area >= 256)
-        .collect();
-    candidates.sort_by_key(|window| (window.pid, window.hwnd));
-    if candidates.is_empty() {
-        return ("window-not-found".to_string(), evidence("no-titled-window", &[]));
-    }
-    // Helper processes can own titled windows too; the Spotify main process decides
-    // the state whenever one of its windows is in the list.
-    let root_pids: Vec<u32> = state
-        .snapshot
-        .processes
-        .iter()
-        .filter(|process| !is_child_process_command(&process.cmd))
-        .map(|process| process.pid)
-        .collect();
-    let preferred: Vec<memleash::WindowCandidate> = candidates
-        .iter()
-        .filter(|window| root_pids.contains(&window.pid))
-        .cloned()
-        .collect();
-    let pool: &[memleash::WindowCandidate] = if preferred.is_empty() { &candidates } else { &preferred };
-    let (name, chosen) = windows::classify_windows(pool, is_foreground);
-    let rule = match name {
-        "foreground" => "foreground-window",
-        "background-visible" => "visible-window",
-        "minimized" => "iconic-window",
-        _ => "window-off-screen",
-    };
-    let reason = evidence(rule, pool);
-    if let Some(window) = chosen {
-        state.root_pid = Some(window.pid);
-        state.window_title = window.title.clone();
-    }
-    (name.to_string(), reason)
-}
-
-pub(crate) fn window_state_is_unknown(window_state: &str) -> bool {
-    matches!(
-        window_state,
-        "window-not-found" | "not-detected" | "window-check-error"
-    )
-}
-
-/// Restore every limit, at most once per throttle window: the foreground and disabled paths
-/// re-enter here on every poll, and a failing release must not become a syscall per poll.
-fn restore_throttled(state: &mut AppState, now: u64, reason: &str) -> Option<(usize, usize)> {
-    if state.active_caps.is_empty()
-        || now.saturating_sub(state.last_restore_attempt_at_ms) < 1500
-    {
-        return None;
-    }
-    state.last_restore_attempt_at_ms = now;
-    Some(restore_all(state, reason))
-}
-
-pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
-    if !state.settings.enabled {
-        state.hidden_since_ms = 0;
-        if let Some((_, failed)) = restore_throttled(state, now, "plugin disabled") {
+    match action {
+        episode::Action::Trim { id } => trim(state, id, role_of(id)),
+        episode::Action::TrimAndCap { id, cap_mb } => cap(state, id, role_of(id), cap_mb, true),
+        episode::Action::Cap { id, cap_mb } => cap(state, id, role_of(id), cap_mb, false),
+        episode::Action::Release { id } => {
+            let record = state
+                .active_caps
+                .get(&id.pid)
+                .filter(|record| record.creation == id.creation_time)
+                .cloned();
+            match record {
+                Some(record) => restore_one_record(state, &record, "episode policy"),
+                // No record: nothing durable claims this cap, but release
+                // anyway so a limit applied before a failed persist cannot
+                // strand. Gone/reused is success, as in release_record.
+                None => {
+                    let record = BackupRecord::new(id.pid, id.creation_time, role_of(id), false);
+                    release_record(&record)
+                        .map(|_| ())
+                        .map_err(|error| error.message)
+                }
+            }
+        }
+        episode::Action::ReleaseAll => {
+            let (_, failed) = restore_undesired(state, "episode policy");
             if failed > 0 {
-                log_event(
-                    state,
-                    format!(
-                        "Could not restore {failed} process limit(s) while the plugin is disabled."
-                    ),
-                    "warn",
-                );
+                Err(format!("{failed} process limit(s) could not be released"))
+            } else {
+                Ok(())
             }
         }
+    }
+}
+
+pub(crate) fn queue_retry(state: &mut AppState, action: episode::Action, now: u64) {
+    if !state.pending_actions.iter().any(|(queued, _)| *queued == action) {
+        state
+            .pending_actions
+            .push((action, now + ACTION_RETRY_DELAY_MS));
+    }
+}
+
+/// Take the retries due at `now` out of the queue, leaving the rest queued.
+/// Seam so dedup, delay and Keep-requeue are testable without Win32.
+pub(crate) fn take_due_retries(state: &mut AppState, now: u64) -> Vec<episode::Action> {
+    let mut due = Vec::new();
+    state.pending_actions.retain(|(action, retry_at)| {
+        if *retry_at <= now {
+            due.push(*action);
+            false
+        } else {
+            true
+        }
+    });
+    due
+}
+
+/// What a due retry may do this pass. Pure seam so the guard is testable
+/// without executing Win32 actions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RetryDecision {
+    Execute(episode::Action),
+    /// Snapshot too stale to judge; keep queued for a fresh pass.
+    Keep,
+    /// The policy no longer wants this; reconciliation already emitted
+    /// whatever replaced it.
+    Drop,
+}
+
+/// Assemble what `retry_decision` judges from this pass's targets and the
+/// policy's current desire. Pure seam so the assembly is testable: a target
+/// is the same instance (pid and creation) and not playing audio.
+pub(crate) fn retry_context(
+    action: episode::Action,
+    targets: &[(windows::ProcessRow, ProcessRole)],
+    policy: &episode::Policy,
+) -> (bool, Option<u32>) {
+    let id = match action {
+        episode::Action::Trim { id }
+        | episode::Action::TrimAndCap { id, .. }
+        | episode::Action::Cap { id, .. }
+        | episode::Action::Release { id } => Some(id),
+        episode::Action::ReleaseAll => None,
+    };
+    let still_target = id.is_some_and(|id| {
+        targets.iter().any(|(process, _)| {
+            process.pid == id.pid && process.creation == id.creation_time && !process.audio_active
+        })
+    });
+    (still_target, id.and_then(|id| policy.desired_cap(id)))
+}
+
+pub(crate) fn retry_decision(
+    action: episode::Action,
+    triggered: bool,
+    fresh: bool,
+    still_target: bool,
+    desired_cap: Option<u32>,
+) -> RetryDecision {
+    match action {
+        // A release retry only runs while the policy wants no cap there:
+        // a foreground release that failed must not lift the fresh cap a
+        // later minimized episode applied. Stale snapshot or not, lifting
+        // an undesired limit is the safe direction.
+        episode::Action::Release { .. } => {
+            if desired_cap.is_none() {
+                RetryDecision::Execute(action)
+            } else {
+                RetryDecision::Drop
+            }
+        }
+        // Release-all executes selectively (only records outside the
+        // policy's desire), so it is safe even mid-episode and never has
+        // to wait for the desired caps to end.
+        episode::Action::ReleaseAll => RetryDecision::Execute(action),
+        episode::Action::Trim { .. } => {
+            if !triggered || desired_cap.is_some() {
+                // A desired cap means the cap path owns this process now;
+                // a stale trim retry would trim a capped process again.
+                RetryDecision::Drop
+            } else if !fresh {
+                RetryDecision::Keep
+            } else if still_target {
+                RetryDecision::Execute(action)
+            } else {
+                RetryDecision::Drop
+            }
+        }
+        // A failed TrimAndCap already trimmed (or the pin is what failed):
+        // retry as a plain Cap, never a second trim, and only while the
+        // policy still desires exactly this value.
+        episode::Action::TrimAndCap { id, cap_mb } | episode::Action::Cap { id, cap_mb } => {
+            if !triggered {
+                RetryDecision::Drop
+            } else if !fresh {
+                RetryDecision::Keep
+            } else if still_target && desired_cap == Some(cap_mb) {
+                RetryDecision::Execute(episode::Action::Cap { id, cap_mb })
+            } else {
+                RetryDecision::Drop
+            }
+        }
+    }
+}
+
+/// One monitor pass of the episode policy: observe, execute in order, and
+/// retry what failed before. The policy never re-emits an action, so a
+/// failed trim/cap/release is queued here and re-judged by `retry_decision`
+/// when due, so a retry can never cap the foreground, active audio, or a
+/// value the policy no longer desires, nor release a cap it now desires.
+pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64) {
+    let pressure = memory_pressure();
+    maybe_episode_optimize_with(state, now, pressure, execute_action)
+}
+
+/// Seam over pressure and action execution so the pass itself is testable:
+/// this pass's actions run before due retries, a failed action is queued,
+/// and a triggered pass on a stale snapshot only releases known active
+/// audio instead of feeding the policy the stale tree.
+pub(crate) fn maybe_episode_optimize_with(
+    state: &mut AppState,
+    now: u64,
+    pressure: MemoryPressure,
+    mut execute: impl FnMut(
+        &mut AppState,
+        episode::Action,
+        &[(windows::ProcessRow, ProcessRole)],
+    ) -> Result<(), String>,
+) {
+    // A successful shutdown already released everything and the monitor
+    // loop is about to exit (its final restore still runs): no pass may
+    // re-cap in between, whatever the window or pressure does meanwhile.
+    if state.shutdown_requested {
         return;
     }
-    // A fresh dashboard beacon that says Spotify is focused AND on-screen is the strongest available
-    // foreground signal. It outranks a transient Win32 window-enumeration gap (window_state "unknown")
-    // or a misread "background-visible", both of which otherwise strand a capped process while the user
-    // is actively looking at Spotify. Restore now; the background apply path resumes only once the
-    // beacon ages out or the renderer reports it left the foreground. This only RELEASES limits, so it
-    // cannot violate the "foreground is never capped" invariant.
+    // A fresh dashboard beacon that says Spotify is focused AND on-screen is
+    // the strongest foreground signal; it outranks a transient window
+    // enumeration gap that would otherwise strand a capped process.
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
-    if client_foreground {
-        state.hidden_since_ms = 0;
-        restore_throttled(state, now, "client foreground");
-        return;
-    }
-    if window_state_is_unknown(&state.window_state) {
-        return;
-    }
-    let hidden = should_manage_limits(&state.settings, &state.window_state);
-    if !hidden {
-        state.hidden_since_ms = 0;
-        let reason = format!("window {}", state.window_state);
-        restore_throttled(state, now, &reason);
-        return;
-    }
-
-    if state.hidden_since_ms == 0 {
-        state.hidden_since_ms = now;
-        log_event(
-            state,
-            format!(
-                "Spotify entered {}; optimization waits {} second(s).",
-                state.window_state, state.settings.hidden_delay_seconds
-            ),
-            "info",
-        );
-    }
-    if !background_delay_elapsed(
-        state.hidden_since_ms,
-        now,
-        state.settings.hidden_delay_seconds,
-    ) {
-        return;
-    }
-    if !snapshot_fresh(state, now) {
-        return;
-    }
-    let targets = descendants(state);
-    let wanted: BTreeSet<(u32, u64)> = targets
-        .iter()
-        .map(|(p, _)| target_key(p.pid, p.creation))
-        .collect();
-    let no_longer_eligible: Vec<BackupRecord> = state
-        .active_caps
-        .values()
-        .filter(|record| !wanted.contains(&target_key(record.pid, record.creation)))
-        .cloned()
-        .collect();
-    if !no_longer_eligible.is_empty() {
-        for record in no_longer_eligible {
-            // The record only goes away once the release is confirmed, or the
-            // process is gone / its PID was reused (release_record reports
-            // both as success). A failed release keeps the record so a later
-            // pass retries instead of stranding the limit untracked.
-            match release_record(&record) {
-                Ok(_) => {
-                    state.active_caps.remove(&record.pid);
-                    state.profiles.remove(&record.pid);
-                }
-                Err(error) => {
-                    log_event(
-                        state,
-                        format!(
-                            "Could not release a no-longer-eligible process; recovery was preserved: {}",
-                            error.message
-                        ),
-                        "warn",
-                    );
-                }
-            }
+    let window = if client_foreground {
+        episode::WindowState::Foreground
+    } else {
+        state.window_state
+    };
+    let config = episode_config(&state.settings);
+    let triggered = config.triggered(window);
+    if triggered {
+        if state.hidden_since_ms == 0 {
+            state.hidden_since_ms = now;
         }
-        let _ = persist_or_log(state);
+    } else {
+        state.hidden_since_ms = 0;
+        // The episode is over, so a queued trim/cap retry belongs to a dead
+        // episode: left queued it could fire inside the next episode's
+        // delay, or as a second trim beside that episode's own. Release
+        // retries stay — lifting an undesired limit is always safe.
+        state.pending_actions.retain(|(action, _)| {
+            matches!(
+                action,
+                episode::Action::Release { .. } | episode::Action::ReleaseAll
+            )
+        });
     }
+    state.policy.set_config(config);
+    let fresh = snapshot_fresh(state, now);
+    state.current_pressure = pressure;
+
+    // Without a fresh snapshot the process list cannot be trusted as
+    // targets: do not feed the policy a stale tree. Releases still run —
+    // due release retries below, plus active-audio releases from the last
+    // known rows, since lifting a limit is always the safe direction.
+    let (targets, actions) = if triggered && !fresh {
+        let audio: Vec<episode::Process> = state
+            .snapshot
+            .processes
+            .iter()
+            .filter(|process| process.audio_active)
+            .map(|process| episode::Process {
+                id: episode::ProcessId {
+                    pid: process.pid,
+                    creation_time: process.creation,
+                },
+                role: role_from_label(&process.role),
+                audio_active: true,
+            })
+            .collect();
+        (Vec::new(), state.policy.release_active_audio(&audio))
+    } else {
+        let targets = if triggered { descendants(state) } else { Vec::new() };
+        let processes: Vec<episode::Process> = targets
+            .iter()
+            .map(|(process, role)| episode::Process {
+                id: episode::ProcessId {
+                    pid: process.pid,
+                    creation_time: process.creation,
+                },
+                role: *role,
+                audio_active: process.audio_active,
+            })
+            .collect();
+        let actions = state.policy.observe(episode::Observation {
+            now_ms: now,
+            window,
+            pressure,
+            processes: &processes,
+        });
+        (targets, actions)
+    };
+
     let mut applied = 0usize;
     let mut failures = Vec::new();
-    for (process, role) in targets {
-        let has_record =
-            state.active_caps.get(&process.pid).map(|r| r.creation) == Some(process.creation);
-        // In Custom mode an exact identity pin is a hard ceiling that outranks the adaptive engine.
-        // Resolved every poll, so editing or clearing a pin takes effect live without a restart.
-        let pin = state
-            .settings
-            .custom_mode
-            .then(|| identity_pin_cap(&state.settings, &process))
-            .flatten();
-        if let Some(cap) = pin {
-            // apply_manual_cap keeps the existing record even when converting an
-            // adaptive record, and is idempotent once that exact cap is already applied.
-            let already = state
-                .active_caps
-                .get(&process.pid)
-                .map(|r| r.creation == process.creation && r.manual && r.applied_maximum_mb == Some(cap))
-                .unwrap_or(false);
-            if already {
-                continue;
-            }
-            match apply_manual_cap(state, &process, role, cap) {
-                Ok(()) => {
-                    if !has_record {
-                        applied += 1;
-                    }
-                }
-                Err(error) => failures.push(format!("PID {}: {error}", process.pid)),
-            }
-            continue;
+    let mut run = |state: &mut AppState, action: episode::Action| match execute(state, action, &targets) {
+        Ok(()) => applied += 1,
+        Err(error) => {
+            failures.push(format!("{action:?}: {error}"));
+            queue_retry(state, action, now);
         }
-
-        // Adaptive path. A process that carries a live record either keeps adapting (ensure the
-        // profile) or, if it is a manual record with no pin behind it any more, was just released
-        // from a fixed ceiling: restore it so the next pass re-caps from the learned baseline
-        // instead of leaving it pinned.
-        if has_record {
-            let manual_record = state
-                .active_caps
-                .get(&process.pid)
-                .cloned()
-                .filter(|r| r.manual);
-            if let Some(record) = manual_record {
-                let _ = restore_one_record(state, &record, "manual cap released");
-            } else {
-                ensure_profile(state, process.pid, process.creation, role, now);
-                continue;
-            }
-        }
-        let retry_key = target_key(process.pid, process.creation);
-        if state
-            .target_retry_at_ms
-            .get(&retry_key)
-            .copied()
-            .unwrap_or(0)
-            > now
-        {
-            continue;
-        }
-        state
-            .target_retry_at_ms
-            .insert(retry_key, now + TARGET_RETRY_DELAY_MS);
-        match apply_initial_cap(state, &process, role, now) {
-            Ok(true) => {
-                state.target_retry_at_ms.remove(&retry_key);
-                applied += 1;
-            }
-            Ok(false) => {
-                state.target_retry_at_ms.remove(&retry_key);
-            }
-            Err(error) => failures.push(format!("PID {}: {error}", process.pid)),
+    };
+    // This pass's actions first, so reconciliation lands before any retry
+    // is judged against the policy's current desire.
+    for action in actions {
+        run(state, action);
+    }
+    let due = take_due_retries(state, now);
+    for action in due {
+        let (still_target, desired_cap) = retry_context(action, &targets, &state.policy);
+        match retry_decision(
+            action,
+            triggered,
+            fresh,
+            still_target,
+            desired_cap,
+        ) {
+            RetryDecision::Execute(action) => run(state, action),
+            RetryDecision::Keep => queue_retry(state, action, now),
+            RetryDecision::Drop => {}
         }
     }
-    update_caps(state, now_ms());
     if applied > 0 || !failures.is_empty() {
         state.last_action = Some(LastAction {
             time: iso_now(),
-            reason: "automatic".to_string(),
+            reason: "episode".to_string(),
             applied,
             failures: failures.clone(),
         });
@@ -1379,6 +1112,89 @@ pub(crate) fn maybe_auto_optimize(state: &mut AppState, now: u64) {
             log_event(state, failure.clone(), "warn");
         }
     }
+}
+
+/// Reads the live window list and records which window represents Spotify now.
+/// Detection no longer depends on a remembered handle: the window manager is asked
+/// on every pass, so hiding to the tray, a destroyed window and a recreated one are
+/// all classified from current facts instead of from cached state.
+pub(crate) fn observe_window_state(
+    state: &mut AppState,
+    is_foreground: bool,
+) -> (episode::WindowState, &'static str, String) {
+    observe_window_state_with(state, is_foreground, |pids, main_pids, filter| {
+        memleash::window_state(pids, main_pids, |window| filter(window))
+    })
+}
+
+/// Seam over the live window enumeration so the wiring is testable: which
+/// PIDs count as principal, which candidates survive the area floor, and
+/// how the classified state maps to the episode trigger state.
+pub(crate) fn observe_window_state_with(
+    state: &mut AppState,
+    is_foreground: bool,
+    classify: impl FnOnce(
+        &[u32],
+        &[u32],
+        &dyn Fn(&memleash::WindowCandidate) -> bool,
+    ) -> (memleash::WindowState, Option<memleash::WindowCandidate>),
+) -> (episode::WindowState, &'static str, String) {
+    let pids: Vec<u32> = state.snapshot.processes.iter().map(|p| p.pid).collect();
+    if pids.is_empty() {
+        state.root_pid = None;
+        state.window_title.clear();
+        return (
+            episode::WindowState::Unknown,
+            "not-running",
+            format!("no-processes foreground={is_foreground}"),
+        );
+    }
+    // Helper processes can own titled windows too; the principal process decides the state
+    // whenever one of its windows survives the filter. A window without a usable area is a
+    // support surface (Spotify keeps a 1x1 "GDI+ Window", plus IME and 0x0 helper windows);
+    // a real window hidden to the tray keeps its last size, so the area floor separates
+    // "hidden" from leftover garbage. An unreadable command line is not principal, so an
+    // orphan helper cannot mask a tray-hidden main window.
+    let main_pids: Vec<u32> = state
+        .snapshot
+        .processes
+        .iter()
+        .filter(|process| process.is_main)
+        .map(|process| process.pid)
+        .collect();
+    let (classified, chosen) = classify(&pids, &main_pids, &|window| window.area >= 256);
+    // The string label lives only at the API/log edge.
+    let (window, label, rule) = match classified {
+        memleash::WindowState::Foreground => {
+            (episode::WindowState::Foreground, "foreground", "foreground-window")
+        }
+        memleash::WindowState::BackgroundVisible => (
+            episode::WindowState::VisibleBackground,
+            "background-visible",
+            "visible-window",
+        ),
+        memleash::WindowState::Minimized => {
+            (episode::WindowState::Minimized, "minimized", "iconic-window")
+        }
+        memleash::WindowState::Hidden => (episode::WindowState::Tray, "hidden", "window-off-screen"),
+        memleash::WindowState::NotFound => (
+            episode::WindowState::Unknown,
+            "window-not-found",
+            "no-titled-window",
+        ),
+    };
+    let reason = match &chosen {
+        Some(window) => format!(
+            "{rule} pid={} onScreen={} iconic={} foreground={is_foreground}",
+            window.pid, window.on_screen, window.iconic
+        ),
+        None => format!("{rule} foreground={is_foreground}"),
+    };
+    if let Some(window) = chosen {
+        state.root_pid = Some(window.pid);
+        state.window_title = window.title;
+    }
+    (window, label, reason)
 }
 
 pub(crate) fn refresh_memory(state: &mut AppState, now: u64) {
@@ -1586,36 +1402,5 @@ pub fn launch_monitor() -> Result<(), String> {
         ))
     } else {
         Err(format!("Memory Sentry failed to become ready after 5 seconds: {last_error}. Startup log: {startup_tail}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{pin_failure, trim_before_fixed_limit, PinFailure};
-
-    #[test]
-    fn fixed_limit_trims_first_only_when_the_limit_is_not_the_trim() {
-        // trim_to_cap on: the pinned limit itself bounds the working set, no
-        // explicit empty first.
-        assert!(!trim_before_fixed_limit(true, Some(200.0), 38));
-        // trim_to_cap off and above the limit: empty first, then pin.
-        assert!(trim_before_fixed_limit(false, Some(200.0), 38));
-        // At or below the limit there is nothing to release.
-        assert!(!trim_before_fixed_limit(false, Some(38.0), 38));
-        assert!(!trim_before_fixed_limit(false, Some(20.0), 38));
-        // Unknown working set never triggers a blind trim.
-        assert!(!trim_before_fixed_limit(false, None, 38));
-    }
-
-    #[test]
-    fn only_a_win32_pin_failure_falls_back_to_ceiling_only() {
-        assert!(PinFailure::Win32.allows_ceiling_fallback());
-        assert!(!PinFailure::Other.allows_ceiling_fallback());
-        // The Win32/OpenProcess variants carry a windows::core::Error this
-        // crate cannot name, so classification of those two is by the match
-        // in pin_failure alone; the constructible variants classify here.
-        let reused = memleash::Error::PidReused { pid: 1, expected: 2, actual: 3 };
-        assert_eq!(pin_failure(&reused), PinFailure::Other);
-        assert_eq!(pin_failure(&memleash::Error::InvalidLimit(0)), PinFailure::Other);
     }
 }

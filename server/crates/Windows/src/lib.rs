@@ -1,7 +1,9 @@
-//! Win32 primitives the server still owns: window-state classification, the installer's
-//! process enumeration, and setup helpers. Discovery, command lines, memory counters,
-//! working-set mutation, window enumeration, foreground and audio detection live in the
-//! MemLeash library; nothing here changes another process's limits.
+//! Win32 primitives the server still owns: setup helpers (arch and OS
+//! checks, single-instance lock, token generation). Discovery (including
+//! the installer's process enumeration, image-path match and forced stop),
+//! command lines, memory counters, working-set mutation, window
+//! enumeration and classification, foreground and audio detection live in
+//! the MemLeash library; nothing here changes another process's limits.
 
 // The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows). Off
 // Windows it compiles to an empty crate, mirroring the previous `#[cfg(windows)] mod platform`.
@@ -9,11 +11,7 @@
 
 use std::ffi::c_void;
 use std::path::Path;
-
-const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-const PROCESS_TERMINATE: u32 = 0x0001;
-const ERROR_NO_MORE_FILES: u32 = 18;
+use std::time::Duration;
 
 type Handle = *mut c_void;
 
@@ -55,18 +53,11 @@ const PROCESSOR_ARCHITECTURE_ARM64: u16 = 12;
 
 #[link(name = "kernel32")]
 extern "system" {
-    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
     fn SetLastError(error: u32);
     fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> Handle;
     fn ReleaseMutex(handle: Handle) -> i32;
-    fn QueryFullProcessImageNameW(process: Handle, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
-    fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
-    fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
-    fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry32W) -> i32;
-    fn TerminateProcess(process: Handle, exit_code: u32) -> i32;
-    fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
     fn GetStdHandle(which: i32) -> Handle;
     fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     fn GetNativeSystemInfo(info: *mut SystemInfo);
@@ -81,26 +72,6 @@ extern "system" {
 extern "system" {
     fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
 }
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ProcessEntry32W {
-    dw_size: u32,
-    cnt_usage: u32,
-    th32_process_id: u32,
-    th32_default_heap_id: usize,
-    th32_module_id: u32,
-    cnt_threads: u32,
-    th32_parent_process_id: i32,
-    pc_pri_class_base: i32,
-    dw_flags: u32,
-    sz_exe_file: [u16; 260],
-}
-
-// PROCESSENTRY32W is 568 bytes on 64-bit Windows. Process32First rejects a mismatched dwSize,
-// so an incorrect layout silently enumerates zero processes and the forced stop becomes a no-op.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ProcessEntry32W>() == 568);
 
 #[derive(Clone, Debug)]
 pub struct ProcessRow {
@@ -123,6 +94,14 @@ pub struct ProcessRow {
     // dividing it by a different (wider) window.
     pub page_faults_per_sec: Option<f64>,
     pub error_code: i32,
+    /// Live audio session on this process at scan time. The episode policy
+    /// never trims or caps it; role alone does not say this, since the
+    /// audio-service tokens classify Audio without a session.
+    pub audio_active: bool,
+    /// Principal process (command line without a `--type` switch) at scan
+    /// time; its window decides the window state. An unreadable command
+    /// line is not principal.
+    pub is_main: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -136,52 +115,6 @@ pub struct Snapshot {
 
 fn last_error() -> u32 {
     unsafe { GetLastError() }
-}
-
-fn open_process(pid: u32, access: u32) -> Result<Handle, String> {
-    let handle = unsafe { OpenProcess(access, 0, pid) };
-    if handle.is_null() {
-        return Err(format!("OpenProcess({pid}) failed with Win32 error {}", last_error()));
-    }
-    Ok(handle)
-}
-
-/// The window that best represents the process: the largest one the user can see,
-/// then the largest minimized one, then the largest hidden one.
-fn largest_window(list: &[memleash::WindowCandidate]) -> Option<&memleash::WindowCandidate> {
-    list.iter()
-        .filter(|window| window.on_screen && !window.iconic)
-        .max_by_key(|window| window.area)
-        .or_else(|| {
-            list.iter()
-                .filter(|window| window.iconic)
-                .max_by_key(|window| window.area)
-        })
-        .or_else(|| list.iter().max_by_key(|window| window.area))
-}
-
-/// Window state plus the window that represents it. A minimized window is still
-/// visible and carries IsIconic, a tray-hidden window is neither visible nor cloaked
-/// but still has a size. "Foreground" additionally requires something of Spotify to be
-/// on screen: after a tray hide the shell can hand focus to a leftover window of the
-/// same process, and trusting the process id alone would keep reporting foreground.
-pub fn classify_windows(
-    candidates: &[memleash::WindowCandidate],
-    is_foreground: bool,
-) -> (&'static str, Option<&memleash::WindowCandidate>) {
-    if candidates.is_empty() {
-        return ("window-not-found", None);
-    }
-    if is_foreground && candidates.iter().any(|window| window.on_screen) {
-        return ("foreground", largest_window(candidates));
-    }
-    if candidates.iter().any(|window| window.on_screen && !window.iconic) {
-        return ("background-visible", largest_window(candidates));
-    }
-    if candidates.iter().any(|window| window.iconic) {
-        return ("minimized", largest_window(candidates));
-    }
-    ("hidden", largest_window(candidates))
 }
 
 /// Clear the inherit flag on our stdout/stderr so a detached child we spawn (the monitor) does not
@@ -256,102 +189,120 @@ pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
     }
 }
 
-/// Collects every process entry in one Toolhelp snapshot. Both walk paths (the discovery and the
-/// forced-stop one) enumerate the same list, so the snapshot open/first/next loop lives here once.
-/// A failed snapshot or enumeration step is an Err; an empty process list is an empty Vec.
-fn process_entries() -> Result<Vec<ProcessEntry32W>, String> {
-    let toolhelp = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if toolhelp.is_null() || toolhelp as isize == -1 {
-        return Err(format!(
-            "Could not snapshot the process list (Win32 error {}).",
-            last_error()
-        ));
-    }
-    let mut entry = ProcessEntry32W {
-        dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
-        cnt_usage: 0,
-        th32_process_id: 0,
-        th32_default_heap_id: 0,
-        th32_module_id: 0,
-        cnt_threads: 0,
-        th32_parent_process_id: 0,
-        pc_pri_class_base: 0,
-        dw_flags: 0,
-        sz_exe_file: [0; 260],
+fn image_path_matches(actual: &Path, expected_path: &Path) -> bool {
+    let expected = expected_path
+        .canonicalize()
+        .unwrap_or_else(|_| expected_path.to_path_buf());
+    let normalize = |value: &str| {
+        value
+            .replace('/', "\\")
+            .trim_start_matches(r"\\?\")
+            .to_ascii_lowercase()
     };
-    if unsafe { Process32FirstW(toolhelp, &mut entry) } == 0 {
-        let error = last_error();
-        unsafe { CloseHandle(toolhelp); }
-        if error == ERROR_NO_MORE_FILES {
-            return Ok(Vec::new());
-        }
-        return Err(format!("Could not enumerate processes (Win32 error {error})."));
-    }
-    let mut entries = Vec::new();
-    loop {
-        entries.push(entry);
-        if unsafe { Process32NextW(toolhelp, &mut entry) } == 0 {
-            break;
-        }
-    }
-    unsafe { CloseHandle(toolhelp); }
-    Ok(entries)
+    normalize(&actual.to_string_lossy()) == normalize(&expected.to_string_lossy())
 }
 
 pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
-    let Ok(handle) = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return false; };
-    let mut buffer = vec![0u16; 32_768];
-    let mut length = buffer.len() as u32;
-    let queried = unsafe {
-        QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length)
-    } != 0;
-    unsafe { CloseHandle(handle); }
-    if !queried || length == 0 || length as usize > buffer.len() { return false; }
-
-    let actual = String::from_utf16_lossy(&buffer[..length as usize]);
-    let expected = expected_path.canonicalize().unwrap_or_else(|_| expected_path.to_path_buf());
-    let normalize = |value: &str| value.replace('/', "\\").trim_start_matches(r"\\?\").to_ascii_lowercase();
-    normalize(&actual) == normalize(&expected.to_string_lossy())
+    memleash::ProcessId::from_pid(pid)
+        .and_then(memleash::image_path)
+        .is_ok_and(|actual| image_path_matches(&actual, expected_path))
 }
 
-/// PIDs of running processes whose image path matches `installed_exe`, excluding this process.
-/// A failed snapshot or enumeration is reported as `Err` so it can never masquerade as "nothing
-/// to stop".
-pub fn installed_process_pids(installed_exe: &Path) -> Result<Vec<u32>, String> {
-    let mut pids = Vec::new();
-    let self_pid = std::process::id();
-    for entry in process_entries()? {
-        let pid = entry.th32_process_id;
-        if pid != self_pid && process_matches_executable(pid, installed_exe) {
-            pids.push(pid);
+/// Narrow a same-name discovery to the processes running `installed_exe`,
+/// excluding this process. Seam over the image-path read so the fail-closed
+/// rules are testable without real processes: `skipped > 0` is an `Err`,
+/// and so is any image-path failure except the process having exited or
+/// its PID having been reused — a same-name process whose path cannot be
+/// read (access denied included) must never masquerade as "nothing to
+/// stop" while it holds the executable and the single-instance mutex.
+fn select_installed_processes(
+    discovery: memleash::ProcessDiscovery,
+    exe_name: &str,
+    installed_exe: &Path,
+    self_pid: u32,
+    mut image_path: impl FnMut(memleash::ProcessId) -> Result<std::path::PathBuf, memleash::Error>,
+) -> Result<Vec<memleash::ProcessId>, String> {
+    if discovery.skipped > 0 {
+        return Err(format!(
+            "{} {exe_name} process(es) could not be read during installer discovery",
+            discovery.skipped
+        ));
+    }
+    let mut installed = Vec::new();
+    for process in discovery.processes {
+        let id = process.id;
+        if id.pid == self_pid {
+            continue;
+        }
+        match image_path(id) {
+            Ok(actual) if image_path_matches(&actual, installed_exe) => installed.push(id),
+            Ok(_) => {}
+            Err(memleash::Error::ProcessGone { .. } | memleash::Error::PidReused { .. }) => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not read the image path of {exe_name} PID {} during installer discovery: {error}",
+                    id.pid
+                ));
+            }
         }
     }
-    Ok(pids)
+    Ok(installed)
 }
 
-/// Terminate every running instance of the installed server executable, waiting briefly for
-/// each to exit. Never touches this process. Returns Err if enumeration fails or a process still
-/// survives, so callers can refuse to replace a locked executable.
-pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
-    for pid in installed_process_pids(installed_exe)? {
-        let handle = open_process(pid, PROCESS_TERMINATE)?;
-        if unsafe { TerminateProcess(handle, 1) } == 0 {
-            let error = last_error();
-            unsafe { CloseHandle(handle); }
-            return Err(format!("TerminateProcess({pid}) failed with Win32 error {error}"));
-        }
-        unsafe { WaitForSingleObject(handle, 3000); }
-        unsafe { CloseHandle(handle); }
+/// Running processes whose image path matches `installed_exe`, excluding this process.
+/// Enumeration is MemLeash's `find_by_name` on the executable name, narrowed
+/// by the full image-path match on each identity, fail-closed as in
+/// `select_installed_processes`.
+fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {
+    let exe_name = installed_exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{} has no executable file name", installed_exe.display()))?;
+    let discovery = memleash::find_by_name(exe_name).map_err(|error| error.to_string())?;
+    select_installed_processes(
+        discovery,
+        exe_name,
+        installed_exe,
+        std::process::id(),
+        memleash::image_path,
+    )
+}
+
+/// Terminate every listed instance, then list again: a survivor is an
+/// `Err`, so callers can refuse to replace a locked executable. Seam over
+/// listing and terminating so the survivor rule is testable.
+fn terminate_installed(
+    mut list: impl FnMut() -> Result<Vec<memleash::ProcessId>, String>,
+    mut terminate: impl FnMut(memleash::ProcessId) -> Result<(), String>,
+) -> Result<(), String> {
+    for id in list()? {
+        terminate(id)?;
     }
-    let survivors = installed_process_pids(installed_exe)?;
+    let survivors = list()?;
     if survivors.is_empty() {
         Ok(())
     } else {
+        let pids: Vec<u32> = survivors.iter().map(|id| id.pid).collect();
         Err(format!(
-            "Memory Sentry process(es) {:?} survived forced termination.",
-            survivors
+            "Memory Sentry process(es) {pids:?} survived forced termination."
         ))
     }
+}
+
+/// Terminate every running instance of the installed server executable, waiting briefly for
+/// each to exit. Identity (PID + creation time) is revalidated by MemLeash on the same handle
+/// that terminates, so a recycled PID is never touched. Never touches this process. Returns
+/// Err if enumeration fails or a process still survives, so callers can refuse to replace a
+/// locked executable.
+pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
+    terminate_installed(
+        || installed_processes(installed_exe),
+        |id| {
+            memleash::terminate(id, 1, Duration::from_secs(3))
+                .map(|_| ())
+                .map_err(|error| format!("Could not terminate PID {}: {error}", id.pid))
+        },
+    )
 }
 
 pub struct SingleInstanceGuard {
@@ -399,54 +350,118 @@ mod tests {
         );
     }
 
-    #[test]
-    fn classify_windows_separates_tray_hidden_from_minimized_and_visible() {
-        let window = |on_screen: bool, iconic: bool, area: i64| memleash::WindowCandidate {
-            pid: 10,
-            hwnd: 1,
-            title: "Spotify".to_string(),
-            on_screen,
-            iconic,
-            area,
-        };
-        assert_eq!(
-            classify_windows(&[window(false, false, 1_920_000)], false).0,
-            "hidden"
-        );
-        assert_eq!(
-            classify_windows(&[window(true, true, 1_920_000)], false).0,
-            "minimized"
-        );
-        assert_eq!(
-            classify_windows(&[window(true, false, 1_920_000)], false).0,
-            "background-visible"
-        );
-        assert_eq!(
-            classify_windows(&[window(true, false, 1_920_000)], true).0,
-            "foreground"
-        );
-        assert_eq!(classify_windows(&[], false).0, "window-not-found");
-        // A leftover window of the same process holding focus must not pretend the
-        // app is still in the foreground when nothing of it is on screen.
-        assert_eq!(
-            classify_windows(&[window(false, false, 1_920_000)], true).0,
-            "hidden"
-        );
-        // Any window that is really on screen wins over a hidden main window.
-        assert_eq!(
-            classify_windows(
-                &[window(false, false, 1_920_000), window(true, false, 100)],
-                false
-            )
-            .0,
-            "background-visible"
-        );
-        assert_eq!(
-            classify_windows(&[window(false, false, 100), window(false, false, 9_000)], false)
-                .1
-                .map(|found| found.area),
-            Some(9_000)
-        );
+    fn discovery(pids: &[u32], skipped: usize) -> memleash::ProcessDiscovery {
+        memleash::ProcessDiscovery {
+            processes: pids
+                .iter()
+                .map(|pid| memleash::ProcessInfo {
+                    id: memleash::ProcessId {
+                        pid: *pid,
+                        creation_time: 100,
+                    },
+                    parent_pid: 1,
+                    exe_name: "MemorySentry.exe".to_string(),
+                })
+                .collect(),
+            skipped,
+        }
     }
 
+    #[test]
+    fn installer_selection_is_fail_closed() {
+        let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
+        fn select(
+            discovery: memleash::ProcessDiscovery,
+            self_pid: u32,
+            image_path: impl FnMut(
+                memleash::ProcessId,
+            ) -> Result<std::path::PathBuf, memleash::Error>,
+        ) -> Result<Vec<memleash::ProcessId>, String> {
+            select_installed_processes(
+                discovery,
+                "MemorySentry.exe",
+                Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe"),
+                self_pid,
+                image_path,
+            )
+        }
+        // Any unreadable same-name process fails the whole selection.
+        let result = select(discovery(&[7], 1), 1, |_| {
+            Ok(installed.to_path_buf())
+        });
+        assert!(result.is_err(), "skipped > 0 must not read as nothing to stop");
+        // This process is excluded before its image path is even read.
+        let result = select(discovery(&[7, 8], 0), 7, |id| {
+            assert_ne!(id.pid, 7, "own pid must not be probed");
+            Ok(installed.to_path_buf())
+        })
+        .expect("selection succeeds");
+        assert_eq!(result.iter().map(|id| id.pid).collect::<Vec<_>>(), vec![8]);
+        // A different install path is not ours; gone and reused filter out.
+        let result = select(discovery(&[7, 8, 9], 0), 1, |id| match id.pid {
+            7 => Ok(std::path::PathBuf::from(r"D:\Elsewhere\MemorySentry.exe")),
+            8 => Err(memleash::Error::ProcessGone { pid: 8 }),
+            _ => Err(memleash::Error::PidReused {
+                pid: 9,
+                expected: 100,
+                actual: 200,
+            }),
+        })
+        .expect("gone/reused/other-path filter out");
+        assert!(result.is_empty());
+        // Any other image-path failure (access denied included) is an Err,
+        // never a silent exclusion of a possibly running server.
+        let result = select(discovery(&[7], 0), 1, |_| {
+            Err(memleash::Error::InvalidLimit(0))
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn image_path_match_normalizes_case_slashes_and_verbatim_prefix() {
+        let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
+        for actual in [
+            r"C:\Program Files\MemorySentry\MemorySentry.exe",
+            r"c:\program files\memorysentry\memorysentry.exe",
+            "C:/Program Files/MemorySentry/MemorySentry.exe",
+            r"\\?\C:\Program Files\MemorySentry\MemorySentry.exe",
+        ] {
+            assert!(image_path_matches(Path::new(actual), installed), "{actual}");
+        }
+        assert!(!image_path_matches(
+            Path::new(r"C:\Program Files\MemorySentry\Other.exe"),
+            installed
+        ));
+        assert!(!image_path_matches(
+            Path::new(r"D:\Program Files\MemorySentry\MemorySentry.exe"),
+            installed
+        ));
+    }
+
+    #[test]
+    fn terminate_installed_reports_survivors() {
+        let id = memleash::ProcessId {
+            pid: 7,
+            creation_time: 100,
+        };
+        // Gone after termination: success, and each listed id terminated.
+        let mut lists = vec![vec![id], Vec::new()].into_iter();
+        let mut terminated = Vec::new();
+        terminate_installed(
+            || Ok(lists.next().unwrap()),
+            |id| {
+                terminated.push(id.pid);
+                Ok(())
+            },
+        )
+        .expect("no survivors");
+        assert_eq!(terminated, vec![7]);
+        // Still listed after termination: Err naming the survivor.
+        let mut lists = vec![vec![id], vec![id]].into_iter();
+        let result = terminate_installed(|| Ok(lists.next().unwrap()), |_| Ok(()));
+        assert!(result.is_err_and(|error| error.contains("survived")));
+        // A terminate failure propagates instead of reading as stopped.
+        let result = terminate_installed(|| Ok(vec![id]), |_| Err("denied".to_string()));
+        assert_eq!(result, Err("denied".to_string()));
+    }
 }
