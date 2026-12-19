@@ -25,3 +25,6 @@ settings.json
 *.status-start.json
 *.status-end.json
 working-set-backup.json
+
+# Pilot session output (local data, snapshots, notes)
+/pilot-renderer-*/
