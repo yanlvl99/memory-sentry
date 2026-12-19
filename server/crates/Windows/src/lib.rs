@@ -2,7 +2,9 @@
 #![cfg(windows)]
 
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 type Handle = *mut c_void;
@@ -62,6 +64,13 @@ extern "system" {
 #[link(name = "ntdll")]
 extern "system" {
     fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
+}
+
+#[link(name = "version")]
+extern "system" {
+    fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
+    fn GetFileVersionInfoW(file: *const u16, handle: u32, size: u32, data: *mut c_void) -> i32;
+    fn VerQueryValueW(block: *const c_void, sub_block: *const u16, buffer: *mut *mut c_void, length: *mut u32) -> i32;
 }
 
 /// Detached children must not inherit installer pipes.
@@ -129,6 +138,45 @@ pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
     } else {
         Ok(("Windows 10", info.build))
     }
+}
+
+fn file_version(path: &Path) -> Option<String> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 || size > 1024 * 1024 { return None; }
+    let mut data = vec![0u8; size as usize];
+    if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 { return None; }
+    let root: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut info: *mut c_void = std::ptr::null_mut();
+    let mut length = 0u32;
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut length) } == 0 || info.is_null() || length < 24 { return None; }
+    // VS_FIXEDFILEINFO: signature, then file version MS/LS at offsets 8/12.
+    let read = |offset: usize| unsafe { info.cast::<u8>().add(offset).cast::<u32>().read_unaligned() };
+    if read(0) != 0xFEEF_04BD { return None; }
+    let (ms, ls) = (read(8), read(12));
+    let version = format!("{}.{}.{}.{}", ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff);
+    (version != "0.0.0.0").then_some(version)
+}
+
+/// Spotify version from the running client's executable, for issue reports
+/// when the host object carries none. Only the version leaves this module:
+/// no path, no PID. Cached by process identity, so a hit costs no syscall
+/// and the version is the one actually running.
+pub fn spotify_version(processes: &[memleash::ScannedProcess]) -> Option<String> {
+    static CACHE: Mutex<Option<(memleash::ProcessId, String)>> = Mutex::new(None);
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((id, version)) = &*cache {
+            if processes.iter().any(|process| process.info.id == *id) { return Some(version.clone()); }
+        }
+    }
+    for process in processes {
+        let Ok(path) = memleash::image_path(process.info.id) else { continue };
+        if !path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Spotify.exe")) { continue; }
+        let Some(version) = file_version(&path) else { continue };
+        if let Ok(mut cache) = CACHE.lock() { *cache = Some((process.info.id, version.clone())); }
+        return Some(version);
+    }
+    None
 }
 
 pub fn image_path_matches(actual: &Path, expected_path: &Path) -> bool {
@@ -275,6 +323,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         result.expect("installed copy terminates, no survivor");
         assert!(installed_gone && namesake_alive, "gone={installed_gone} namesake={namesake_alive}");
+    }
+
+    #[test]
+    fn file_version_reads_real_executable() {
+        let version = file_version(Path::new(r"C:\Windows\explorer.exe")).expect("explorer.exe carries a file version");
+        assert_eq!(version.split('.').count(), 4, "{version}");
+        assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()), "{version}");
+        assert_eq!(file_version(Path::new(r"C:\Windows\no-such-file.exe")), None);
+        assert_eq!(spotify_version(&[]), None);
     }
 
     #[test]
