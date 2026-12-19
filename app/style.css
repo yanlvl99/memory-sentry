@@ -224,8 +224,12 @@
 .mss-summary-meta { margin-top: 8px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
 
 .mss-mode {
-  display: inline-flex;
-  margin-top: 20px;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  /* Centre on the total: label 20 + gap 4 + total 36/2 = 42 from the
+     summary top; mode is 36 tall, so margin-top = 42 - 18 = 24. Equal
+     1fr segments: width is twice the wider label, never shifts by state. */
+  margin-top: 24px;
   gap: 2px;
   padding: 2px;
   border-radius: 999px;
@@ -426,13 +430,14 @@
   border-top: 1px solid var(--mss-border);
 }
 .mss-setting:first-of-type { margin-top: 8px; }
-.mss-setting-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.mss-setting-label { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
 .mss-setting .mss-setting-label { padding-top: 6px; }
-/* Three equal tracks fill the shared settings control column, so the
-   toggles share the sliders' left and right edges and the labels stay
-   centred with no icon slot shifting them. */
-.mss-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* Material 3 filter chips are content-sized: height 32, side padding 16,
+   gap 8, label centred. Filling the 656 px control column made each chip
+   (656 - 2*8) / 3 = 213.3 px wide for a ~84 px label. Natural width is
+   label + 2*16 + 2*1 border; the group starts on the control column edge. */
+.mss-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Spotify filter-chip geometry: unselected is a raised surface with white
    text (14.4:1 on #2a2a2a), selected inverts to white. Muted text on the
    page background read as disabled, not unselected. Fill alone carries
@@ -441,9 +446,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  padding: 4px 12px;
+  height: 32px;
+  padding: 4px 16px;
   text-align: center;
+  white-space: nowrap;
   border: 1px solid transparent;
   border-radius: 999px;
   background: #2a2a2a;
@@ -733,7 +739,6 @@
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-update { padding-top: 24px; }
-  .mss-chip { padding: 4px 8px; }
   .mss-mode { margin-top: 0; }
   .mss-slider { grid-template-columns: minmax(0, 1fr) 76px; }
   .mss-slider-end { display: none; }
