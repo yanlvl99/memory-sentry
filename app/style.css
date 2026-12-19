@@ -395,7 +395,7 @@
 .mss-menu-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
 .mss-menu-backdrop { position: fixed; inset: 0; z-index: 40; }
 .mss-menu {
-  position: fixed; width: 208px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--mss-border);
+  position: fixed; width: 264px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--mss-border);
   border-radius: 8px; background: #282828; box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
 }
 .mss-menu-head { padding: 8px 12px 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
@@ -530,7 +530,7 @@
   text-decoration: none;
   cursor: pointer;
 }
-.mss-btn-primary {
+.mss-page .mss-btn-primary {
   border-color: transparent;
   background: var(--mss-accent);
   color: #000000;
@@ -755,7 +755,7 @@
   min-height: 48px; padding: 8px 0;
   border-bottom: 1px solid var(--mss-border);
 }
-.mss-detail-scope { background: color-mix(in srgb, #ffffff 3%, transparent); }
+.mss-detail-scope .mss-detail-name { font-weight: 700; }
 .mss-detail-name { grid-area: name; font-weight: 600; }
 .mss-subtag-strong { color: #ffffff; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-limit-value-btn {
@@ -792,6 +792,10 @@
     grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
     grid-template-areas: "name resident chevron" "limit limit limit";
   }
-  .mss-limit-value-btn { width: min(220px, 100%); }
+  .mss-limit-value-btn { width: 100%; }
   .mss-detail-head { gap: 8px; }
 }
+
+.mss-chip-check { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.mss-limit-menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
+.mss-detail-head { flex-wrap: wrap; }
