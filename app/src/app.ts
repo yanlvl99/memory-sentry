@@ -782,14 +782,17 @@ function GitHubIcon(): ReactElement {
   );
 }
 
-// The product mark is its own composition bar: four process segments in a
-// rounded square, the same shape the Overview bar uses at full width.
+// The product mark is its own composition bar on a 32-unit grid: a #252525
+// tile (rx 7) with four segments at y 11, height 10, rx 1, widths 8/6/4/2
+// and 2-unit gaps. Segment order is Main, Renderer, Audio, Utility —
+// descending width, the roles that dominate the Overview bar. The exported
+// asset is assets/memory-sentry-mark.svg with the same geometry.
 function BrandMark(): ReactElement {
   const segments: [number, number, string][] = [
-    [3, 7, ROLE_COLORS.Main],
-    [11, 5, ROLE_COLORS.Renderer],
-    [17, 3, ROLE_COLORS.Audio],
-    [21, 1.5, ROLE_COLORS.Utility],
+    [3, 8, ROLE_COLORS.Main],
+    [13, 6, ROLE_COLORS.Renderer],
+    [21, 4, ROLE_COLORS.Audio],
+    [27, 2, ROLE_COLORS.Utility],
   ];
   return h(
     "svg",
@@ -797,13 +800,13 @@ function BrandMark(): ReactElement {
       className: "mss-brand-mark",
       width: 32,
       height: 32,
-      viewBox: "0 0 26 26",
+      viewBox: "0 0 32 32",
       "aria-hidden": "true",
       focusable: "false",
     },
-    h("rect", { x: 0.5, y: 0.5, width: 25, height: 25, rx: 6, className: "mss-brand-bg" }),
+    h("rect", { width: 32, height: 32, rx: 7, fill: "#252525" }),
     segments.map(([x, width, fill]) =>
-      h("rect", { key: x, x, y: 9, width, height: 8, rx: 1.5, fill }),
+      h("rect", { key: x, x, y: 11, width, height: 10, rx: 1, fill }),
     ),
   );
 }
