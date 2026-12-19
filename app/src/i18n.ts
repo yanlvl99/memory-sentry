@@ -41,7 +41,7 @@ const en = {
   disabledRestoring:
     "Memory Sentry is off and still releasing limits on {count} processes; no new limits will be applied.",
   activated: "Memory Sentry activated",
-  deactivated: "Memory Sentry deactivated",
+  enableAction: "Turn Memory Sentry on",
   composition: "By process",
   noProcesses:
     "Spotify processes have not appeared yet. Open Spotify and wait a moment.",
@@ -208,7 +208,7 @@ const pt: Strings = {
   disabledRestoring:
     "O Memory Sentry está desativado e ainda liberando limites de {count} processos; nenhum novo limite será aplicado.",
   activated: "Memory Sentry ativado",
-  deactivated: "Memory Sentry desativado",
+  enableAction: "Ativar o Memory Sentry",
   composition: "Por processo",
   noProcesses:
     "Os processos do Spotify ainda não apareceram. Abra o Spotify e aguarde um instante.",

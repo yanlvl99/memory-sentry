@@ -604,7 +604,13 @@ export function App(): ReactElement {
   const header = h(Header, {
     connection,
     enabled: status?.config.enabled,
-    onEnable: () => void setMode(true),
+    onEnable: () => {
+      void setMode(true);
+      // The pill unmounts once enabled; land focus on the mode switch, or
+      // back on the current tab on screens without one.
+      if (document.getElementById("mss-seg-enabled")) focusSoon("mss-seg-enabled");
+      else focusSoon(`mss-tab-${effectiveScreen}`);
+    },
     screen: effectiveScreen,
     updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
@@ -1195,8 +1201,8 @@ function Header(props: {
               {
                 className: `mss-status mss-status-${tone}`,
                 role: tone === "disabled" ? undefined : "status",
-                type: tone === "disabled" ? "button" : undefined,
-                title: tone === "disabled" ? t.activated : undefined,
+                title: tone === "disabled" ? t.enableAction : undefined,
+                "aria-label": tone === "disabled" ? `${t.disabled}. ${t.enableAction}` : undefined,
                 onClick: tone === "disabled" ? props.onEnable : undefined,
               },
               h("span", { className: "mss-dot", "aria-hidden": "true" }),
