@@ -154,7 +154,22 @@
 .mss-update .mss-h3 { margin-top: 32px; }
 .mss-up-head { display: flex; gap: 16px; align-items: flex-start; }
 .mss-up-head .mss-hint { margin-top: 4px; }
-.mss-update-notes { margin: 0; padding: 16px 16px 16px 36px; border-radius: 8px; background: #1f1f1f; line-height: 24px; overflow-wrap: anywhere; }
+/* Long notes scroll inside their surface (Sparkle's update window keeps
+   a short notes viewport so the actions stay put): 264 px shows nine
+   24 px lines plus a cut tenth as the scroll affordance. */
+.mss-update-notes {
+  margin: 0;
+  max-height: 264px;
+  padding: 16px 16px 16px 36px;
+  border-radius: 8px;
+  background: #1f1f1f;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, #ffffff 32%, transparent) transparent;
+}
+.mss-update-notes:focus-visible { outline-offset: -2px; }
 .mss-update .mss-actions { margin-top: 24px; }
 
 /* About rows share the settings label track. */

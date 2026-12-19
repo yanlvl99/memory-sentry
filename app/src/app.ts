@@ -1220,8 +1220,13 @@ function UpdateScreen(props: {
           h("h3", { className: "mss-h3" }, t.updateNotes),
           h(
             "ul",
-            { className: "mss-update-notes" },
-            update.notes.map((note) => h("li", { key: note }, note)),
+            {
+              className: "mss-update-notes",
+              tabIndex: 0,
+              role: "region",
+              "aria-label": t.updateNotes,
+            },
+            update.notes.map((note, index) => h("li", { key: `${index}-${note}` }, note)),
           ),
         )
       : null,
