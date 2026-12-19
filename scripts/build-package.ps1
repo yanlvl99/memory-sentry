@@ -16,13 +16,6 @@ if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') { throw "Invalid release 
 # MSI ProductVersion is numeric X.Y.Z only, so a prerelease suffix (e.g. 1.0.0-rc.7) is dropped.
 $MsiVersion = if ($Version -match '^(\d+\.\d+\.\d+)') { $Matches[1] } else { throw "Version $Version has no numeric X.Y.Z prefix for the MSI PackageVersion." }
 
-function Write-Sha256([string]$Path) {
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { $stream = [System.IO.File]::OpenRead($Path); try { $h = ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() } finally { $stream.Dispose() } } finally { $sha.Dispose() }
-    Set-Content -LiteralPath ($Path + ".sha256") -Value ($h + "  " + [IO.Path]::GetFileName($Path)) -Encoding ASCII
-    Write-Host ("SHA-256 " + [IO.Path]::GetFileName($Path) + ": " + $h)
-}
-
 $CargoManifest = Join-Path $Root "server\Cargo.toml"
 $Dist = Join-Path $Root "dist"
 $WixProjDir = Join-Path $Root "installer\wix"
@@ -107,7 +100,6 @@ foreach ($arch in $Architectures) {
             if ($LASTEXITCODE -ne 0) { throw "WiX MSI build for " + $Name + " failed with exit code $LASTEXITCODE." }
         } finally { Pop-Location }
         if (-not (Test-Path -LiteralPath $Msi -PathType Leaf)) { throw "WiX completed without producing $Msi." }
-        Write-Sha256 $Msi
         Write-Host ("Official installer (" + $Name + "): " + $Msi)
     } catch {
         $buildErrors += "${Name}: $_"

@@ -8,4 +8,4 @@ contact_links:
     about: Common problems, logs, and safe recovery guidance.
   - name: Security policy
     url: https://github.com/yanlvl99/memory-sentry/blob/main/SECURITY.md
-    about: Report vulnerabilities or antivirus false positives privately.
+    about: Report vulnerabilities privately; antivirus false positives are explained there too.

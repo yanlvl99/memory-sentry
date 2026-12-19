@@ -72,4 +72,3 @@ jobs:
           make_latest: ${{ !contains(steps.version.outputs.version, '-') && !startsWith(steps.version.outputs.version, '0.') }}
           files: |
             dist/MemorySentryForSpicetify-*.msi
-            dist/MemorySentryForSpicetify-*.msi.sha256

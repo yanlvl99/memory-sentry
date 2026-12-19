@@ -49,7 +49,7 @@ The installer is a per-user WiX v5 MSI. MajorUpgrade handles updates, native Rep
 
 ## Signing
 
-The current release is unsigned and may show SmartScreen or antivirus reputation warnings. Releases publish SHA-256 checksums; verify the checksum and the download source instead of disabling security tools.
+The current release is unsigned and may show SmartScreen or antivirus reputation warnings. Verify the download source instead of disabling security tools.
 
 ## Status
 

@@ -41,7 +41,7 @@ Install [Spicetify CLI](https://spicetify.app/) for the same Windows user accoun
 
 ## Spotify takes a moment to accept input after being restored
 
-Memory Sentry is designed to substantially reduce Spotify's resident working set while minimized, hidden, or in the background on supported Windows 10/11 x64 or ARM64 desktop PCs. Actual savings vary by PC and workload.
+Memory Sentry is designed to substantially reduce Spotify's resident working set while minimized, hidden, or in the background on supported Windows 10/11 x64 desktop PCs (the published ARM64 installer is untested on real hardware and unsupported). Actual savings vary by PC and workload.
 
 On very low-end PCs, the window can briefly appear black while Spotify's interface becomes visible again. **That alone does not prove a reload or loss of state.** Check whether the previous page and UI state return as they were. Input may also take a few seconds to respond after the window is restored. A persistent black screen, lost state, crash, interrupted playback, or unusably long delay is not something to dismiss as normal.
 
@@ -63,7 +63,7 @@ This is a deliberate safety stop. Retry uninstall after reviewing the error. If 
 
 ## Windows SmartScreen or antivirus warning
 
-A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository and compare SHA-256. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, report the file hash and detection name on the project issue tracker.
+A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, open a normal issue with the antivirus name, the exact detection name, the Memory Sentry version (see SECURITY.md).
 
 ## Logs
 

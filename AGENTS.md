@@ -37,8 +37,9 @@ The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships 
 
 ## Supported scope
 
-Spotify Desktop on Windows 10/11 desktop editions, x64 and ARM64, for a single Windows user who also
-has Spicetify. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
+Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also
+has Spicetify. An ARM64 installer is published but untested on real hardware and
+unsupported. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
 experimental and subject to revalidation.
 
 ## Validation commands
@@ -63,8 +64,9 @@ Each document has one job. Do not copy the limiting rules into several files.
 
 ## Documentation conventions
 
-- Project docs are written in English. Portuguese exists only as runtime UI localization in
-  `app/src/i18n.ts`; do not add translated docs.
+- Project docs are written in English, with a Brazilian Portuguese README (`README.pt-BR.md`)
+  kept in sync with `README.md`. Portuguese also exists as runtime UI localization in
+  `app/src/i18n.ts`.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
 - Write plainly, like a developer explaining their own software. No marketing filler, no decorative
   emojis or badges, no invented quotes or numbers.

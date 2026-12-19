@@ -4,6 +4,7 @@ version = "1.0.0-rc.11"
 edition = "2021"
 rust-version = "1.75"
 publish = false
+license = "MPL-2.0"
 description = "Platform-independent episode policy for the Memory Sentry server"
 
 [lib]
