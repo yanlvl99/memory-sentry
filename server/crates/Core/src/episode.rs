@@ -39,7 +39,7 @@ impl Default for Triggers {
     fn default() -> Self {
         Self {
             on_minimize: true,
-            on_unfocus: true,
+            on_unfocus: false,
             on_tray: true,
         }
     }
@@ -289,6 +289,10 @@ mod tests {
         }
     }
 
+    fn all_triggers() -> Config {
+        Config { triggers: Triggers::new(true, true, true).unwrap(), ..Config::default() }
+    }
+
     fn process(pid: u32, role: ProcessRole) -> Process {
         Process {
             id: id(pid),
@@ -336,6 +340,14 @@ mod tests {
         assert!(Triggers::new(true, false, false).is_some());
         assert!(Triggers::new(false, true, false).is_some());
         assert!(Triggers::new(false, false, true).is_some());
+    }
+
+    #[test]
+    fn default_triggers_are_minimized_and_tray() {
+        let config = Config::default();
+        assert!(!config.triggered(WindowState::VisibleBackground));
+        assert!(config.triggered(WindowState::Minimized));
+        assert!(config.triggered(WindowState::Tray));
     }
 
     #[test]
@@ -456,7 +468,8 @@ mod tests {
     #[test]
     fn visible_background_caps() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Low, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::Low, &processes),
@@ -479,7 +492,8 @@ mod tests {
         let mut audio = process(2, ProcessRole::Audio);
         audio.audio_active = true;
         let processes = [process(1, ProcessRole::Renderer), audio];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::High, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::High, &processes),
@@ -626,7 +640,7 @@ mod tests {
 
     #[test]
     fn manual_caps_visible_trigger() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48));
+        let config = all_triggers().with_manual_cap(ProcessRole::Renderer, None, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Normal, &processes);
@@ -1090,7 +1104,8 @@ mod tests {
     #[test]
     fn plentiful_caps_new_processes_at_episode_level() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Low, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::Low, &processes),
@@ -1154,7 +1169,8 @@ mod tests {
     #[test]
     fn visible_plentiful_keeps_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        let config = all_triggers();
+        let (mut policy, actions) = acted(config, MemoryPressure::Normal, &processes);
         assert_eq!(
             actions,
             vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]

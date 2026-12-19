@@ -404,7 +404,8 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         next.optimize_when_hidden = value;
     }
     if !next.optimize_when_background && !next.optimize_when_minimized && !next.optimize_when_hidden {
-        next.optimize_when_background = true;
+        next.optimize_when_minimized = true;
+        next.optimize_when_hidden = true;
     }
     next.hidden_delay_seconds = parse_json_number_f64(body, "hiddenDelaySeconds")
         .unwrap_or(next.hidden_delay_seconds)

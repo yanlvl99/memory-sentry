@@ -250,7 +250,7 @@ fn default_settings() -> Settings {
         enabled: true,
         hidden_delay_seconds: DEFAULT_HIDDEN_DELAY_SECONDS,
         refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
-        optimize_when_background: true,
+        optimize_when_background: false,
         optimize_when_minimized: true,
         optimize_when_hidden: true,
         manual_role_caps: BTreeMap::new(),
@@ -422,7 +422,7 @@ mod tests {
             (false, true, false, true, (false, true, false)),
             (false, true, true, true, (false, true, true)),
             (true, true, false, true, (true, true, false)),
-            (false, false, false, true, (true, true, true)),
+            (false, false, false, true, (false, true, true)),
             (true, true, true, false, (false, false, false)),
         ] {
             let mut settings = test_settings();
@@ -1003,21 +1003,44 @@ accept_snapshot(&mut state, Vec::new(), now);
         ));
         let settings = test_settings();
         let mut state = build_state(base.clone(), settings);
+        assert!(!state.settings.optimize_when_background);
+        assert!(state.settings.optimize_when_minimized);
+        assert!(state.settings.optimize_when_hidden);
         update_config(
             &mut state,
-            r#"{"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
+            r#"{"optimizeWhenBackground":true,"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
         )
-        .expect("partial trigger change should save");
+        .expect("explicit trigger change should save");
+        assert!(state.settings.optimize_when_background);
         assert!(!state.settings.optimize_when_minimized);
         assert!(!state.settings.optimize_when_hidden);
-        assert!(state.settings.optimize_when_background);
         update_config(&mut state, r#"{"optimizeWhenBackground":false}"#)
             .expect("an all-off trigger set should be coerced");
-        assert!(state.settings.optimize_when_background);
+        assert!(!state.settings.optimize_when_background);
+        assert!(state.settings.optimize_when_minimized);
+        assert!(state.settings.optimize_when_hidden);
         let loaded = load_settings(&state.settings_path).expect("trigger states should persist");
-        assert!(loaded.optimize_when_background);
-        assert!(!loaded.optimize_when_minimized);
-        assert!(!loaded.optimize_when_hidden);
+        assert!(!loaded.optimize_when_background);
+        assert!(loaded.optimize_when_minimized);
+        assert!(loaded.optimize_when_hidden);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn settings_trigger_defaults_preserve_explicit_choices() {
+        let base = std::env::temp_dir().join(format!("mss-trigger-defaults-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("settings.json");
+        let token = "a".repeat(64);
+        for (fields, expected) in [
+            ("", (false, true, true)),
+            (r#","optimizeWhenBackground":true,"optimizeWhenMinimized":false,"optimizeWhenHidden":false"#, (true, false, false)),
+            (r#","optimizeWhenBackground":false,"optimizeWhenMinimized":false,"optimizeWhenHidden":false"#, (false, true, true)),
+        ] {
+            fs::write(&path, format!(r#"{{"token":"{token}"{fields}}}"#)).unwrap();
+            let loaded = load_settings(&path).expect("trigger settings should load");
+            assert_eq!((loaded.optimize_when_background, loaded.optimize_when_minimized, loaded.optimize_when_hidden), expected);
+        }
         let _ = fs::remove_dir_all(base);
     }
 

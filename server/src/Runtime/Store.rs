@@ -208,12 +208,13 @@ fn parse_settings(raw: &str, token: String) -> Settings {
     let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
         .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
-    let mut optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(true);
-    let optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
-    let optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
+    let optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(false);
+    let mut optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
+    let mut optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
     // At least one trigger stays selected, even in a hand-edited file.
     if !optimize_when_background && !optimize_when_minimized && !optimize_when_hidden {
-        optimize_when_background = true;
+        optimize_when_minimized = true;
+        optimize_when_hidden = true;
     }
     let manual_role_caps = parse_manual_role_caps(raw);
     Settings {
