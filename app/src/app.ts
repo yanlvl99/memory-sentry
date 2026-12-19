@@ -342,7 +342,7 @@ export function App(): ReactElement {
   const wasLost = useRef(false);
   const origins = useRef(new Map<string, string>());
   const [menu, setMenu] = useState<{ anchor: MenuAnchor; target: Target | null; role: Role } | null>(null);
-  const [limitMenu, setLimitMenu] = useState<{ anchor: MenuAnchor; role: Role; tag?: string | undefined; pid: number; custom: boolean } | null>(null);
+  const [limitMenu, setLimitMenu] = useState<{ anchor: MenuAnchor; role: Role; tag?: string | undefined; pid: number; creation: string; custom: boolean } | null>(null);
   const menuTrigger = useRef<Element | null>(null);
   const closeMenu = (): void => {
     setMenu(null);
@@ -795,6 +795,7 @@ export function App(): ReactElement {
               role: detailEntry.role,
               tag,
               pid: target.pid,
+              creation: target.creation,
               custom: pinned !== null,
             });
           },
@@ -969,7 +970,7 @@ export function App(): ReactElement {
       : null,
     limitMenu
       ? (() => {
-          const target = targets.find((x) => x.pid === limitMenu.pid && x.role === limitMenu.role);
+          const target = targets.find((x) => x.pid === limitMenu.pid && x.creation === limitMenu.creation && x.role === limitMenu.role);
           if (!target) return null;
           const tag = limitMenu.tag;
           const key = scopeKey(limitMenu.role, tag);
