@@ -98,6 +98,15 @@ jobs:
           if ($null -ne (Get-CpuSeconds $blind $system)) {
             throw 'Unreadable CPU must stay null, never zero.'
           }
+          $partial = [pscustomobject]@{
+            KernelModeTime = [uint64]15000000; UserModeTime = $null }
+          if ($null -ne (Get-CpuSeconds $partial $system)) {
+            throw 'Partial CPU times must stay null, never zero-filled.'
+          }
+          $fractional = [pscustomobject]@{
+            KernelModeTime = [uint64]15500000
+            UserModeTime = [uint64]5000000 }
+          Assert-Formatted (Get-CpuSeconds $fractional $system) '2.05'
       - name: Collector saves status without exposing the token
         shell: powershell
         run: |

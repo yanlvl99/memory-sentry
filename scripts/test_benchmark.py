@@ -194,6 +194,8 @@ class CollectorSchemaTest(unittest.TestCase):
                 "$entry.KernelModeTime",
                 "$entry.UserModeTime) / 10000000",
                 "Get-CpuSeconds $compressionEntry $compression",
+                "if ($null -eq $compressionCpu -or",
+                "return $null",
                 "throw 'Memory Compression CPU counters unreadable; "
                 "run elevated.'",
                 "$target.Entry.CreationDate.ToFileTimeUtc()) -gt 10) { "
