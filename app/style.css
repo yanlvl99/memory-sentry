@@ -727,6 +727,8 @@
 @media (max-width: 560px) {
   .mss-nav { gap: 4px; }
   .mss-tab { padding: 0 8px; gap: 6px; }
+  /* pt-BR labels are longer; icons go so all four tabs fit without scroll. */
+  .mss-tab .mss-icon { display: none; }
   .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
   .mss-brand { gap: 8px; }
   .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
