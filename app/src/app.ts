@@ -154,8 +154,6 @@ function MenuShell(props: {
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) setPos((p) => ({ x: p.x + dx, y: p.y + dy }));
     };
     fit();
-    addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
   });
   return h(
     "div",
@@ -172,6 +170,7 @@ function MenuShell(props: {
       {
         className: props.className,
         role: props.role,
+        tabIndex: -1,
         "aria-label": props.label,
         ref: (node: HTMLDivElement | null) => { ref.current = node; },
         style: { left: `${pos.x}px`, top: `${pos.y}px` },
@@ -350,9 +349,11 @@ export function App(): ReactElement {
   };
   useEffect(() => {
     if (!menu) return;
-    cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", 1);
+    if (!document.querySelector(".mss-menu-item:not([aria-disabled=\"true\"])"))
+      document.querySelector<HTMLElement>(".mss-menu")?.focus();
+    else cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", 1);
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" || event.key === "Tab") closeMenu();
+      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); closeMenu(); }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", event.key === "ArrowDown" ? 1 : -1);
@@ -381,11 +382,28 @@ export function App(): ReactElement {
     return () => document.removeEventListener("keydown", onKey);
   }, [limitMenu !== null, limitMenu?.custom]);
   useEffect(() => {
-    if (!menu && !limitMenu) return;
-    const close = (): void => { setMenu(null); setLimitMenu(null); };
+    if (!menu && !limitMenu && !hover) return;
+    const openedAt = Date.now();
+    const close = (event?: Event): void => {
+      // Ignore the scroll that focusing the trigger/menu itself caused.
+      if (Date.now() - openedAt < 100) return;
+      if (event?.target instanceof Element && event.target.closest(".mss-menu")) return;
+      setMenu(null); setLimitMenu(null); setHover(null);
+      if (menu || limitMenu)
+        (menuTrigger.current as HTMLElement | null)?.focus?.({ preventScroll: true });
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setHover(null);
+    };
     addEventListener("resize", close);
-    return () => removeEventListener("resize", close);
-  }, [menu, limitMenu]);
+    document.addEventListener("scroll", close, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("resize", close);
+      document.removeEventListener("scroll", close, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu, limitMenu, hover]);
   const lastSignature = useRef("");
   useEffect(() => {
     if (expandedRole) document.getElementById("mss-detail-back")?.focus();
