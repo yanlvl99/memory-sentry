@@ -1,14 +1,19 @@
 /* Memory Sentry dashboard inside Spotify.
    One column, hairline-separated sections, 4/8 spacing scale. No decorative
-   gradients or generic cards; colour only carries state or role identity. */
+   gradients or generic cards; colour only carries state or role identity.
+   Measures and their origins are documented in docs/FRONTEND.md. */
 
 .mss-page {
   --mss-border: color-mix(in srgb, var(--spice-text, #ffffff) 14%, transparent);
-  --mss-muted: color-mix(in srgb, var(--spice-subtext, #b3b3b3) 78%, var(--spice-text, #ffffff));
+  /* Mixed toward the host text colour so muted/warn/danger keep contrast on
+     both dark and light host themes. */
+  --mss-muted: color-mix(in srgb, var(--spice-subtext, #b3b3b3) 72%, var(--spice-text, #ffffff));
   --mss-accent: var(--spice-button, #1ed760);
-  --mss-danger: #ff6b6b;
-  --mss-warn: #e6b45c;
-  max-width: 920px;
+  --mss-danger: color-mix(in srgb, var(--spice-notification-error, #ff6b6b) 72%, var(--spice-text, #ffffff));
+  --mss-warn: color-mix(in srgb, #e6b45c 58%, var(--spice-text, #ffffff));
+  box-sizing: border-box;
+  /* 920 px content column + 24 px inline padding on each side. */
+  max-width: 968px;
   margin: 0 auto;
   padding: 0 24px 40px;
   color: var(--spice-text, #f5f5f5);
@@ -19,8 +24,9 @@
 .mss-page *,
 .mss-page *::before,
 .mss-page *::after { box-sizing: border-box; }
+/* Family/colour only: the font shorthand would outrank control font sizes. */
 .mss-page button,
-.mss-page input { font: inherit; color: inherit; }
+.mss-page input { font-family: inherit; color: inherit; }
 .mss-page :focus-visible {
   outline: 2px solid var(--spice-text, #ffffff);
   outline-offset: 2px;
@@ -29,13 +35,10 @@
 .mss-muted { color: var(--mss-muted); }
 .mss-strong { font-weight: 650; }
 .mss-hint { font-size: 12px; line-height: 16px; color: var(--mss-muted); }
+.mss-error-text { color: var(--mss-danger); }
+.mss-disabled { opacity: 0.55; cursor: not-allowed; }
 .mss-h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -0.01em; }
-.mss-h3 {
-  margin: 24px 0 8px;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 700;
-}
+.mss-h3 { margin: 24px 0 8px; font-size: 14px; line-height: 20px; font-weight: 700; }
 .mss-sr-only {
   position: absolute;
   width: 1px;
@@ -58,7 +61,6 @@
 }
 .mss-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mss-brand-mark { flex: none; }
-.mss-brand-bg { fill: color-mix(in srgb, var(--spice-text, #ffffff) 8%, transparent); }
 .mss-icon { flex: none; }
 .mss-icon-btn {
   display: inline-grid;
@@ -73,100 +75,16 @@
   color: var(--spice-text, #ffffff);
   background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
 }
-.mss-nav {
-  display: flex;
-  gap: 8px;
-  border-bottom: 1px solid var(--mss-border);
-}
-.mss-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  background: transparent;
-  color: var(--mss-muted);
-  font-size: 14px;
-  line-height: 20px;
-  cursor: pointer;
-}
-.mss-tab:hover { color: var(--spice-text, #ffffff); }
-.mss-tab-on {
-  color: var(--spice-text, #ffffff);
-  font-weight: 700;
-  border-bottom-color: var(--spice-text, #ffffff);
-}
-.mss-tab-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mss-accent);
-  flex: none;
-}
-.mss-update-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  margin-top: 16px;
-  padding: 8px 16px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--mss-accent) 14%, transparent);
-  font-size: 14px;
-}
-.mss-update-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mss-accent);
-  flex: none;
-}
-.mss-update-bar .mss-link-btn { margin-left: auto; }
-.mss-update { max-width: 640px; padding: 32px 0 8px; }
-.mss-update-head { display: flex; gap: 16px; align-items: flex-start; }
-.mss-update-head .mss-brand-mark { width: 48px; height: 48px; }
-.mss-update-notes { margin: 0; padding-left: 20px; line-height: 24px; }
-.mss-update .mss-actions { margin-top: 24px; }
-.mss-about { margin-top: 8px; }
-.mss-about-row {
-  display: grid;
-  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
-  align-items: center;
-  gap: 8px 24px;
-  min-height: 44px;
-  padding: 8px 0;
-  border-top: 1px solid var(--mss-border);
-}
-.mss-about-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  color: inherit;
-  font-weight: 600;
-  text-decoration: none;
-}
-.mss-about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.mss-about-link .mss-icon { width: 16px; height: 16px; }
-.mss-btn .mss-icon { width: 16px; height: 16px; margin-right: 8px; }
 .mss-title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em; }
 .mss-subtitle { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
-.mss-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
+.mss-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .mss-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 0 8px 0 0;
   font-size: 12px;
+  line-height: 16px;
   color: var(--mss-muted);
   white-space: nowrap;
 }
@@ -182,15 +100,109 @@
   border: 0;
   background: transparent;
   color: var(--mss-muted);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.mss-link-btn { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
 .mss-link-btn:hover { color: var(--spice-text, #ffffff); text-decoration-color: currentColor; }
-.mss-header-actions .mss-link-btn:last-child { padding-right: 0; }
+.mss-header-actions .mss-link-btn { padding: 0 4px; }
+
+/* Tabs never wrap: the strip scrolls sideways instead. */
+.mss-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--mss-border);
+  scrollbar-width: thin;
+}
+.mss-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--mss-muted);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mss-tab:focus-visible { outline-offset: -2px; }
+.mss-tab:hover { color: var(--spice-text, #ffffff); }
+.mss-tab-on {
+  color: var(--spice-text, #ffffff);
+  font-weight: 700;
+  border-bottom-color: var(--spice-text, #ffffff);
+}
+.mss-tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mss-accent);
+  flex: none;
+}
+
+/* Update bar and screen. */
+.mss-update-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 48px;
+  margin-top: 16px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mss-accent) 14%, transparent);
+}
+.mss-update-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mss-accent);
+  flex: none;
+}
+.mss-update-bar .mss-link-btn { margin-left: auto; }
+.mss-update { max-width: 640px; padding: 32px 0 8px; }
+.mss-update-head { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+.mss-update-head .mss-brand-mark { width: 48px; height: 48px; }
+.mss-update-notes { margin: 0; padding-left: 20px; line-height: 24px; overflow-wrap: anywhere; }
+.mss-update .mss-actions { margin-top: 24px; }
+
+/* About rows share the settings label track. */
+.mss-about { margin-top: 8px; }
+.mss-about-title { margin-top: 24px; }
+.mss-about-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-top: 1px solid var(--mss-border);
+}
+.mss-about-row .mss-hint { display: block; margin-top: 4px; }
+.mss-about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.mss-about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mss-about-link .mss-icon { width: 16px; height: 16px; }
+.mss-btn .mss-icon { width: 16px; height: 16px; margin-right: 8px; }
 
 /* Summary: the one number that matters, then mode. */
 .mss-summary {
@@ -201,12 +213,7 @@
   gap: 16px 24px;
   padding: 32px 0 16px;
 }
-.mss-eyebrow {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  color: var(--mss-muted);
-}
+.mss-eyebrow { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--mss-muted); }
 .mss-total {
   margin-top: 4px;
   font-size: 28px;
@@ -215,8 +222,7 @@
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
-.mss-summary-meta { margin-top: 8px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
-.mss-summary-note { margin-top: 4px; line-height: 16px; font-size: 12px; color: var(--mss-muted); }
+.mss-summary-meta { margin-top: 8px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
 
 .mss-mode {
   display: inline-flex;
@@ -232,7 +238,8 @@
   border: 0;
   background: transparent;
   color: var(--mss-muted);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   cursor: pointer;
 }
 .mss-seg-btn.mss-on {
@@ -240,19 +247,24 @@
   color: var(--spice-main, #121212);
   font-weight: 700;
 }
-.mss-seg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.mss-mode-sm .mss-seg-btn { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+.mss-mode-sm .mss-seg-btn { padding: 4px 12px; font-size: 12px; line-height: 16px; }
 
-/* Composition bar: one segment per process, coloured by role. */
+/* Composition bar: one segment per process, coloured by role. Overflow stays
+   visible so a segment's focus outline is never clipped. */
 .mss-composition-wrap { padding-bottom: 16px; }
-.mss-composition {
+.mss-composition-head {
   display: flex;
-  gap: 2px;
-  height: 24px;
-  border-radius: 4px;
-  overflow: hidden;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mss-muted);
 }
+.mss-composition-head strong { color: inherit; font-weight: 600; }
+.mss-composition { display: flex; gap: 2px; height: 24px; }
 .mss-seg {
+  position: relative;
   height: 100%;
   min-width: 4px;
   padding: 0;
@@ -260,22 +272,21 @@
   border-radius: 2px;
   opacity: 0.8;
   cursor: pointer;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition: opacity 120ms ease;
 }
-.mss-seg:hover {
+.mss-seg:first-child { border-radius: 4px 2px 2px 4px; }
+.mss-seg:last-child { border-radius: 2px 4px 4px 2px; }
+.mss-seg:hover, .mss-seg-active {
   opacity: 1;
   box-shadow: inset 0 0 0 2px var(--spice-text, #ffffff);
 }
-.mss-seg-active {
-  opacity: 1;
-  box-shadow: inset 0 0 0 2px var(--spice-text, #ffffff);
-}
-.mss-composition-wrap .mss-hint { margin-top: 8px; }
+.mss-seg:focus-visible { z-index: 1; outline-offset: 1px; }
 
-/* Roles table. */
+/* Roles table. One grid for role rows and their process rows, so
+   Resident/State/Limit line up between parent and children. The expanded
+   panel bleeds 16 px each side and pads 16 px back, keeping its grid on the
+   page grid while its surface extends past it. */
 .mss-roles { border-top: 1px solid var(--mss-border); }
-/* One grid for role rows and their process rows, so Resident/State/Limit
-   line up between parent and children. The last column is the chevron. */
 .mss-role-head,
 .mss-role-row,
 .mss-process-head,
@@ -286,7 +297,7 @@
   align-items: center;
   gap: 8px 16px;
 }
-.mss-role-head {
+.mss-role-head, .mss-process-head {
   min-height: 32px;
   padding: 8px 0;
   font-size: 12px;
@@ -299,6 +310,10 @@
 .mss-role-row > .mss-num,
 .mss-process > .mss-num,
 .mss-role-head > span:nth-child(4) { text-align: right; }
+.mss-role-head > span:nth-child(1), .mss-process-head > span:nth-child(1) { grid-area: name; }
+.mss-role-head > span:nth-child(2), .mss-process-head > span:nth-child(2) { grid-area: resident; }
+.mss-role-head > span:nth-child(3), .mss-process-head > span:nth-child(3) { grid-area: state; }
+.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { grid-area: limit; }
 /* The whole row is the expand control. Negative inline margin lets the
    hover surface breathe without shifting the grid columns. */
 .mss-role-row {
@@ -320,6 +335,7 @@
   gap: 8px;
   min-height: 28px;
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 .mss-role-resident { grid-area: resident; }
@@ -332,16 +348,15 @@
   width: 24px;
   height: 24px;
   color: var(--mss-muted);
-  font-size: 18px;
+  font-size: 16px;
+  line-height: 16px;
   transition: transform 160ms ease;
 }
 .mss-role-row:hover .mss-chevron { color: var(--spice-text, #ffffff); }
 .mss-role-row[aria-expanded="true"] .mss-chevron { transform: rotate(90deg); }
 .mss-role-limit-text { grid-area: limit; white-space: nowrap; }
-/* Delimited panel; its inline padding matches the row inset above, so the
-   child grid stays on the parent grid. */
 .mss-role-detail {
-  margin: 0 0 16px;
+  margin: 0 -16px 16px;
   padding: 16px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--spice-text, #ffffff) 3%, transparent);
@@ -353,8 +368,8 @@
   gap: 8px 16px;
   padding: 8px 0 16px;
 }
-.mss-limit-label { font-size: 13px; font-weight: 600; }
-.mss-limit-input { display: inline-flex; align-items: center; gap: 4px; }
+.mss-limit-label { font-size: 14px; line-height: 20px; font-weight: 600; }
+.mss-limit-input { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .mss-input {
   min-height: 32px;
   width: 76px;
@@ -362,27 +377,17 @@
   border: 1px solid var(--mss-border);
   border-radius: 4px;
   background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
+  font-size: 14px;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
-.mss-input:disabled { opacity: 0.55; }
-.mss-tag { font-size: 12px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
+.mss-input[aria-disabled="true"] { opacity: 0.55; }
+.mss-input-invalid { border-color: var(--mss-danger); }
+.mss-tag { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-tag-on { color: color-mix(in srgb, var(--spice-text, #ffffff) 82%, transparent); }
 .mss-tag-over { color: var(--mss-danger); }
 .mss-tag-warn { color: var(--mss-warn); }
-.mss-process-head {
-  min-height: 32px;
-  padding: 8px 0;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  color: var(--mss-muted);
-}
-.mss-process-head > .mss-num { text-align: right; }
-.mss-role-head > span:nth-child(1), .mss-process-head > span:nth-child(1) { grid-area: name; }
-.mss-role-head > span:nth-child(2), .mss-process-head > span:nth-child(2) { grid-area: resident; }
-.mss-role-head > span:nth-child(3), .mss-process-head > span:nth-child(3) { grid-area: state; }
-.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { grid-area: limit; }
-.mss-process { min-height: 36px; padding: 8px 0; font-size: 13px; }
+.mss-process { min-height: 36px; padding: 2px 0; font-size: 14px; line-height: 20px; }
 .mss-process-pid {
   grid-area: name;
   display: inline-flex;
@@ -401,16 +406,17 @@
 .mss-section-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
 }
+.mss-section-head .mss-hint { margin: 4px 0 0; }
 .mss-setting {
   display: grid;
   grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
   align-items: center;
   gap: 8px 24px;
-  padding: 12px 0;
+  padding: 16px 0;
   border-top: 1px solid var(--mss-border);
 }
 .mss-setting:first-of-type { margin-top: 8px; }
@@ -422,12 +428,13 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 4px 16px 4px 12px;
+  padding: 4px 12px;
   border: 1px solid var(--mss-border);
   border-radius: 999px;
   background: transparent;
   color: var(--mss-muted);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   cursor: pointer;
 }
 .mss-chip-dot {
@@ -438,34 +445,41 @@
   height: 16px;
   border-radius: 4px;
   border: 2px solid var(--mss-muted);
-  color: #000000;
   font-size: 12px;
   font-weight: 800;
   line-height: 1;
   flex: none;
 }
-.mss-page .mss-chip-on { color: var(--spice-main, #121212); border-color: transparent; background: var(--spice-text, #ffffff); font-weight: 600; }
-.mss-chip-on .mss-chip-dot { background: var(--spice-main, #121212); border-color: var(--spice-main, #121212); color: var(--spice-text, #ffffff); }
+.mss-page .mss-chip-on {
+  color: var(--spice-main, #121212);
+  border-color: transparent;
+  background: var(--spice-text, #ffffff);
+  font-weight: 600;
+}
+.mss-chip-on .mss-chip-dot {
+  background: var(--spice-main, #121212);
+  border-color: var(--spice-main, #121212);
+  color: var(--spice-text, #ffffff);
+}
 .mss-chip-on .mss-chip-dot::after { content: "✓"; }
-.mss-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-/* Fixed end/value columns so both slider tracks start and end aligned. */
+/* Fixed 76 px end/value columns so both slider tracks start and end aligned
+   and the longest end labels ("60 segundos", "10.000 ms") fit untruncated. */
 .mss-slider {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 80px;
+  grid-template-columns: 76px minmax(0, 1fr) 76px 76px;
   align-items: center;
   gap: 8px;
-  max-width: none;
 }
-.mss-slider-end { font-size: 12px; color: var(--mss-muted); white-space: nowrap; }
-.mss-slider-end:first-child { display: none; }
+.mss-slider-end { font-size: 12px; line-height: 16px; color: var(--mss-muted); white-space: nowrap; }
+.mss-slider-end:first-child { text-align: right; }
 .mss-range {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   height: 24px;
+  margin: 0;
   accent-color: var(--mss-accent);
   cursor: pointer;
 }
-.mss-range:disabled { opacity: 0.55; cursor: not-allowed; }
 .mss-slider-value { text-align: right; white-space: nowrap; font-weight: 600; }
 
 /* Banners, states, actions. */
@@ -474,8 +488,9 @@
   padding: 12px 16px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--spice-text, #ffffff) 7%, transparent);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 .mss-banner-warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mss-warn) 55%, transparent); }
 .mss-banner-error { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mss-danger) 55%, transparent); }
@@ -494,15 +509,17 @@
   color: inherit;
 }
 .mss-state-panel p { margin: 0; color: var(--mss-muted); }
-.mss-steps { margin: 0; padding-left: 20px; color: var(--mss-muted); line-height: 1.6; }
+.mss-steps { margin: 0; padding-left: 20px; color: var(--mss-muted); line-height: 24px; }
 .mss-diag {
   width: 100%;
   margin: 0;
   padding: 12px;
   border: 1px solid var(--mss-border);
-  background: rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--spice-text, #ffffff) 6%, transparent);
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
+  line-height: 16px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -510,13 +527,14 @@
 .mss-btn {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 8px 16px;
+  height: 36px;
+  padding: 0 16px;
   border: 1px solid var(--mss-border);
   border-radius: 999px;
   background: transparent;
   color: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
@@ -527,7 +545,6 @@
   color: var(--spice-button-text, #000000);
 }
 .mss-btn-danger { border-color: transparent; background: #d92d20; color: #ffffff; }
-.mss-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .mss-spinner {
   display: inline-block;
   width: 16px;
@@ -541,7 +558,7 @@
 @keyframes mss-spin { to { transform: rotate(360deg); } }
 
 /* Diagnostics. */
-.mss-switch-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.mss-switch-row { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-switch {
   display: inline-flex;
   align-items: center;
@@ -559,27 +576,33 @@
   height: 18px;
   border-radius: 50%;
   background: var(--spice-text, #ffffff);
-  transition: transform 160ms ease, background 160ms ease;
+  transition: transform 160ms ease;
 }
-.mss-switch[aria-checked="true"] {
-background: var(--mss-accent);
-}
-.mss-switch[aria-checked="true"] .mss-switch-knob {
-  transform: translateX(16px);
-  background: var(--spice-text, #ffffff);
-}
+.mss-switch[aria-checked="true"] { background: var(--mss-accent); }
+.mss-switch[aria-checked="true"] .mss-switch-knob { transform: translateX(16px); }
 .mss-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px 24px;
 }
 .mss-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mss-field span { font-size: 12px; color: var(--mss-muted); }
-.mss-field strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.mss-field span { font-size: 12px; line-height: 16px; color: var(--mss-muted); }
+.mss-field strong { font-size: 14px; line-height: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .mss-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .mss-filter { width: auto; flex: 1 1 220px; max-width: 360px; }
-.mss-table-wrap { overflow-x: auto; margin-top: 8px; }
-.mss-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+/* Scrollable table region: edge shadows appear only while more columns are
+   off-screen (local/scroll background attachment trick). */
+.mss-table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+  background:
+    linear-gradient(to right, var(--spice-main, #121212) 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--spice-main, #121212) 30%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--spice-text, #ffffff) 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--spice-text, #ffffff) 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
+}
+.mss-table-wrap:focus-visible { outline-offset: -2px; }
+.mss-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 12px; line-height: 16px; }
 .mss-table th,
 .mss-table td {
   padding: 8px 16px 8px 0;
@@ -587,7 +610,9 @@ background: var(--mss-accent);
   text-align: left;
   white-space: nowrap;
 }
-.mss-table th { color: var(--mss-muted); font-size: 12px; }
+.mss-table th:last-child,
+.mss-table td:last-child { padding-right: 0; }
+.mss-table th { color: var(--mss-muted); }
 .mss-table th.mss-num,
 .mss-table td.mss-num { text-align: right; }
 .mss-events { display: flex; flex-direction: column; }
@@ -597,10 +622,13 @@ background: var(--mss-accent);
   gap: 4px 12px;
   padding: 8px 0;
   border-top: 1px solid var(--mss-border);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 .mss-event-level {
+  min-width: 56px;
   font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--mss-muted);
 }
@@ -609,9 +637,24 @@ background: var(--mss-accent);
 .mss-debug .mss-hint { margin-top: 12px; }
 
 /* Fineprint and dialog. */
-.mss-fineprint { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--mss-border); font-size: 13px; color: var(--mss-muted); }
-.mss-fineprint summary { min-height: 32px; padding: 4px 0; font-weight: 600; color: inherit; cursor: pointer; }
-.mss-fineprint p { margin: 8px 0 0; max-width: 80ch; line-height: 1.6; }
+.mss-fineprint {
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--mss-border);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mss-muted);
+}
+.mss-fineprint summary {
+  min-height: 32px;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--spice-text, #ffffff);
+  cursor: pointer;
+}
+.mss-fineprint p { margin: 8px 0 0; max-width: 80ch; line-height: 20px; }
 .mss-backdrop {
   position: fixed;
   inset: 0;
@@ -624,6 +667,8 @@ background: var(--mss-accent);
 .mss-dialog {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
   padding: 24px;
   border: 1px solid var(--mss-border);
   border-radius: 8px;
@@ -631,40 +676,42 @@ background: var(--mss-accent);
   color: var(--spice-text, #f5f5f5);
   font-family: var(--font-family, "Segoe UI", system-ui, sans-serif);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 20px;
 }
 .mss-dialog p { margin: 12px 0; }
 .mss-ack { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; cursor: pointer; }
-.mss-ack input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--mss-accent); flex: none; }
+.mss-ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--mss-accent); flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .mss-spinner { animation: none; }
-  .mss-switch-knob { transition: none; }
-  .mss-seg:hover { filter: none; }
-  .mss-chevron { transition: none; }
-  .mss-seg { transition: none; }
-  .mss-seg:hover { transform: none; }
+  .mss-switch-knob, .mss-chevron, .mss-seg { transition: none; }
 }
 
+/* Breakpoints follow the content that breaks, not device names: About rows
+   stack at 767, the role grid at 725, settings rows at 699. */
 @media (max-width: 767px) {
   .mss-page { padding: 0 16px 40px; }
-  .mss-role-head { display: none; }
-  .mss-role-row,
-  .mss-process {
+  .mss-about-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 0; }
+}
+@media (max-width: 725px) {
+  .mss-role-head, .mss-process-head { display: none; }
+  .mss-role-row, .mss-process {
     grid-template-columns: minmax(0, 1fr) auto 28px;
     grid-template-areas:
       "name resident chevron"
       "state limit limit";
   }
-  .mss-process-head { display: none; }
-  .mss-setting { grid-template-columns: minmax(0, 1fr); }
-  .mss-total { font-size: 32px; }
+  .mss-process { min-height: 44px; }
 }
-
-.mss-composition-head { display:flex; justify-content:space-between; gap:16px; margin-bottom:8px; font-size:12px; line-height:16px; color:var(--mss-muted); }
-.mss-composition-head strong { color:inherit; font-weight:600; }
-
-.mss-about-title { margin-top: 24px; }
-.mss-update-head { flex-direction: column; }
-
-.mss-role-detail .mss-limit-controls, .mss-role-detail .mss-process-head, .mss-role-detail .mss-process { margin-inline: -16px; padding-inline: 16px; }
+@media (max-width: 699px) {
+  .mss-setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-width: 560px) {
+  .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
+  .mss-brand { gap: 8px; }
+  .mss-title { font-size: 20px; line-height: 28px; }
+  .mss-summary { padding: 24px 0 16px; }
+  .mss-backdrop { padding: 16px; }
+  .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
+  .mss-update { padding-top: 24px; }
+}
