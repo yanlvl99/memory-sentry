@@ -338,12 +338,24 @@ pub(crate) fn remove_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, BackupRecord> {
-    let candidates = [
+fn backup_paths(path: &Path) -> [PathBuf; 3] {
+    [
         path.to_path_buf(),
         path.with_extension("previous"),
         path.with_extension("tsv.tmp"),
-    ];
+    ]
+}
+
+/// Stale recovery must not survive a declared success.
+pub(crate) fn remove_backup_files(path: &Path) -> Result<(), String> {
+    for candidate in backup_paths(path) {
+        remove_if_exists(&candidate)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn load_backup_file(path: &Path) -> BTreeMap<episode::ProcessId, BackupRecord> {
+    let candidates = backup_paths(path);
     let mut records = BTreeMap::new();
     for candidate in candidates {
         let Ok(raw) = fs::read_to_string(&candidate) else {
