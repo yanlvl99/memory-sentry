@@ -4,7 +4,11 @@
 
 Please do not publish exploit details for a live issue before maintainers have had a chance to investigate. Report vulnerabilities privately through GitHub private vulnerability reporting: [Report a vulnerability](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
 
-For everything else, contact is through [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). For a bug report, paste the redacted diagnostic from the dashboard (Settings → About → Copy diagnostics); it contains no token, file paths, PIDs, track names or raw error text. Review any log file yourself before attaching it to a public issue.
+For everything else, contact is through [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). For a bug report, paste the redacted diagnostic from the dashboard (Settings → Copy diagnostics, and Copy versions for the version block); it contains no token, file paths, PIDs, track names or raw error text. Review any log file yourself before attaching it to a public issue.
+
+## Antivirus false positives
+
+A false-positive detection is not a vulnerability and does not need private reporting. Open a normal [issue](https://github.com/yanlvl99/memory-sentry/issues) with the antivirus name, the exact detection name, the Memory Sentry version and whether the `.sha256` checksum matched. Do not disable your antivirus or SmartScreen to install; if the checksum does not match, delete the file and download it again from GitHub Releases.
 
 ## Security design
 
