@@ -88,12 +88,12 @@ Never conflate these categories:
 1. Implemented behavior.
 2. Behavior actively used at runtime.
 3. Behavior covered by automated tests.
-4. Behavior verified on real Windows desktop systems.
+4. Behavior verified on a Windows desktop.
 5. Behavior officially supported for users.
 
 Do not invent features, compatibility, performance results or security guarantees. CI proves the
-package builds and the pure policy is correct; it is not a test against real Spotify. Playback,
-restore, upgrade and uninstall still need a real Windows desktop before a release is called stable.
+package builds and the pure policy is correct; it is not a test against Spotify itself. Playback,
+restore, upgrade and uninstall still need a Windows desktop before a release is called stable.
 
 ## When behavior changes
 

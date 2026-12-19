@@ -29,7 +29,7 @@ Test each change at the layer it lives in. Each layer proves only its own thing:
 1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the [episode policy](SERVER.md#current-behavior).
 2. **Runtime helper tests** cover the pure server functions bad input can reach (settings parsing, log rotation, API trust checks). Win32 side effects stay out: CI runs on Windows Server, which the product rejects.
 3. **CI** runs the above on x64 and ARM64 and builds both installers. Green CI means the package builds and the policy is correct. It never proves live behaviour on Spotify.
-4. **Real-machine validation** is manual and stays required before a stable call: playback continuity, cap restore, upgrade and uninstall on a real Windows 10/11 desktop (see `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
+4. **Real-machine validation** is manual and stays required before a stable call: playback continuity, cap restore, upgrade and uninstall on a Windows 10/11 desktop (see `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
 
 Anything that needs a running Spotify is a manual step, not a mock of Win32.
 

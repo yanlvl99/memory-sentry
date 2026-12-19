@@ -85,6 +85,7 @@ If restoration cannot be confirmed, recovery data is retained for another attemp
 Memory Sentry is designed to run locally.
 
 - No telemetry, analytics SDK, crash-reporting service, or remote logging.
+- When the dashboard opens, it checks GitHub Releases for a newer version. That automatic check can be turned off in Settings > About, and nothing downloads or installs by itself.
 - The server API binds to `127.0.0.1` and requires an internal per-install token.
 - Settings, recovery data, and diagnostic logs stay on the PC.
 - Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not intentionally read or stored.
@@ -106,7 +107,7 @@ Run the main checks from the repository root:
 cargo test --manifest-path server/Cargo.toml --locked
 ```
 
-CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on real Windows desktop systems.
+CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on a Windows desktop.
 
 See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testing details.
 

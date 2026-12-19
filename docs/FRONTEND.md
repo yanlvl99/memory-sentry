@@ -21,7 +21,7 @@ The dashboard talks to the server over loopback HTTP. Every response carries a v
 `ok` flag; errors also carry a machine-readable `errorCode`, and the UI shows its own text for each code
 instead of the server's message. `app/src/contract.ts` checks every field the UI reads: a version the
 dashboard does not understand, or an unknown role/window state/pressure/event level, shows the
-"versions do not match" screen instead of a half-working dashboard. Malformed or out-of-range values
+"versions do not match" screen instead. Malformed or out-of-range values
 are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy
 range). Unknown fields are ignored. Requests time out after 5 s. The sample payloads in
 `contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognised
@@ -43,9 +43,9 @@ that role's page: a back row, the role total once in the header, then one list w
 "All processes" (the role limit) followed by the processes by tag. Each limit is a button naming where
 it comes from ("Automatic", "From role", or "Manual" plus the MB); clicking opens a small menu with
 the inherited choice and "Custom limit", which reveals the number field and Apply in the same menu.
-A tag limit wins over the role limit. Processes are named by tag, not PID; the PID, copy, trim this
-process and trim all of the role live in the right-click / ⋯ menu. A manual trim only frees resident
-pages: it applies no cap and needs no trigger. Tags are plain mono text (`#7`, `ext`, `network`), not
+Which limit wins, and what a manual trim does, is in [SERVER.md](SERVER.md#current-behavior).
+Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
+in the right-click / ⋯ menu. Tags are plain mono text (`#7`, `ext`, `network`), not
 pills, because pills are controls here. A capped process shows no state text, and there is no
 over-limit state: the Windows cap does not allow a process above its limit.
 
@@ -104,7 +104,7 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
   and focus is not dropped. The low-limit dialog traps Tab, restores focus to the field, and
   announces only when the wait is over.
 - Manual limits commit on blur/Enter; empty reverts, out-of-range sets `aria-invalid` with an inline
-  error. Copy actions report real success or failure. External links say they open in a new tab.
+  error. Copy actions report success or failure. External links say they open in a new tab.
 - States are explicit: loading, server missing (setup steps), connection lost (last known values,
   auto-retry), version mismatch, token not substituted, empty process list, last-error banner, and
   inline save/limit errors on the screen that caused them.
