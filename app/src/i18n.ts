@@ -342,9 +342,7 @@ export const locale =
 export const t: Strings = locale === "pt-BR" ? pt : en;
 
 export function fmt(template: string, vars: Record<string, string | number>): string {
-  let out = template;
-  for (const [name, value] of Object.entries(vars)) out = out.replaceAll(`{${name}}`, String(value));
-  return out;
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name]));
 }
 
 export function windowLabel(state: WindowState): string {
@@ -376,20 +374,20 @@ export function errorText(err: unknown): string {
 
 export function localizeEvent(message: string): string {
   if (locale !== "pt-BR") return message;
-  return message
-    .replace(/^Settings updated: enabled=(\w+), hiddenDelaySeconds=([\d.]+), optimizeWhen\(bg\/min\/hidden\)=(\w+)\/(\w+)\/(\w+)$/,
-      "Configurações atualizadas: ativado=$1, atraso=$2s, otimizar (fora de foco/minimizado/bandeja)=$3/$4/$5")
-    .replace(/^Memory Sentry ([\w.-]+) started\..*$/, "Memory Sentry $1 iniciado.")
-    .replace(/^(Startup|Shutdown) recovery: (\d+) restored\/gone, (\d+) pending\.$/,
-      "Recuperação: $2 restaurados/encerrados, $3 pendentes.")
-    .replace(/^Applied (\w+) limit to PID (\d+) at (\d+) MB(.*)\.$/, "Limite de $1 aplicado ao PID $2 em $3 MB$4.")
-    .replace(/^Released working-set cap for PID (\d+) \((.*)\)\.$/, "Teto liberado do PID $1 ($2).")
-    .replace(/^Removed recovery for exited PID (\d+) \((.*)\)\.$/, "Recuperação removida do PID encerrado $1 ($2).")
-    .replace(/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2).")
-    .replace(/^Memory Sentry is disabled; retrying restoration of (\d+).*$/, "Desativado; tentando restaurar $1 limite(s) restante(s).")
-    .replace(/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)")
-    .replace(/^Process discovery failed: /, "Não foi possível encontrar os processos do Spotify: ")
-    .replace(/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: ")
-    .replace(/; recovery was preserved\.$/, "; recuperação preservada.")
-    .replace(/^Limits applied to (\d+) processes$/, "Limites aplicados a $1 processos");
+  const rules: [RegExp, string][] = [
+    [/^Settings updated: enabled=(\w+), hiddenDelaySeconds=([\d.]+), optimizeWhen\(bg\/min\/hidden\)=(\w+)\/(\w+)\/(\w+)$/, "Configurações atualizadas: ativado=$1, atraso=$2s, otimizar (fora de foco/minimizado/bandeja)=$3/$4/$5"],
+    [/^Memory Sentry ([\w.-]+) started\..*$/, "Memory Sentry $1 iniciado."],
+    [/^(Startup|Shutdown) recovery: (\d+) restored\/gone, (\d+) pending\.$/, "Recuperação: $2 restaurados/encerrados, $3 pendentes."],
+    [/^Applied (\w+) limit to PID (\d+) at (\d+) MB(.*)\.$/, "Limite de $1 aplicado ao PID $2 em $3 MB$4."],
+    [/^Released working-set cap for PID (\d+) \((.*)\)\.$/, "Teto liberado do PID $1 ($2)."],
+    [/^Removed recovery for exited PID (\d+) \((.*)\)\.$/, "Recuperação removida do PID encerrado $1 ($2)."],
+    [/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2)."],
+    [/^Memory Sentry is disabled; retrying restoration of (\d+).*$/, "Desativado; tentando restaurar $1 limite(s) restante(s)."],
+    [/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)"],
+    [/^Process discovery failed: /, "Não foi possível encontrar os processos do Spotify: "],
+    [/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: "],
+    [/; recovery was preserved\.$/, "; recuperação preservada."],
+    [/^Limits applied to (\d+) processes$/, "Limites aplicados a $1 processos"],
+  ];
+  return rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), message);
 }

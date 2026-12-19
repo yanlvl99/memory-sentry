@@ -75,11 +75,11 @@ async function action(body: Record<string, unknown>): Promise<Status> {
 }
 
 export function setManualCap(role: Role, capMB: number, tag?: string): Promise<Status> {
-  return action({ action: "setManualCap", role, capMB, ...(tag !== undefined ? { tag } : {}) });
+  return action({ action: "setManualCap", role, capMB, tag });
 }
 
 export function clearManualCap(role: Role, tag?: string): Promise<Status> {
-  return action({ action: "clearManualCap", role, ...(tag !== undefined ? { tag } : {}) });
+  return action({ action: "clearManualCap", role, tag });
 }
 
 export function trimProcess(pid: number, creation: string): Promise<Status> {

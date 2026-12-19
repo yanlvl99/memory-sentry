@@ -80,6 +80,10 @@ function targetName(role: Role, subLabel: string | null): string {
 function sumMB(status: Status, targets: Target[]): number {
   return targets.reduce((sum, target) => sum + residentMB(status, target), 0);
 }
+function anchorBelow(el: { getBoundingClientRect: () => { right: number; bottom: number; top: number } }): MenuAnchor {
+  const rect = el.getBoundingClientRect();
+  return { x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true };
+}
 function limitScope(target: Target, tag?: string): { pinned: number | null; inherited: number } {
   return {
     pinned: tag ? target.tagManualCapMB : target.roleManualCapMB,
@@ -104,7 +108,7 @@ function ExtLink(props: {
       title: props.title,
       "aria-label": `${props.label} (${t.opensNewTab})`,
     },
-    props.children,
+    props.children ?? props.label,
   );
 }
 
@@ -216,14 +220,14 @@ async function copyText(text: string): Promise<boolean> {
 
 function stored(key: string): string {
   try {
-    return window.localStorage.getItem(key) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 function store(key: string, value: string): void {
   try {
-    window.localStorage.setItem(key, value);
+    localStorage.setItem(key, value);
   } catch {
   }
 }
@@ -386,7 +390,7 @@ export function App(): ReactElement {
     async function tick(): Promise<void> {
       if (inFlight) return;
       inFlight = true;
-      if (timer) window.clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       try {
         await refresh();
       } finally {
@@ -405,7 +409,7 @@ export function App(): ReactElement {
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       alive = false;
-      if (timer) window.clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [reloadNonce, config?.refreshIntervalMs]);
@@ -417,12 +421,12 @@ export function App(): ReactElement {
       );
     }
     beacon();
-    window.addEventListener("focus", beacon);
-    window.addEventListener("blur", beacon);
+    addEventListener("focus", beacon);
+    addEventListener("blur", beacon);
     document.addEventListener("visibilitychange", beacon);
     return () => {
-      window.removeEventListener("focus", beacon);
-      window.removeEventListener("blur", beacon);
+      removeEventListener("focus", beacon);
+      removeEventListener("blur", beacon);
       document.removeEventListener("visibilitychange", beacon);
     };
   }, []);
@@ -738,16 +742,8 @@ export function App(): ReactElement {
           windowLabel(status.spotify.windowState),
         ),
       ),
-      h(Segmented, {
-        label: t.modeLabel,
-        value: config.enabled ? "enabled" : "disabled",
-        disabled: saving || connection !== "online",
-        options: [
-          { value: "enabled", label: t.enabled },
-          { value: "disabled", label: t.disabled },
-        ],
-        onChange: (value: string) => void setMode(value === "enabled"),
-      }),
+      modeSwitch(config.enabled, saving || connection !== "online",
+        (enabled: boolean) => void setMode(enabled)),
     ) : null,
     !detailEntry && !config.enabled && cappedCount
       ? h("p", { className: "mss-disabled-note", role: "status" },
@@ -860,9 +856,22 @@ export function App(): ReactElement {
           const scope = tag ?? t.allRoleProcesses;
           const invalid = manualInvalid[key] ?? false;
           const value = manualInputs[key] ?? (pinned !== null ? String(pinned) : String(inherited));
+          const choice = (checked: boolean, label: string, onClick: () => void, extra?: ReactElement): ReactElement =>
+            h(
+              "button",
+              {
+                className: "mss-menu-item mss-menu-choice",
+                role: "radio", "aria-checked": checked,
+                tabIndex: checked ? 0 : -1,
+                onClick,
+              },
+              h("span", { className: "mss-menu-check" }, checked ? icon("check") : null),
+              h("span", null, label),
+              extra ?? null,
+            );
           const apply = (): void => {
             if (!value.trim()) {
-              setManualInvalid((prev) => ({ ...prev, [key]: true }));
+              setInvalid(key, true);
               return;
             }
             if (commitManual(target, value, tag)) closeMenu();
@@ -878,34 +887,12 @@ export function App(): ReactElement {
             },
               h("div", { className: "mss-menu-head" }, fmt(t.limitFor, { scope })),
               h("div", { role: "radiogroup" },
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "mss-menu-item mss-menu-choice",
-                  role: "radio", "aria-checked": pinned === null && !limitMenu.custom,
-                  tabIndex: pinned === null && !limitMenu.custom ? 0 : -1,
-                  onClick: () => {
-                    if (pinned !== null) void clearManual(limitMenu.role, tag);
-                    closeMenu();
-                  },
-                },
-                h("span", { className: "mss-menu-check" }, pinned === null && !limitMenu.custom ? h(Icon, { name: "check" }) : null),
-                h("span", null, inheritedLabel),
-                h("span", { className: "mss-num mss-muted" }, `${inherited} MB`),
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  className: "mss-menu-item mss-menu-choice",
-                  role: "radio", "aria-checked": pinned !== null || limitMenu.custom,
-                  tabIndex: pinned !== null || limitMenu.custom ? 0 : -1,
-                  onClick: () => setLimitMenu({ ...limitMenu, custom: true }),
-                },
-                h("span", { className: "mss-menu-check" }, pinned !== null || limitMenu.custom ? h(Icon, { name: "check" }) : null),
-                h("span", null, t.customLimit),
-              ),
+                choice(pinned === null && !limitMenu.custom, inheritedLabel, () => {
+                  if (pinned !== null) void clearManual(limitMenu.role, tag);
+                  closeMenu();
+                }, h("span", { className: "mss-num mss-muted" }, `${inherited} MB`)),
+                choice(pinned !== null || limitMenu.custom, t.customLimit,
+                  () => setLimitMenu({ ...limitMenu, custom: true })),
               ),
               limitMenu.custom
                 ? h(
@@ -940,7 +927,7 @@ export function App(): ReactElement {
                     ),
                     h(
                       "button",
-                      { type: "button", className: "mss-btn mss-btn-primary mss-btn-small", onClick: apply },
+                      { className: "mss-btn mss-btn-primary mss-btn-small", onClick: apply },
                       t.applyLimit,
                     ),
                     h(
@@ -1015,20 +1002,19 @@ const ICON_PATHS: Record<IconName, string[]> = {
   "link-external": ["M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"],
   "github": ["M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11"],
 };
-function Icon(props: { name: IconName; size?: number }): ReactElement {
-  const size = props.size ?? 16;
+function icon(name: IconName, size = 16): ReactElement {
   return h(
     "svg",
     {
       className: "mss-icon",
       width: size,
       height: size,
-      viewBox: props.name === "github" ? "0 0 24 24" : "0 0 16 16",
+      viewBox: name === "github" ? "0 0 24 24" : "0 0 16 16",
       fill: "currentColor",
       "aria-hidden": "true",
       focusable: "false",
     },
-    ICON_PATHS[props.name].map((d) => h("path", { key: d, d })),
+    ICON_PATHS[name].map((d) => h("path", { key: d, d })),
   );
 }
 
@@ -1057,46 +1043,40 @@ function BrandMark(): ReactElement {
   );
 }
 
-function Segmented(props: {
-  label: string;
-  value: string;
-  disabled: boolean;
-  options: { value: string; label: string }[];
-  onChange: (value: string) => void;
-}): ReactElement {
+// Enabled/disabled radiogroup; the white thumb slides in CSS (style.css).
+function modeSwitch(enabled: boolean, disabled: boolean, onChange: (enabled: boolean) => void): ReactElement {
+  const options = [
+    { value: true, label: t.enabled },
+    { value: false, label: t.disabled },
+  ];
   const move = (from: number, delta: number): void => {
-    if (props.disabled) return;
-    const next = props.options[(from + delta + props.options.length) % props.options.length];
+    if (disabled) return;
+    const next = options[(from + delta + options.length) % options.length];
     if (!next) return;
-    props.onChange(next.value);
-    setTimeout(() => {
-      document
-        .getElementById(`mss-seg-${next.value}`)
-        ?.focus();
-    }, 0);
+    onChange(next.value);
+    focusSoon(`mss-seg-${next.value ? "enabled" : "disabled"}`);
   };
   return h(
     "div",
     {
       className: "mss-mode",
       role: "radiogroup",
-      "aria-label": props.label,
-      "aria-disabled": props.disabled || undefined,
+      "aria-label": t.modeLabel,
+      "aria-disabled": disabled || undefined,
     },
-    props.options.map((option, index) =>
+    options.map((option, index) =>
       h(
         "button",
         {
-          type: "button",
-          key: option.value,
+          key: option.label,
           role: "radio",
-          "aria-checked": props.value === option.value,
-          "aria-disabled": props.disabled || undefined,
-          tabIndex: props.value === option.value ? 0 : -1,
-          id: `mss-seg-${option.value}`,
-          className: `mss-seg-btn${props.value === option.value ? " mss-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
+          "aria-checked": enabled === option.value,
+          "aria-disabled": disabled || undefined,
+          tabIndex: enabled === option.value ? 0 : -1,
+          id: `mss-seg-${option.value ? "enabled" : "disabled"}`,
+          className: `mss-seg-btn${enabled === option.value ? " mss-on" : ""}${disabled ? " mss-disabled" : ""}`,
           onClick: () => {
-            if (!props.disabled) props.onChange(option.value);
+            if (!disabled) onChange(option.value);
           },
           onKeyDown: (event: { key: string; preventDefault: () => void }) => {
             if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -1126,7 +1106,6 @@ function Switch(props: {
     h(
       "button",
       {
-        type: "button",
         className: "mss-switch",
         role: "switch",
         "aria-checked": props.checked,
@@ -1232,7 +1211,7 @@ function Header(props: {
             title: t.github,
             label: t.github,
           },
-          h(Icon, { name: "github", size: 20 }),
+          icon("github", 20),
         ),
       ),
   );
@@ -1294,7 +1273,7 @@ function UpdateScreen(props: {
           href: update.downloadUrl,
           label: fmt(t.downloadUpdate, { arch: update.architecture }),
         },
-        h(Icon, { name: "download" }), fmt(t.downloadUpdate, { arch: update.architecture }),
+        icon("download"), fmt(t.downloadUpdate, { arch: update.architecture }),
       ),
       h(
         ExtLink,
@@ -1303,10 +1282,10 @@ function UpdateScreen(props: {
           href: update.url,
           label: t.viewRelease,
         },
-        h(Icon, { name: "link-external" }),
+        icon("link-external"),
         t.viewRelease,
       ),
-      h("button", { type: "button", className: "mss-link-btn", onClick: props.onLater }, t.updateLater),
+      h("button", { className: "mss-link-btn", onClick: props.onLater }, t.updateLater),
     ),
   );
 }
@@ -1341,24 +1320,18 @@ function About(props: {
       props.update ? row(t.latestVersion, `v${props.update.version}`) : null,
       row(
         t.updates,
-        props.update
-          ? h(
-              "button",
-              { type: "button", className: "mss-link-btn mss-num", onClick: props.onOpenUpdate },
-              t.viewUpdate,
-            )
-          : h(
-              "button",
-              {
-                type: "button",
-                className: `mss-link-btn${props.checking ? " mss-disabled" : ""}`,
-                "aria-disabled": props.checking || undefined,
-                onClick: () => {
-                  if (!props.checking) props.onCheck();
-                },
-              },
-              props.checking ? t.checkingUpdates : t.checkUpdates,
-            ),
+        h(
+          "button",
+          {
+            className: `mss-link-btn${props.update ? " mss-num" : props.checking ? " mss-disabled" : ""}`,
+            "aria-disabled": (!props.update && props.checking) || undefined,
+            onClick: () => {
+              if (props.update) props.onOpenUpdate();
+              else if (!props.checking) props.onCheck();
+            },
+          },
+          props.update ? t.viewUpdate : props.checking ? t.checkingUpdates : t.checkUpdates,
+        ),
       ),
       h(
         "div",
@@ -1385,7 +1358,7 @@ function About(props: {
             href: REPO_URL,
             label: t.github,
           },
-          h(Icon, { name: "link-external" }),
+          icon("link-external"),
           REPO_URL.replace("https://github.com/", ""),
         ),
       ),
@@ -1394,7 +1367,7 @@ function About(props: {
         h(
           "span",
           { className: "mss-sup" },
-          h(CopyDiagnosticButton, { onCopy: props.onCopy }),
+          copyDiagnosticButton(props.onCopy),
           h(
             ExtLink,
             {
@@ -1402,7 +1375,7 @@ function About(props: {
               href: ISSUES_URL,
               label: `${t.contact}: ${t.issues}`,
             },
-            h(Icon, { name: "link-external" }),
+            icon("link-external"),
             t.issues,
           ),
         ),
@@ -1412,13 +1385,8 @@ function About(props: {
   );
 }
 
-function CopyDiagnosticButton(props: { onCopy: () => void }): ReactElement {
-  return h(
-    "button",
-    { type: "button", className: "mss-btn", onClick: props.onCopy },
-    h(Icon, { name: "copy" }),
-    t.copyDiagnostic,
-  );
+function copyDiagnosticButton(onCopy: () => void): ReactElement {
+  return h("button", { className: "mss-btn", onClick: onCopy }, icon("copy"), t.copyDiagnostic);
 }
 
 export function NoticePanel(props: { title: string; body: string; detail?: string; onCopy?: () => void }): ReactElement {
@@ -1438,7 +1406,6 @@ export function NoticePanel(props: { title: string; body: string; detail?: strin
           href: RELEASES_URL,
           label: t.downloadSetup,
         },
-        t.downloadSetup,
       ),
       h(
         ExtLink,
@@ -1447,9 +1414,8 @@ export function NoticePanel(props: { title: string; body: string; detail?: strin
           href: ISSUES_URL,
           label: t.contact,
         },
-        t.contact,
       ),
-      props.onCopy ? h(CopyDiagnosticButton, { onCopy: props.onCopy }) : null,
+      props.onCopy ? copyDiagnosticButton(props.onCopy) : null,
     ),
   );
 }
@@ -1473,7 +1439,7 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
       { className: "mss-actions" },
       h(
         "button",
-        { type: "button", className: "mss-btn mss-btn-primary", onClick: props.onRetry },
+        { className: "mss-btn mss-btn-primary", onClick: props.onRetry },
         t.retry,
       ),
       h(
@@ -1483,7 +1449,6 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
           href: RELEASES_URL,
           label: t.downloadSetup,
         },
-        t.downloadSetup,
       ),
       h(
         ExtLink,
@@ -1492,9 +1457,8 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
           href: INSTALL_GUIDE_URL,
           label: t.installGuide,
         },
-        t.installGuide,
       ),
-      h(CopyDiagnosticButton, { onCopy: props.onCopy }),
+      copyDiagnosticButton(props.onCopy),
     ),
   );
 }
@@ -1513,63 +1477,25 @@ interface RoleRowProps {
   onMenu: (anchor: MenuAnchor, target: Target | null) => void;
 }
 
-function LimitValue(props: {
-  valueMB: number;
-  source: "automatic" | "role" | "manual";
-  label: string;
-  disabled: boolean;
-  expanded: boolean;
-  onOpen: (anchor: MenuAnchor) => void;
-}): ReactElement {
-  const sourceText = props.source === "manual" ? t.manual : props.source === "role" ? t.fromRole : t.automatic;
+function kebab(label: string, expanded: boolean, onOpen: (anchor: MenuAnchor) => void): ReactElement {
   return h(
     "button",
     {
-      type: "button",
-      className: `mss-limit-value-btn${props.disabled ? " mss-disabled" : ""}`,
-      "aria-label": `${props.label}: ${sourceText} ${props.valueMB} MB`,
-      "aria-haspopup": "dialog",
-      "aria-expanded": props.expanded,
-      "aria-disabled": props.disabled || undefined,
-      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number; top: number } } }) => {
-        if (props.disabled) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        props.onOpen({ x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true });
-      },
-    },
-    h("span", { className: "mss-limit-source" }, sourceText),
-    h("span", { className: "mss-num mss-strong" }, `${props.valueMB} MB`),
-    h(Icon, { name: "chevron-right" }),
-  );
-}
-
-function KebabButton(props: {
-  label: string;
-  expanded: boolean;
-  onOpen: (anchor: MenuAnchor) => void;
-}): ReactElement {
-  return h(
-    "button",
-    {
-      type: "button",
       className: "mss-menu-btn",
-      "aria-label": props.label,
+      "aria-label": label,
       "aria-haspopup": "menu",
-      "aria-expanded": props.expanded,
-      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number; top: number } } }) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        props.onOpen({ x: rect.right, y: rect.bottom + 4, top: rect.top, rightAlign: true });
-      },
+      "aria-expanded": expanded,
+      onClick: (event: { currentTarget: HTMLElement }) => onOpen(anchorBelow(event.currentTarget)),
     },
-    h(Icon, { name: "kebab-horizontal" }),
+    icon("kebab-horizontal"),
   );
 }
 
 function RoleRow(props: RoleRowProps): ReactElement {
-  const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
+  const total = sumMB(props.status, props.processes);
   const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
-  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB ?? p.defaultCapMB))];
+  const shown = [...new Set(props.processes.map(configuredLimit))];
   const anyManual = props.processes.some((p) => (p.tagManualCapMB ?? p.roleManualCapMB) !== null);
   const limitText = `${anyManual ? t.manual : t.automatic} · ${shown.join(" / ")} MB`;
   return h(
@@ -1578,7 +1504,6 @@ function RoleRow(props: RoleRowProps): ReactElement {
     h(
       "button",
       {
-        type: "button",
         id: `mss-role-${props.role}`,
         className: "mss-role-row",
         "aria-label": `${props.role} · ${formatMB(total)} MB · ${limitText}`,
@@ -1598,7 +1523,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
       h("span", { className: "mss-num mss-role-limit-text" },
         state.tone === "warn" ? `${state.text} · ${limitText}` : limitText),
-      h("span", { className: "mss-chevron", "aria-hidden": "true" }, h(Icon, { name: "chevron-right" })),
+      h("span", { className: "mss-chevron", "aria-hidden": "true" }, icon("chevron-right")),
     ),
   );
 }
@@ -1619,14 +1544,25 @@ function RoleDetail(props: RoleRowProps & {
     };
   const limitButton = (target: Target, tag?: string): ReactElement => {
     const { pinned, inherited } = limitScope(target, tag);
-    return h(LimitValue, {
-      valueMB: pinned ?? inherited,
-      source: pinned !== null ? "manual" : tag && target.roleManualCapMB !== null ? "role" : "automatic",
-      label: tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role }),
-      disabled: controlsDisabled,
-      expanded: props.openLimit === scopeKey(props.role, tag),
-      onOpen: (anchor: MenuAnchor) => props.onLimitMenu(anchor, target, tag),
-    });
+    const valueMB = pinned ?? inherited;
+    const sourceText = pinned !== null ? t.manual : tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
+    const label = tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role });
+    return h(
+      "button",
+      {
+        className: `mss-limit-value-btn${controlsDisabled ? " mss-disabled" : ""}`,
+        "aria-label": `${label}: ${sourceText} ${valueMB} MB`,
+        "aria-haspopup": "dialog",
+        "aria-expanded": props.openLimit === scopeKey(props.role, tag),
+        "aria-disabled": controlsDisabled || undefined,
+        onClick: (event: { currentTarget: HTMLElement }) => {
+          if (!controlsDisabled) props.onLimitMenu(anchorBelow(event.currentTarget), target, tag);
+        },
+      },
+      h("span", { className: "mss-limit-source" }, sourceText),
+      h("span", { className: "mss-num mss-strong" }, `${valueMB} MB`),
+      icon("chevron-right"),
+    );
   };
   return h(
     "section",
@@ -1636,8 +1572,8 @@ function RoleDetail(props: RoleRowProps & {
       { className: "mss-breadcrumb", "aria-label": t.rolesTitle },
       h(
         "button",
-        { type: "button", id: "mss-detail-back", className: "mss-back-btn", onClick: props.onBack },
-        h(Icon, { name: "arrow-left" }),
+        { id: "mss-detail-back", className: "mss-back-btn", onClick: props.onBack },
+        icon("arrow-left"),
         t.backToRoles,
       ),
     ),
@@ -1652,11 +1588,8 @@ function RoleDetail(props: RoleRowProps & {
       ),
       h("span", { className: "mss-detail-total mss-num" },
         `${formatMB(total)} MB${state.tone === "on" ? "" : ` · ${state.text}`}`),
-      h(KebabButton, {
-        label: `${t.processActions} · ${props.role}`,
-        expanded: props.menuOpen && props.menuPid === null,
-        onOpen: (anchor: MenuAnchor) => props.onMenu(anchor, null),
-      }),
+      kebab(`${t.processActions} · ${props.role}`, props.menuOpen && props.menuPid === null,
+        (anchor: MenuAnchor) => props.onMenu(anchor, null)),
     ),
     h(
       Fragment,
@@ -1690,12 +1623,10 @@ function RoleDetail(props: RoleRowProps & {
           process.subLabel
             ? h("span", { className: "mss-process-limit" }, limitButton(process, process.subLabel))
             : h("span", { className: "mss-num mss-role-limit-text" },
-                `${process.limitMB ?? process.tagManualCapMB ?? process.roleManualCapMB ?? process.defaultCapMB} MB`),
-          h(KebabButton, {
-            label: `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
-            expanded: props.menuOpen && props.menuPid === process.pid,
-            onOpen: (anchor: MenuAnchor) => props.onMenu(anchor, process),
-          }),
+                `${configuredLimit(process)} MB`),
+          kebab(`${t.processActions} · ${targetName(props.role, process.subLabel)}`,
+            props.menuOpen && props.menuPid === process.pid,
+            (anchor: MenuAnchor) => props.onMenu(anchor, process)),
         );
       }),
     ),
@@ -1741,7 +1672,6 @@ function Settings(props: {
           return h(
             "button",
             {
-              type: "button",
               key: trigger.key,
               className: `mss-chip${on ? " mss-chip-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
               role: "checkbox",
@@ -1761,7 +1691,7 @@ function Settings(props: {
       { id: "delay", label: t.delay, description: t.delayDesc },
       h(Slider, {
         label: t.delay,
-        describedBy: "mss-setting-delay-desc",
+        id: "delay",
         // Server clamps: 0.5-60 s and 250-10000 ms (Runtime.rs).
         min: 0.5,
         max: 60,
@@ -1777,13 +1707,13 @@ function Settings(props: {
       { id: "refresh", label: t.refresh, description: t.refreshDesc },
       h(Slider, {
         label: t.refresh,
-        describedBy: "mss-setting-refresh-desc",
+        id: "refresh",
         min: 250,
         max: 10000,
         step: 50,
         value: props.config.refreshIntervalMs,
         disabled: props.disabled,
-        format: (value: number) => fmt(t.refreshValue, { value: value.toLocaleString(locale) }),
+        format: (value: number) => fmt(t.refreshValue, { value: formatInt(value) }),
         onChange: (value: number) => props.onField("refreshIntervalMs", value),
       }),
     ),
@@ -1811,7 +1741,7 @@ function SettingRow(props: {
 
 function Slider(props: {
   label: string;
-  describedBy: string;
+  id: string;
   min: number;
   max: number;
   step: number;
@@ -1838,7 +1768,7 @@ function Slider(props: {
       value: draft,
       "aria-disabled": props.disabled || undefined,
       "aria-label": props.label,
-      "aria-describedby": props.describedBy,
+      "aria-describedby": `mss-setting-${props.id}-desc`,
       "aria-valuetext": props.format(draft),
       onChange: (event: { target: { value: string } }) => {
         if (!props.disabled) setDraft(Number(event.target.value));
@@ -2018,21 +1948,19 @@ function Diagnostics(props: {
           h(
             "div",
             { className: "mss-actions" },
-            h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
+            copyDiagnosticButton(() => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied)),
             h(
               "button",
               {
-                type: "button",
                 className: "mss-btn",
                 onClick: () => props.onCopy(JSON.stringify(status, null, 2)),
               },
-              h(Icon, { name: "copy" }),
+              icon("copy"),
               t.copyStatus,
             ),
             h(
               "button",
               {
-                type: "button",
                 className: "mss-btn",
                 onClick: () =>
                   props.onCopy(
@@ -2041,7 +1969,7 @@ function Diagnostics(props: {
                       .join("\n"),
                   ),
               },
-              h(Icon, { name: "copy" }),
+              icon("copy"),
               t.copyEvents,
             ),
           ),
@@ -2049,7 +1977,7 @@ function Diagnostics(props: {
       : h(
           "div",
           { className: "mss-actions" },
-          h(CopyDiagnosticButton, { onCopy: () => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied) }),
+          copyDiagnosticButton(() => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied)),
         ),
   );
 }
@@ -2069,7 +1997,7 @@ function WarningDialog(props: {
     const update = (): void =>
       setSeconds(Math.max(0, Math.ceil((props.warning.readyAt - performance.now()) / 1000)));
     update();
-    const timer = window.setInterval(update, 250);
+    const timer = setInterval(update, 250);
     function onKey(event: KeyboardEvent): void {
       if (event.key === "Escape") {
         props.onCancel();
@@ -2092,7 +2020,7 @@ function WarningDialog(props: {
     }
     document.addEventListener("keydown", onKey, true);
     return () => {
-      window.clearInterval(timer);
+      clearInterval(timer);
       document.removeEventListener("keydown", onKey, true);
       // After the dialog node is removed, or focus drops to <body>.
       setTimeout(() => opener?.focus?.(), 0);
@@ -2148,7 +2076,6 @@ function WarningDialog(props: {
         h(
           "button",
           {
-            type: "button",
             className: `mss-btn ${ready ? "mss-btn-danger" : "mss-btn-waiting"}`,
             "aria-disabled": !ready || undefined,
             onClick: () => {
@@ -2159,7 +2086,7 @@ function WarningDialog(props: {
         ),
         h(
           "button",
-          { type: "button", id: "mss-wcancel", className: "mss-btn", onClick: props.onCancel },
+          { id: "mss-wcancel", className: "mss-btn", onClick: props.onCancel },
           t.cancel,
         ),
       ),
