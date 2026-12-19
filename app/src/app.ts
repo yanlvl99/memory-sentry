@@ -20,6 +20,8 @@ import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update"
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
+const TRIGGER_KEYS: TriggerKey[] = ["optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden"];
+const MENU_WIDTH = 264;
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
 // Bar segments and role dots share these colours.
@@ -50,6 +52,13 @@ function roleState(processes: Target[]): { text: string; tone: string } {
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
+function limitScope(target: Target, tag?: string): { pinned: number | null; inherited: number } {
+  return {
+    pinned: tag ? target.tagManualCapMB : target.roleManualCapMB,
+    inherited: tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB,
+  };
+}
+
 function ExtLink(props: {
   href: string;
   className: string;
@@ -84,7 +93,7 @@ function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): 
 
 function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
   return {
-    x: Math.max(8, Math.min(x, innerWidth - 280)),
+    x: Math.max(8, Math.min(x, innerWidth - MENU_WIDTH - 16)),
     y: Math.max(8, Math.min(y, innerHeight - height)),
   };
 }
@@ -379,9 +388,10 @@ export function App(): ReactElement {
         update?: UpdateInfo | null;
       };
       if (raw.installed !== installed || typeof raw.at !== "number") return null;
-      if (!raw.update) return { update: null, fresh: Date.now() - raw.at < 86400000 };
+      const fresh = Date.now() - raw.at < 86400000;
+      if (!raw.update) return { update: null, fresh };
       const update = validCachedUpdate(raw.update, installed);
-      return update ? { update, fresh: Date.now() - raw.at < 86400000 } : null;
+      return update ? { update, fresh } : null;
     } catch {
       return null;
     }
@@ -445,8 +455,7 @@ export function App(): ReactElement {
 
   function setTrigger(key: TriggerKey, value: boolean): void {
     if (!config) return;
-    const active = (["optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden"] as TriggerKey[])
-      .filter((k) => config[k]).length;
+    const active = TRIGGER_KEYS.filter((k) => config[k]).length;
     if (!value && active <= 1) return;
     void persist({ ...config, [key]: value });
   }
@@ -598,7 +607,7 @@ export function App(): ReactElement {
     editable,
     menuPid: menu?.target?.pid ?? null,
     menuOpen: menu?.role === entry.role,
-    limitScope: limitMenu?.role === entry.role ? scopeKey(limitMenu.role, limitMenu.tag) : null,
+    openLimit: limitMenu?.role === entry.role ? scopeKey(limitMenu.role, limitMenu.tag) : null,
     busy,
     debug,
     onToggle: () => setExpandedRole(entry.role),
@@ -643,11 +652,11 @@ export function App(): ReactElement {
           },
           onLimitMenu: (x: number, y: number, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
-            const pinned = tag ? target.tagManualCapMB : target.roleManualCapMB;
-            const inherited = tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB;
-            origins.current.delete(scopeKey(detailEntry.role, tag));
-            setManualInputs((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: String(pinned ?? inherited) }));
-            setManualInvalid((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: false }));
+            const { pinned, inherited } = limitScope(target, tag);
+            const key = scopeKey(detailEntry.role, tag);
+            origins.current.delete(key);
+            setManualInputs((prev) => ({ ...prev, [key]: String(pinned ?? inherited) }));
+            setManualInvalid((prev) => ({ ...prev, [key]: false }));
             setLimitMenu({
               ...clampMenu(x, y, 248),
               role: detailEntry.role,
@@ -795,8 +804,7 @@ export function App(): ReactElement {
           if (!target) return null;
           const tag = limitMenu.tag;
           const key = scopeKey(limitMenu.role, tag);
-          const pinned = tag ? target.tagManualCapMB : target.roleManualCapMB;
-          const inherited = tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB;
+          const { pinned, inherited } = limitScope(target, tag);
           const inheritedLabel = tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
           const scope = tag ?? t.allRoleProcesses;
           const invalid = manualInvalid[key] ?? false;
@@ -1078,10 +1086,10 @@ function Switch(props: {
   );
 }
 
-const NAV: { screen: Screen; label: () => string }[] = [
-  { screen: "overview", label: () => t.navOverview },
-  { screen: "settings", label: () => t.navSettings },
-  { screen: "diagnostics", label: () => t.navDiagnostics },
+const NAV: { screen: Screen; label: string }[] = [
+  { screen: "overview", label: t.navOverview },
+  { screen: "settings", label: t.navSettings },
+  { screen: "diagnostics", label: t.navDiagnostics },
 ];
 
 function Header(props: {
@@ -1122,7 +1130,7 @@ function Header(props: {
         const items = [
           ...NAV,
           ...(props.updateAvailable
-            ? [{ screen: "update" as Screen, label: () => t.updateAvailable }]
+            ? [{ screen: "update" as Screen, label: t.updateAvailable }]
             : []),
         ];
         const select = (index: number): void => {
@@ -1151,7 +1159,7 @@ function Header(props: {
                 else if (event.key === "End") { event.preventDefault(); select(items.length - 1); }
               },
             },
-            item.label(),
+            item.label,
             item.screen === "update"
               ? h("span", { className: "mss-tab-dot", "aria-hidden": "true" })
               : null,
@@ -1454,7 +1462,7 @@ interface RoleRowProps {
   debug: boolean;
   menuPid: number | null;
   menuOpen: boolean;
-  limitScope: string | null;
+  openLimit: string | null;
   onToggle: () => void;
   onMenu: (x: number, y: number, target: Target | null) => void;
 }
@@ -1480,12 +1488,34 @@ function LimitValue(props: {
       onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
         if (props.disabled) return;
         const rect = event.currentTarget.getBoundingClientRect();
-        props.onOpen(rect.right - 264, rect.bottom + 4);
+        props.onOpen(rect.right - MENU_WIDTH, rect.bottom + 4);
       },
     },
     h("span", { className: "mss-limit-source" }, sourceText),
     h("span", { className: "mss-num mss-strong" }, `${props.valueMB} MB`),
     h(Icon, { name: "chevron-right" }),
+  );
+}
+
+function KebabButton(props: {
+  label: string;
+  expanded: boolean;
+  onOpen: (x: number, y: number) => void;
+}): ReactElement {
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "mss-menu-btn",
+      "aria-label": props.label,
+      "aria-haspopup": "menu",
+      "aria-expanded": props.expanded,
+      onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        props.onOpen(rect.right - MENU_WIDTH, rect.bottom + 4);
+      },
+    },
+    h(Icon, { name: "kebab-horizontal" }),
   );
 }
 
@@ -1545,14 +1575,13 @@ function RoleDetail(props: RoleRowProps & {
       props.onMenu(event.clientX, event.clientY, target);
     };
   const limitButton = (target: Target, tag?: string): ReactElement => {
-    const pinned = tag ? target.tagManualCapMB : target.roleManualCapMB;
-    const inherited = tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB;
+    const { pinned, inherited } = limitScope(target, tag);
     return h(LimitValue, {
       valueMB: pinned ?? inherited,
       source: pinned !== null ? "manual" : tag && target.roleManualCapMB !== null ? "role" : "automatic",
       label: tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role }),
       disabled: controlsDisabled,
-      expanded: props.limitScope === scopeKey(props.role, tag),
+      expanded: props.openLimit === scopeKey(props.role, tag),
       onOpen: (x: number, y: number) => props.onLimitMenu(x, y, target, tag),
     });
   };
@@ -1580,21 +1609,11 @@ function RoleDetail(props: RoleRowProps & {
       ),
       h("span", { className: "mss-detail-total mss-num" },
         `${formatMB(total)} MB${state.tone === "on" ? "" : ` · ${state.text}`}`),
-      h(
-        "button",
-        {
-          type: "button",
-          className: "mss-menu-btn",
-          "aria-label": `${t.processActions} · ${props.role}`,
-          "aria-haspopup": "menu",
-          "aria-expanded": props.menuOpen && props.menuPid === null,
-          onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            props.onMenu(rect.right - 264, rect.bottom + 4, null);
-          },
-        },
-        h(Icon, { name: "kebab-horizontal" }),
-      ),
+      h(KebabButton, {
+        label: `${t.processActions} · ${props.role}`,
+        expanded: props.menuOpen && props.menuPid === null,
+        onOpen: (x: number, y: number) => props.onMenu(x, y, null),
+      }),
     ),
     h(
       Fragment,
@@ -1629,21 +1648,11 @@ function RoleDetail(props: RoleRowProps & {
             ? h("span", { className: "mss-process-limit" }, limitButton(process, process.subLabel))
             : h("span", { className: "mss-num mss-role-limit-text" },
                 process.limitMB !== null ? `${process.limitMB} MB` : "—"),
-          h(
-            "button",
-            {
-              type: "button",
-              className: "mss-menu-btn",
-              "aria-label": `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
-              "aria-haspopup": "menu",
-              "aria-expanded": props.menuOpen && props.menuPid === process.pid,
-              onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                props.onMenu(rect.right - 264, rect.bottom + 4, process);
-              },
-            },
-            h(Icon, { name: "kebab-horizontal" }),
-          ),
+          h(KebabButton, {
+            label: `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
+            expanded: props.menuOpen && props.menuPid === process.pid,
+            onOpen: (x: number, y: number) => props.onMenu(x, y, process),
+          }),
         );
       }),
     ),
@@ -1657,11 +1666,12 @@ function Settings(props: {
   onTrigger: (key: TriggerKey, value: boolean) => void;
   onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) => void;
 }): ReactElement {
-  const triggers: { key: TriggerKey; label: string }[] = [
-    { key: "optimizeWhenBackground", label: t.whenBackground },
-    { key: "optimizeWhenMinimized", label: t.whenMinimized },
-    { key: "optimizeWhenHidden", label: t.whenHidden },
-  ];
+  const labels: Record<TriggerKey, string> = {
+    optimizeWhenBackground: t.whenBackground,
+    optimizeWhenMinimized: t.whenMinimized,
+    optimizeWhenHidden: t.whenHidden,
+  };
+  const triggers = TRIGGER_KEYS.map((key) => ({ key, label: labels[key] }));
   const active = triggers.filter((x) => props.config[x.key]).length;
   return h(
     "section",
@@ -1870,16 +1880,8 @@ function Diagnostics(props: {
           h(
             "div",
             { className: "mss-fields" },
-            field(
-              t.pageFaultRate,
-              telemetry.pageFaultsPerSecond?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—",
-            ),
-            field(
-              t.restoreDuration,
-              telemetry.lastRestoreDurationMs === null
-                ? "—"
-                : `${telemetry.lastRestoreDurationMs.toLocaleString(locale, { maximumFractionDigits: 1 })} ms`,
-            ),
+            field(t.pageFaultRate, num1(telemetry.pageFaultsPerSecond)),
+            field(t.restoreDuration, num1(telemetry.lastRestoreDurationMs, " ms")),
             field(t.restored, telemetry.lastRestoreRestored.toLocaleString(locale)),
             field(t.restoreFailures, telemetry.lastRestoreFailures.toLocaleString(locale)),
           ),
