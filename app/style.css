@@ -716,7 +716,7 @@
   .mss-mode { margin-top: 0; }
 }
 @media (max-width: 560px) {
-  .mss-nav { order: 2; flex-basis: 100%; gap: 2px; }
+  .mss-nav { order: 2; flex-basis: 100%; flex-wrap: wrap; gap: 2px; }
   .mss-tab { padding: 2px 4px 0; gap: 4px; }
   .mss-header { flex-wrap: wrap; gap: 4px 12px; }
   .mss-header-actions { order: 1; margin-left: auto; }

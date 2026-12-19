@@ -1147,7 +1147,6 @@ function Header(props: {
     setNavEnd(!nav || nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1);
   };
   useEffect(() => {
-    document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     checkNav();
     addEventListener("resize", checkNav);
     return () => removeEventListener("resize", checkNav);
