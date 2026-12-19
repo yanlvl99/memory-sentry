@@ -14,7 +14,7 @@ import {
 } from "./api";
 import { ApiError, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
-import { Fragment, h, useEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
+import { Fragment, h, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
@@ -46,11 +46,18 @@ function residentMB(status: Status, target: Target): number {
   return value ?? 0;
 }
 // No over-limit state: the Windows cap does not allow one.
-function roleState(processes: Target[]): { text: string; tone: string } {
+function roleState(processes: Target[], enabled: boolean, shouldCap: boolean): { text: string; tone: string } {
+  if (!enabled) return { text: t.disabled, tone: "" };
   const capped = processes.filter((p) => p.capped).length;
   if (capped === processes.length) return { text: t.capped, tone: "on" };
-  if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
-  return { text: t.notApplied, tone: "" };
+  if (capped > 0) return { text: t.partlyApplied, tone: shouldCap ? "warn" : "" };
+  return { text: t.notApplied, tone: shouldCap ? "warn" : "" };
+}
+function shouldCap(status: Status): boolean {
+  const c = status.config;
+  return c.enabled && ((status.spotify.windowState === "background-visible" && c.optimizeWhenBackground) ||
+    (status.spotify.windowState === "minimized" && c.optimizeWhenMinimized) ||
+    (status.spotify.windowState === "hidden" && c.optimizeWhenHidden));
 }
 function limitScope(target: Target, tag?: string): { pinned: number | null; inherited: number } {
   return {
@@ -94,7 +101,7 @@ function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): 
 function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
   return {
     x: Math.max(8, Math.min(x, innerWidth - MENU_WIDTH - 16)),
-    y: Math.max(8, Math.min(y, innerHeight - height)),
+    y: Math.max(8, Math.min(y, innerHeight - height - 8)),
   };
 }
 
@@ -107,6 +114,20 @@ function MenuShell(props: {
   onClose: () => void;
   children?: ReactNode;
 }): ReactElement {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState({ x: props.x, y: props.y });
+  useLayoutEffect(() => {
+    const fit = (): void => {
+      const rect = ref.current?.getBoundingClientRect();
+      if (!rect) return;
+      const dx = rect.right > innerWidth - 8 ? innerWidth - 8 - rect.right : rect.left < 8 ? 8 - rect.left : 0;
+      const dy = rect.bottom > innerHeight - 8 ? innerHeight - 8 - rect.bottom : rect.top < 8 ? 8 - rect.top : 0;
+      if (dx || dy) setPos((p) => ({ x: p.x + dx, y: p.y + dy }));
+    };
+    fit();
+    addEventListener("resize", fit);
+    return () => removeEventListener("resize", fit);
+  }, [pos.x, pos.y]);
   return h(
     "div",
     {
@@ -123,7 +144,8 @@ function MenuShell(props: {
         className: props.className,
         role: props.role,
         "aria-label": props.label,
-        style: { left: `${props.x}px`, top: `${props.y}px` },
+        ref: (node: HTMLDivElement | null) => { ref.current = node; },
+        style: { left: `${pos.x}px`, top: `${pos.y}px` },
         onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
       },
       props.children,
@@ -252,12 +274,12 @@ export function App(): ReactElement {
   };
   useEffect(() => {
     if (!menu) return;
-    document.querySelector<HTMLElement>(".mss-menu-item")?.focus();
+    document.querySelector<HTMLElement>(".mss-menu-item:not([aria-disabled=\"true\"])")?.focus();
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape" || event.key === "Tab") closeMenu();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        const items = [...document.querySelectorAll<HTMLElement>(".mss-menu-item")];
+        const items = [...document.querySelectorAll<HTMLElement>(".mss-menu-item:not([aria-disabled=\"true\"])")];
         const at = items.indexOf(document.activeElement as HTMLElement);
         items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
       }
@@ -611,7 +633,7 @@ export function App(): ReactElement {
     onToggle: () => setExpandedRole(entry.role),
     onMenu: (x: number, y: number, target: Target | null) => {
       menuTrigger.current = document.activeElement;
-      setMenu({ ...clampMenu(x, y, 176), target, role: entry.role });
+      setMenu({ ...clampMenu(x, y, target ? 166 : 134), target, role: entry.role });
     },
   });
 
@@ -919,11 +941,15 @@ export function App(): ReactElement {
             h("div", { className: "mss-menu-head" },
               menu.target?.subLabel ?? menu.role),
             menu.target
-              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
-                  onClick: () => { void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
+              ? h("button", { type: "button", role: "menuitem", tabIndex: -1,
+                  className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
+                  "aria-disabled": !editable || undefined,
+                  onClick: () => { if (!editable) return; void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
               : null,
-            h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
-                  onClick: () => { void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
+            h("button", { type: "button", role: "menuitem", tabIndex: -1,
+                  className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
+                  "aria-disabled": !editable || undefined,
+                  onClick: () => { if (!editable) return; void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
                   fmt(t.trimAllRole, { role: menu.role })),
             menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
@@ -1180,9 +1206,9 @@ function Header(props: {
           ExtLink,
           {
             className: "mss-icon-btn",
-            href: ISSUES_URL,
-            title: `${t.contact} · ${t.issues}`,
-            label: `${t.contact}: ${t.issues}`,
+            href: REPO_URL,
+            title: t.github,
+            label: t.github,
           },
           h(Icon, { name: "github", size: 20 }),
         ),
@@ -1519,7 +1545,7 @@ function KebabButton(props: {
 
 function RoleRow(props: RoleRowProps): ReactElement {
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
-  const state = roleState(props.processes);
+  const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB))];
   const anyManual = props.processes.some((p) => (p.tagManualCapMB ?? p.roleManualCapMB) !== null);
@@ -1565,7 +1591,7 @@ function RoleDetail(props: RoleRowProps & {
   const first = props.processes[0];
   if (!first) return h(Fragment, null);
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
-  const state = roleState(props.processes);
+  const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
   const controlsDisabled = !props.editable || props.busy;
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
@@ -1639,13 +1665,13 @@ function RoleDetail(props: RoleRowProps & {
               ? h("span", { className: "mss-muted mss-num" },
                   `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`)
               : null,
-            process.capped ? null : h("span", { className: "mss-state mss-state-warn" }, t.notApplied),
+            !process.capped && shouldCap(props.status) ? h("span", { className: "mss-state mss-state-warn" }, t.notApplied) : null,
           ),
           h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
           process.subLabel
             ? h("span", { className: "mss-process-limit" }, limitButton(process, process.subLabel))
             : h("span", { className: "mss-num mss-role-limit-text" },
-                process.limitMB !== null ? `${process.limitMB} MB` : "—"),
+                `${process.limitMB ?? process.tagManualCapMB ?? process.roleManualCapMB ?? process.defaultCapMB} MB`),
           h(KebabButton, {
             label: `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
             expanded: props.menuOpen && props.menuPid === process.pid,

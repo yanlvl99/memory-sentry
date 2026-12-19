@@ -25,6 +25,7 @@ interface HostReact {
   Fragment: symbol;
   useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void];
   useEffect(effect: () => void | (() => void), deps?: unknown[]): void;
+  useLayoutEffect(effect: () => void | (() => void), deps?: unknown[]): void;
   useRef<T>(initial: T): { current: T };
 }
 
@@ -50,6 +51,11 @@ export function useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) =
 export function useEffect(effect: () => void | (() => void), deps?: unknown[]): void {
   if (!React) throw new Error("Spicetify React is not available.");
   React.useEffect(effect, deps);
+}
+
+export function useLayoutEffect(effect: () => void | (() => void), deps?: unknown[]): void {
+  if (!React) throw new Error("Spicetify React is not available.");
+  React.useLayoutEffect(effect, deps);
 }
 
 export function useRef<T>(initial: T): { current: T } {
