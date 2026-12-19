@@ -130,6 +130,56 @@ class IntegrityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_rows(self._write(rows))
 
+    def test_sweep_level_pressure_and_role_are_exact(self):
+        def mutated(**changes):
+            rows = read_rows(FIXTURE)
+            for row in rows:
+                if row["run_id"] == "r1C":
+                    row.update(sweep_role="Main", sweep_level_mb="32")
+                    row.update(changes)
+            return rows
+        read_rows(self._write(mutated()))  # candidate level validates
+        for changes in ({"sweep_level_mb": "20"},   # not a candidate
+                        {"pressure": "scarce"},     # outside pressure run
+                        {"pressure": ""},           # unjoined stratum
+                        {"role": "Bogus"}):
+            with self.assertRaises(ValueError):
+                read_rows(self._write(mutated(**changes)))
+
+    def test_join_overwrites_labels_and_rejects_unmatched(self):
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from benchmark import main
+        status = {"memory": {"pressureLevel": "normal", "targets": [
+            {"pid": 10, "creation": 1, "role": "Renderer",
+             "subLabel": "#3", "capped": True, "limitMB": 32},
+            {"pid": 11, "creation": 1, "role": "Utility",
+             "subLabel": "network", "capped": True, "limitMB": 8}]}}
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            json.dump(status, handle)
+            status_path = handle.name
+        def join(rows):
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                code = main(["join-status", self._write(rows), status_path,
+                             "--run-id", "r1C"])
+            return code, out.getvalue()
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C" and row["process_name"] == "Spotify":
+                row.update(role="Bogus", cap_mb="999")
+        code, joined = join(rows)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Bogus", joined)
+        self.assertIn("Renderer,#3", joined)
+        for row in rows:  # prefilled label, creation no target matches
+            if row["run_id"] == "r1C" and row["pid"] == "10":
+                row["creation_time"] = "2"
+        self.assertEqual(join(rows)[0], 2)
+
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
         import io
