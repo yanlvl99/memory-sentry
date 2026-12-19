@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { clearManualCap, setManualCap, trimProcess, trimRole } from "../src/api";
+import { clearManualCap, saveConfig, setManualCap, trimProcess, trimRole } from "../src/api";
 import {
   ApiError,
   API_VERSION,
@@ -14,7 +14,7 @@ import {
   decodeError,
   decodeStatus,
 } from "../src/contract";
-import { decodeRelease, decodeReleases, isNewerVersion } from "../src/update";
+import { decodeRelease, decodeReleases, isNewerVersion, validCachedUpdate } from "../src/update";
 
 type Obj = Record<string, unknown>;
 
@@ -87,6 +87,14 @@ test("config fixture decodes", () => {
   const config = decodeConfigResponse(fixture("config.json"));
   assert.equal(config.enabled, true);
   assert.equal(config.optimizeWhenHidden, false);
+});
+
+test("config with no trigger selected is a decode error", () => {
+  const payload = JSON.parse(JSON.stringify(fixture("config.json"))) as { config: Obj };
+  payload.config["optimizeWhenBackground"] = false;
+  payload.config["optimizeWhenMinimized"] = false;
+  payload.config["optimizeWhenHidden"] = false;
+  throwsKind(() => decodeConfigResponse(payload), "decode");
 });
 
 test("error fixture becomes a typed ApiError", () => {
@@ -178,6 +186,31 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
   assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0"), null);
 });
 
+test("a draft release is ignored, and notes are capped", () => {
+  assert.equal(decodeRelease(release("v9.0.0", [], { draft: true }), "1.0.0"), null);
+  const many = decodeRelease(
+    release("v9.0.0", [], { body: Array.from({ length: 60 }, (_, i) => `- Change ${i}`).join("\n") }),
+    "1.0.0",
+  );
+  assert.equal(many?.notes.length, 50);
+});
+
+test("cached updates are revalidated before use", () => {
+  const good = {
+    version: "1.0.0",
+    architecture: "x64",
+    notes: ["a"],
+    url: `${REPO}/releases/tag/v1.0.0`,
+    downloadUrl: `${REPO}/releases/download/v1.0.0/app-x64.msi`,
+    publishedAt: "",
+  };
+  assert.equal(validCachedUpdate(good, "0.9.0")?.version, "1.0.0");
+  assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0"), null);
+  assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0"), null);
+  assert.equal(validCachedUpdate(good, "1.0.0"), null);
+  assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0"), null);
+});
+
 test("prerelease installs see prereleases, stable installs do not", () => {
   const list = [
     release("v1.0.0-rc.13", [], { prerelease: true }),
@@ -205,6 +238,12 @@ test("action bodies carry scope exactly", async () => {
     await clearManualCap("Renderer", "#7");
     await trimProcess(4311, "123");
     await trimRole("Renderer");
+    const config = decodeConfigResponse(fixture("config.json"));
+    globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init?.body ?? "null"));
+      return { ok: true, status: 200, json: async () => fixture("config.json") };
+    }) as typeof fetch;
+    await saveConfig(config);
   } finally {
     globalThis.fetch = original;
   }
@@ -214,6 +253,14 @@ test("action bodies carry scope exactly", async () => {
     { action: "clearManualCap", role: "Renderer", tag: "#7" },
     { action: "trimProcess", pid: 4311, creation: "123" },
     { action: "trimRole", role: "Renderer" },
+    {
+      enabled: true,
+      hiddenDelaySeconds: 2,
+      refreshIntervalMs: 1000,
+      optimizeWhenBackground: true,
+      optimizeWhenMinimized: true,
+      optimizeWhenHidden: false,
+    },
   ]);
   const target = decodeStatus(fixture("status.json")).memory.targets[2]!;
   assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40, tagManualCapMB: 80 }), 80);

@@ -15,7 +15,7 @@ import {
 import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
-import { fetchLatestUpdate, type UpdateInfo } from "./update";
+import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
@@ -383,8 +383,9 @@ export function App(): ReactElement {
         update?: UpdateInfo | null;
       };
       if (raw.installed !== installed || typeof raw.at !== "number") return null;
-      if (raw.update && !Array.isArray(raw.update.notes)) return null;
-      return { update: raw.update ?? null, fresh: Date.now() - raw.at < 86400000 };
+      if (!raw.update) return { update: null, fresh: Date.now() - raw.at < 86400000 };
+      const update = validCachedUpdate(raw.update, installed);
+      return update ? { update, fresh: Date.now() - raw.at < 86400000 } : null;
     } catch {
       return null;
     }

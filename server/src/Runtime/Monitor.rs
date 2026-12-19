@@ -860,12 +860,16 @@ pub(crate) fn observe_window_state(
         ),
         None => format!("{rule} foreground={is_foreground}"),
     };
-    if let Some(window) = chosen {
-        state.root_pid = state
-            .processes
-            .iter()
-            .find(|p| p.info.id.pid == window.pid && p.is_main)
-            .map(|p| episode_id(p.info.id));
+    match &chosen {
+        Some(window) => {
+            state.root_pid = state
+                .processes
+                .iter()
+                .find(|p| p.info.id.pid == window.pid && p.is_main)
+                .map(|p| episode_id(p.info.id));
+        }
+        // No window: do not keep acting on a stale root identity.
+        None => state.root_pid = None,
     }
     (window, reason)
 }

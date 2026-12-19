@@ -70,9 +70,11 @@ function noteLines(body: string): string[] {
         .replace(/^[-*]\s+/, "")
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
         .replace(/[*`]/g, "")
-        .trim(),
+        .trim()
+        .slice(0, 500),
     )
-    .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line));
+    .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line))
+    .slice(0, 50);
 }
 
 function isPrerelease(version: string): boolean {
@@ -127,6 +129,28 @@ export function decodeReleases(
     if (candidate && (!best || isNewerVersion(candidate.version, best.version))) best = candidate;
   }
   return best;
+}
+
+/** A cached result is untrusted input: re-check version and URLs before use. */
+export function validCachedUpdate(value: unknown, currentVersion: string): UpdateInfo | null {
+  const update = record(value);
+  if (!update) return null;
+  const version = text(update["version"]);
+  const url = text(update["url"]);
+  const downloadUrl = text(update["downloadUrl"]);
+  const architecture = text(update["architecture"]);
+  if (!version || !architecture || !isNewerVersion(version, currentVersion)) return null;
+  if (!url.startsWith(REPO_PREFIX) || !downloadUrl.startsWith(REPO_PREFIX)) return null;
+  if (!Array.isArray(update["notes"]) || !update["notes"].every((n) => typeof n === "string"))
+    return null;
+  return {
+    version,
+    architecture,
+    notes: (update["notes"] as string[]).slice(0, 50).map((n) => n.slice(0, 500)),
+    url,
+    downloadUrl,
+    publishedAt: text(update["publishedAt"]),
+  };
 }
 
 async function fetchJson(url: string): Promise<unknown> {
