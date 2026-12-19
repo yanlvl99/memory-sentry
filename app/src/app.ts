@@ -510,6 +510,7 @@ export function App(): ReactElement {
             h("span", { className: "mss-num" }, t.memoryColumn),
             h("span", null, t.stateColumn),
             h("span", null, t.limitColumn),
+            h("span", null, ""),
           ),
           groups.map((group) =>
             h(RoleGroup, {
@@ -760,16 +761,16 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
     "div",
     { className: "mss-role" },
     h(
-      "div",
-      { className: "mss-role-row" },
+      "button",
+      {
+        type: "button",
+        className: "mss-role-row",
+        "aria-expanded": props.expanded,
+        onClick: props.onToggle,
+      },
       h(
-        "button",
-        {
-          type: "button",
-          className: "mss-role-name",
-          "aria-expanded": props.expanded,
-          onClick: props.onToggle,
-        },
+        "span",
+        { className: "mss-role-name" },
         h("span", {
           className: "mss-role-dot",
           "aria-hidden": "true",
@@ -779,11 +780,11 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
         props.processes.length > 1
           ? h("span", { className: "mss-muted" }, fmt(t.processCount, { count: props.processes.length }))
           : null,
-        h("span", { className: "mss-chevron", "aria-hidden": "true" }, props.expanded ? "▾" : "▸"),
       ),
-      h("span", { className: "mss-num mss-strong" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-tag mss-tag-${tag.tone}` }, tag.text),
+      h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
+      h("span", { className: `mss-tag mss-tag-${tag.tone} mss-role-state` }, tag.text),
       h("span", { className: "mss-num mss-role-limit-text" }, limitText),
+      h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
     props.expanded
       ? h(
@@ -870,20 +871,9 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
               { className: "mss-process", key: `${process.pid}:${process.creation}` },
               h(
                 "span",
-                { className: "mss-num" },
-                String(process.pid),
-                process.subLabel ? h("span", { className: "mss-muted" }, ` ${process.subLabel}`) : null,
-              ),
-              h("span", { className: "mss-num" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-tag mss-tag-${processTag.tone}` }, processTag.text),
-              h(
-                "span",
-                { className: "mss-num" },
-                process.limitMB !== null ? `${formatMB(process.limitMB)} MB` : "—",
-              ),
-              h(
-                "span",
-                { className: "mss-process-actions" },
+                { className: "mss-process-pid" },
+                h("span", { className: "mss-num" }, String(process.pid)),
+                process.subLabel ? h("span", { className: "mss-muted" }, process.subLabel) : null,
                 props.debug && process.cpuPercent !== null
                   ? h(
                       "span",
@@ -901,6 +891,14 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
                   t.copyPid,
                 ),
               ),
+              h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
+              h("span", { className: `mss-tag mss-tag-${processTag.tone} mss-role-state` }, processTag.text),
+              h(
+                "span",
+                { className: "mss-num mss-role-limit-text" },
+                process.limitMB !== null ? `${formatMB(process.limitMB)} MB` : "—",
+              ),
+              h("span", null, ""),
             );
           }),
         )

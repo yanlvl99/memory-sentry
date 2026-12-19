@@ -170,10 +170,15 @@
 
 /* Roles table. */
 .mss-roles { border-top: 1px solid var(--mss-border); }
+/* One grid for role rows and their process rows, so Resident/State/Limit
+   line up between parent and children. The last column is the chevron. */
 .mss-role-head,
-.mss-role-row {
+.mss-role-row,
+.mss-process-head,
+.mss-process {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) 104px 112px 190px;
+  grid-template-columns: minmax(180px, 1fr) 104px 112px 190px 28px;
+  grid-template-areas: "name resident state limit chevron";
   align-items: center;
   gap: 8px 16px;
 }
@@ -188,25 +193,57 @@
 .mss-role { border-top: 1px solid var(--mss-border); }
 .mss-role-head > .mss-num,
 .mss-role-row > .mss-num,
-.mss-role-head > span:last-child { text-align: right; }
-.mss-role-row { padding: 8px 0; }
+.mss-process > .mss-num,
+.mss-role-head > span:nth-child(4) { text-align: right; }
+/* The whole row is the expand control. Negative inline margin lets the
+   hover surface breathe without shifting the grid columns. */
+.mss-role-row {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.mss-role-row:hover { background: color-mix(in srgb, var(--spice-text, #ffffff) 5%, transparent); }
 .mss-role-name {
+  grid-area: name;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 4px 8px 4px 0;
-  border: 0;
-  background: transparent;
   font-size: 14px;
   font-weight: 600;
-  text-align: left;
-  cursor: pointer;
 }
+.mss-role-resident { grid-area: resident; }
+.mss-role-state { grid-area: state; }
 .mss-role-dot { width: 10px; height: 10px; border-radius: 2px; flex: none; }
-.mss-chevron { color: var(--mss-muted); font-size: 12px; }
-.mss-role-limit-text { white-space: nowrap; }
-.mss-role-detail { padding: 4px 0 16px 18px; }
+.mss-chevron {
+  grid-area: chevron;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--mss-border);
+  border-radius: 50%;
+  color: var(--mss-muted);
+  font-size: 12px;
+  transition: transform 160ms ease;
+}
+.mss-role-row:hover .mss-chevron { color: var(--spice-text, #ffffff); border-color: var(--mss-muted); }
+.mss-role-row[aria-expanded="true"] .mss-chevron { transform: rotate(90deg); }
+.mss-role-limit-text { grid-area: limit; white-space: nowrap; }
+/* Delimited panel; its inline padding matches the row inset above, so the
+   child grid stays on the parent grid. */
+.mss-role-detail {
+  margin: 0 -8px 16px;
+  padding: 4px 8px 12px;
+  border: 1px solid var(--mss-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--spice-text, #ffffff) 3%, transparent);
+}
 .mss-limit-controls {
   display: flex;
   flex-wrap: wrap;
@@ -230,13 +267,6 @@
 .mss-tag-on { color: var(--mss-accent); }
 .mss-tag-over { color: var(--mss-danger); }
 .mss-tag-warn { color: var(--mss-warn); }
-.mss-process-head,
-.mss-process {
-  display: grid;
-  grid-template-columns: 96px 104px 112px 150px minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 16px;
-}
 .mss-process-head {
   padding: 4px 0;
   font-size: 11px;
@@ -246,10 +276,18 @@
   color: var(--mss-muted);
 }
 .mss-process-head > .mss-num { text-align: right; }
+.mss-role-head > span:nth-child(1), .mss-process-head > span:nth-child(1) { grid-area: name; }
+.mss-role-head > span:nth-child(2), .mss-process-head > span:nth-child(2) { grid-area: resident; }
+.mss-role-head > span:nth-child(3), .mss-process-head > span:nth-child(3) { grid-area: state; }
+.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { grid-area: limit; }
 .mss-process { padding: 4px 0; font-size: 13px; }
-.mss-process > .mss-num { text-align: right; }
-.mss-process > .mss-num:first-child { text-align: left; }
-.mss-process-actions { display: inline-flex; align-items: center; gap: 8px; }
+.mss-process-pid {
+  grid-area: name;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .mss-empty { padding: 24px 0; color: var(--mss-muted); }
 
 /* Sections and settings rows. */
@@ -502,16 +540,20 @@
   .mss-spinner { animation: none; }
   .mss-switch-knob { transition: none; }
   .mss-seg:hover { filter: none; }
+  .mss-chevron { transition: none; }
 }
 
 @media (max-width: 767px) {
   .mss-page { padding: 0 16px 40px; }
   .mss-role-head { display: none; }
-  .mss-role-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .mss-role-limit-text { grid-column: 1 / -1; }
+  .mss-role-row,
+  .mss-process {
+    grid-template-columns: minmax(0, 1fr) auto 28px;
+    grid-template-areas:
+      "name resident chevron"
+      "state limit limit";
+  }
   .mss-process-head { display: none; }
-  .mss-process { grid-template-columns: 80px 88px 96px minmax(0, 1fr); }
-  .mss-process-actions { grid-column: 1 / -1; }
   .mss-setting { grid-template-columns: minmax(0, 1fr); }
   .mss-total { font-size: 32px; }
 }
