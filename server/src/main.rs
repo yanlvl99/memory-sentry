@@ -5,20 +5,6 @@ mod Runtime;
 use memory_sentry_core::episode;
 use memory_sentry_core::{faults_since, MemoryPressure, ProcessRole};
 
-#[cfg(windows)]
-fn log_setup_failure(error: &str) {
-    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return; };
-    let log_path = std::path::PathBuf::from(local)
-        .join("MemorySentryForSpicetify")
-        .join("logs")
-        .join("setup.log");
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let _ = Runtime::append_log_line(&log_path, &format!("[{timestamp}] [SETUP] {error}"));
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
@@ -46,6 +32,7 @@ fn main() {
 
     #[cfg(windows)]
     {
+        let started = std::time::Instant::now();
         let result = match args.as_slice() {
             [command] if command == "--check-os" => Runtime::check_supported_os(),
             [] => Runtime::run_monitor(),
@@ -57,11 +44,15 @@ fn main() {
             [command, new_exe] if command == "--swap" => Runtime::swap_server(new_exe),
             _ => Err("Unknown arguments. Supported commands: --version, --self-test, --check-os, --monitor, --launch, --swap <new-server-exe>, --configure <custom-app-folder>, --pre-uninstall, --restore-limits.".to_string()),
         };
+        let first = args.first().map(String::as_str);
+        if matches!(first, Some("--configure" | "--pre-uninstall")) {
+            Runtime::log_setup_outcome(
+                first.unwrap_or_default(),
+                started,
+                result.as_ref().err().map(String::as_str),
+            );
+        }
         if let Err(error) = result {
-            let first = args.first().map(String::as_str);
-            if matches!(first, Some("--configure" | "--pre-uninstall")) {
-                log_setup_failure(&error);
-            }
             eprintln!("Memory Sentry: {error}");
             std::process::exit(1);
         }

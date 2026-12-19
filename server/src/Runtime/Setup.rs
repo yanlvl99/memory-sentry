@@ -220,6 +220,56 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// Spicetify output is terminal output: ANSI colours and a spinner redrawn
+/// per frame. Keep the words, drop the terminal control and the repeated
+/// spinner frames, so setup.log stays readable.
+fn clean_spicetify_output(output: &str) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            if ch != '\r' {
+                text.push(ch);
+            }
+            continue;
+        }
+        match chars.next() {
+            // CSI: parameters/intermediates, then one final byte.
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            // OSC: ends at BEL or ST.
+            Some(']') => {
+                let mut previous = '\0';
+                for next in chars.by_ref() {
+                    if next == '\u{7}' || (previous == '\u{1b}' && next == '\\') {
+                        break;
+                    }
+                    previous = next;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        // Spinner frames differ only in the leading glyph.
+        let line = match line.as_bytes() {
+            [b'-' | b'\\' | b'|' | b'/', b' ', ..] => &line[2..],
+            _ => line,
+        };
+        if lines.last() != Some(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
 fn run_command(
     cli: &Path,
     args: &[&str],
@@ -280,12 +330,15 @@ fn run_command(
         let _ = file.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)));
         let _ = file.take(64 * 1024).read_to_end(&mut bytes);
     }
-    let mut output = String::from_utf8_lossy(&bytes).into_owned();
+    let mut output = clean_spicetify_output(&String::from_utf8_lossy(&bytes));
     let _ = fs::remove_file(output_path);
     if let Some(reason) = &stopped {
-        output.push_str(&format!("\nSpicetify {reason} and was stopped."));
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(&format!("Spicetify {reason} and was stopped."));
     }
-    Ok((success, output.trim().to_string(), stopped.is_some()))
+    Ok((success, output, stopped.is_some()))
 }
 
 fn run_spicetify(
@@ -326,6 +379,24 @@ fn run_spicetify(
         ),
     );
     Ok((success, output, timed_out))
+}
+
+/// One final line per setup command, success or failure, so a later MSI
+/// failure cannot be mistaken for a configure failure (or the reverse).
+pub fn log_setup_outcome(command: &str, started: Instant, error: Option<&str>) {
+    let Ok(data) = data_dir() else { return };
+    let outcome = match error {
+        None => "succeeded".to_string(),
+        Some(error) => format!("failed: {}", clean_spicetify_output(error)),
+    };
+    let _ = append_log_line(
+        &data.join("logs").join("setup.log"),
+        &format!(
+            "[{}] [SETUP] {command} {outcome} ({} ms)",
+            iso_now(),
+            started.elapsed().as_millis()
+        ),
+    );
 }
 
 fn spicetify_error(context: &str, output: &str) -> String {
@@ -1095,6 +1166,24 @@ mod tests {
         // Missing file is fine.
         wipe_token(&path).expect("wipe missing");
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn spicetify_output_loses_ansi_and_spinner_frames() {
+        let raw = "\u{1b}[1mspicetify v2.46.7\u{1b}[0m\r\n\
+                   \u{1b}[96m-\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[96m\\\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[96m|\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[32m success \u{1b}[0m Refreshed custom apps\n";
+        assert_eq!(
+            clean_spicetify_output(raw),
+            "spicetify v2.46.7\nRefreshing custom apps\n success  Refreshed custom apps"
+        );
+        assert_eq!(clean_spicetify_output(""), "");
+        assert_eq!(
+            clean_spicetify_output("error You haven't backed up."),
+            "error You haven't backed up."
+        );
     }
 
     #[test]

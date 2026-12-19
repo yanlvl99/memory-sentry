@@ -15,7 +15,8 @@ mod Api;
 mod Monitor;
 
 pub use Setup::{
-    check_supported_os, configure_install, pre_uninstall, restore_limits_command, swap_server,
+    check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
+    restore_limits_command, swap_server,
 };
 
 pub(crate) use Store::*;
