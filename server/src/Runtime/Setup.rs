@@ -431,14 +431,6 @@ fn unregister_spicetify() -> Result<(), String> {
     Ok(())
 }
 
-fn read_legacy_node_backup() -> bool {
-    if let Ok(dir) = install_dir() {
-        dir.join("working-set-backup.json").exists()
-    } else {
-        false
-    }
-}
-
 // Legacy Node limits restore through the old helper before this server acts.
 fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> {
     let helper = legacy.join("helper.js");
@@ -631,47 +623,96 @@ fn cleanup_legacy_startup() {
     }
 }
 
+/// Exact helper path as a whole argument; a mention is not identity.
+fn command_line_runs_helper(command_line: &str, helper: &Path) -> bool {
+    let expected = helper.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    let mut token = String::new();
+    let mut quoted = false;
+    let mut chars = command_line.chars().peekable();
+    let mut tokens = Vec::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\\' if chars.peek() == Some(&'"') => token.push(chars.next().unwrap()),
+            ch if ch.is_whitespace() && !quoted => {
+                if !token.is_empty() {
+                    tokens.push(std::mem::take(&mut token));
+                }
+            }
+            ch => token.push(ch),
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+        .iter()
+        .any(|token| token.replace('/', "\\").to_ascii_lowercase() == expected)
+}
+
 fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
     let helper = base.join("helper.js");
     if !helper.exists() {
         return Ok(());
     }
-    let safe_path = helper.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$target = '{}'; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains($target) -and $_.CommandLine.Contains('helper.js') }} | ForEach-Object {{ Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }}; exit 0",
-        safe_path
-    );
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Could not stop the legacy Memory Sentry Node process: {e}"))?;
-    if !output.success() {
-        return Err("Could not stop the legacy Memory Sentry Node process safely; recovery files were preserved.".to_string());
+    // Unreadable Node processes block deletion: identity must be confirmed.
+    let discovery = memleash::find_by_name("node.exe")
+        .map_err(|error| format!("Could not enumerate Node processes; recovery files were preserved: {error}"))?;
+    if discovery.skipped > 0 {
+        return Err(format!(
+            "{} Node process(es) could not be read; recovery files were preserved.",
+            discovery.skipped
+        ));
+    }
+    for process in discovery.processes {
+        let command_line = match memleash::command_line(process.id) {
+            Ok(command_line) => command_line,
+            Err(memleash::Error::ProcessGone { .. } | memleash::Error::PidReused { .. }) => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Could not read Node PID {} command line; recovery files were preserved: {error}",
+                    process.id.pid
+                ));
+            }
+        };
+        if !command_line_runs_helper(&command_line, &helper) {
+            continue;
+        }
+        if !memleash::terminate(process.id, 1, Duration::from_secs(3)).map_err(|error| {
+            format!("Could not stop legacy helper PID {}; recovery files were preserved: {error}", process.id.pid)
+        })? {
+            return Err(format!(
+                "Legacy helper PID {} did not exit; recovery files were preserved.",
+                process.id.pid
+            ));
+        }
     }
     Ok(())
 }
 
 fn cleanup_legacy_node_files(base: &Path) -> Result<(), String> {
     stop_legacy_node_helper(base)?;
-    let _ = fs::remove_file(base.join("helper.js"));
-    let _ = fs::remove_file(base.join("working-set-backup.json"));
-    let _ = fs::remove_dir_all(base.join("node_modules"));
+    for path in [base.join("helper.js"), base.join("working-set-backup.json")] {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Could not delete {}: {error}", path.display()));
+            }
+        }
+    }
+    match fs::remove_dir_all(base.join("node_modules")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not delete legacy node_modules: {error}")),
+    }
     cleanup_legacy_startup();
     Ok(())
 }
 
 pub fn restore_limits_command() -> Result<(), String> {
     let base = data_dir()?;
-    if read_legacy_node_backup() {
+    if install_dir().is_ok_and(|dir| dir.join("working-set-backup.json").exists()) {
         return Err("This installation still has the legacy Node recovery format. Use its installed Node helper to restore limits before changing versions.".to_string());
     }
     let backup_path = base.join("working-set-backup.tsv");
@@ -713,6 +754,23 @@ mod tests {
         let expected = format!("const MSS_TOKEN = '{}';", TOKEN);
         assert!(updated.contains(&expected));
         assert_eq!(updated.matches(TOKEN).count(), 1);
+    }
+
+    #[test]
+    fn helper_identity_needs_the_exact_argument() {
+        let helper = Path::new(r"C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js");
+        assert!(command_line_runs_helper(
+            r#""C:\Program Files\nodejs\node.exe" "C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js""#,
+            helper
+        ));
+        assert!(!command_line_runs_helper(
+            r#"node.exe --eval "require('C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js')""#,
+            helper
+        ));
+        assert!(!command_line_runs_helper(
+            r#"node.exe C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js.bak"#,
+            helper
+        ));
     }
 
     #[test]
