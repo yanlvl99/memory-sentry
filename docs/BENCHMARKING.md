@@ -8,7 +8,7 @@ The aim is to determine whether lower resident memory is worth any extra interac
 2. Record whether the dashboard is enabled, the selected triggers and background delay, any manual role/tag limits, and whether the automatic update check is on. Enable **Debug mode** to capture per-process CPU estimates and applied limits.
 3. Minimize Spotify for the selected delay plus at least 60 seconds, then restore it to the foreground. Measure from window focus until the first successful click/keyboard action. Record whether playback continued, whether the UI reloaded, whether the same page/view and state returned, and whether a temporary black screen appeared during restore. Repeat five times on each test PC.
 4. Repeat with another workload and again after a fresh Spotify start. Do not change code or settings between comparable samples.
-5. Compare the medians from step 3 across runs. Record any manual trim separately: it frees resident pages only and applies no cap, so it is not comparable to a capped episode.
+5. Compare the medians from step 3 across runs. Record any manual trim separately: it trims resident pages only and applies no cap, so it is not comparable to a capped episode.
 
 ## Interpreting metrics
 

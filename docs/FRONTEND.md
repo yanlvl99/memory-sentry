@@ -24,7 +24,7 @@ dashboard does not understand, or an unknown role/window state/pressure/event le
 "versions do not match" screen instead. Malformed or out-of-range values
 are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy
 range). Unknown fields are ignored. Requests time out after 5 s. The sample payloads in
-`contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognised
+`contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognized
 `helper.architecture` decodes as `unknown`, and the update download falls back to the release page
 instead of offering a wrong-architecture installer.
 
