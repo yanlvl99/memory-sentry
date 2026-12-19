@@ -57,11 +57,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px 16px;
-  padding: 24px 0 16px;
+  padding: 16px 0 8px;
 }
-.mss-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mss-brand-mark { flex: none; }
 .mss-icon { flex: none; }
 .mss-icon-btn {
@@ -77,8 +76,6 @@
   color: #ffffff;
   background: color-mix(in srgb, #ffffff 10%, transparent);
 }
-.mss-title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em; }
-.mss-subtitle { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
 .mss-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .mss-status {
   display: inline-flex;
@@ -175,10 +172,9 @@
   flex: none;
 }
 .mss-update-bar .mss-link-btn { margin-left: auto; }
-.mss-update { max-width: 640px; padding: 32px 0 8px; }
+.mss-update { max-width: 640px; padding: 24px 0 8px; }
 .mss-update .mss-h3 { margin-top: 32px; }
 .mss-update-head { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
-.mss-update-head .mss-brand-mark { width: 48px; height: 48px; }
 .mss-update-notes { margin: 0; padding-left: 20px; line-height: 24px; overflow-wrap: anywhere; }
 .mss-update .mss-actions { margin-top: 24px; }
 
@@ -764,12 +760,11 @@
   /* pt-BR labels are longer; icons go so all four tabs fit without scroll. */
   .mss-tab .mss-icon { display: none; }
   .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
-  .mss-brand { gap: 8px; }
-  .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
-  .mss-subtitle { margin-top: 0; }
-  .mss-title { font-size: 20px; line-height: 28px; }
-  .mss-summary { padding: 24px 0 16px; }
+    .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
+      .mss-summary { padding: 24px 0 16px; }
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-update { padding-top: 24px; }
 }
+
+.mss-about-head { display: flex; align-items: center; gap: 12px; }

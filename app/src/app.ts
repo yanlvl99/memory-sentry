@@ -782,13 +782,8 @@ export function App(): ReactElement {
               style: { left: `${menu.x}px`, top: `${menu.y}px` },
               onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
             },
-            menu.target
-              ? h("div", { className: "mss-menu-head mss-num" }, `PID ${menu.target.pid}`)
-              : null,
-            menu.target
-              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
-                  onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, t.copyPid)
-              : null,
+            h("div", { className: "mss-menu-head" },
+              menu.target?.subLabel ?? roleLabel(menu.role)),
             !status.legacyServer && menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
@@ -797,6 +792,10 @@ export function App(): ReactElement {
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
                   fmt(t.trimAllRole, { role: roleLabel(menu.role) }))
+              : null,
+            menu.target
+              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
+                  onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
               : null,
           ),
         )
@@ -815,27 +814,6 @@ export function App(): ReactElement {
           },
         })
       : null,
-  );
-}
-
-function Icon(props: { path: string; size?: number }): ReactElement {
-  const size = props.size ?? 16;
-  return h(
-    "svg",
-    {
-      className: "mss-icon",
-      width: size,
-      height: size,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: 1.8,
-      strokeLinecap: "round",
-      strokeLinejoin: "round",
-      "aria-hidden": "true",
-      focusable: "false",
-    },
-    h("path", { d: props.path }),
   );
 }
 
@@ -972,10 +950,10 @@ function Switch(props: {
   );
 }
 
-const NAV: { screen: Screen; label: () => string; icon: string }[] = [
-  { screen: "overview", label: () => t.navOverview, icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
-  { screen: "settings", label: () => t.navSettings, icon: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6" },
-  { screen: "diagnostics", label: () => t.navDiagnostics, icon: "M3 12h4l2.5-6 4 12L16 12h5" },
+const NAV: { screen: Screen; label: () => string }[] = [
+  { screen: "overview", label: () => t.navOverview },
+  { screen: "settings", label: () => t.navSettings },
+  { screen: "diagnostics", label: () => t.navDiagnostics },
 ];
 
 function Header(props: {
@@ -998,19 +976,6 @@ function Header(props: {
     h(
       "header",
       { className: "mss-header" },
-      h(
-        "div",
-        { className: "mss-brand" },
-        h(BrandMark, null),
-        h(
-          "div",
-          null,
-          h("h1", { className: "mss-title" }, t.title),
-          props.version
-            ? h("div", { className: "mss-subtitle mss-num" }, `v${props.version}`)
-            : null,
-        ),
-      ),
       h(
         "div",
         { className: "mss-header-actions" },
@@ -1046,7 +1011,7 @@ function Header(props: {
         const items = [
           ...NAV,
           ...(props.updateAvailable
-            ? [{ screen: "update" as Screen, label: () => t.updateAvailable, icon: "M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" }]
+            ? [{ screen: "update" as Screen, label: () => t.updateAvailable }]
             : []),
         ];
         const select = (index: number): void => {
@@ -1075,7 +1040,6 @@ function Header(props: {
                 else if (event.key === "End") { event.preventDefault(); select(items.length - 1); }
               },
             },
-            h(Icon, { path: item.icon }),
             item.label(),
             item.screen === "update"
               ? h("span", { className: "mss-tab-dot", "aria-hidden": "true" })
@@ -1102,7 +1066,6 @@ function UpdateScreen(props: {
     h(
       "div",
       { className: "mss-update-head" },
-      h(BrandMark, null),
       h(
         "div",
         null,
@@ -1153,7 +1116,6 @@ function UpdateScreen(props: {
           rel: "noopener noreferrer",
           "aria-label": extLabel(t.viewRelease),
         },
-        h(GitHubIcon, null),
         t.viewRelease,
       ),
       h("button", { type: "button", className: "mss-btn", onClick: props.onLater }, t.updateLater),
@@ -1181,12 +1143,13 @@ function About(props: {
   return h(
     "section",
     { className: "mss-section", "aria-labelledby": "mss-about-title" },
-    h("h2", { id: "mss-about-title", className: "mss-h2" }, t.about),
+    h("div", { className: "mss-about-head" }, h(BrandMark, null),
+      h("h2", { id: "mss-about-title", className: "mss-h2" }, t.title)),
     h(
       "div",
       { className: "mss-about" },
       row(t.currentVersion, `v${props.version}`),
-      row(t.latestVersion, props.update ? `v${props.update.version}` : "—"),
+      props.update ? row(t.latestVersion, `v${props.update.version}`) : null,
       row(
         t.updates,
         props.update
@@ -1235,7 +1198,6 @@ function About(props: {
             rel: "noopener noreferrer",
             "aria-label": extLabel(t.github),
           },
-          h(GitHubIcon, null),
           "yanlvl99/memory-sentry",
         ),
       ),
@@ -1250,7 +1212,6 @@ function About(props: {
             rel: "noopener noreferrer",
             "aria-label": extLabel(`${t.contact}: ${t.issues}`),
           },
-          h(GitHubIcon, null),
           t.issues,
         ),
       ),
