@@ -151,9 +151,7 @@ pub fn run_monitor() -> Result<(), String> {
     for record in load_backup_file(&state.backup_path) {
         state.active_caps.insert(record.pid, record);
     }
-    startup_recovery_with(&mut state, now_ms(), |state| {
-        restore_all(state, "recovery at startup")
-    });
+    startup_recovery(&mut state, now_ms());
     let pid_file = base.join("helper.pid");
     let _ = fs::write(&pid_file, std::process::id().to_string());
 
@@ -205,14 +203,7 @@ pub fn run_monitor() -> Result<(), String> {
                 Ok(s) => s,
                 Err(_) => return Err("State lock poisoned".to_string()),
             };
-            monitor_pass_with(
-                &mut s,
-                now_ms(),
-                memleash::foreground_pid,
-                observe_window_state,
-                refresh_memory,
-                maybe_episode_optimize,
-            )
+            monitor_pass(&mut s, now_ms())
         };
         if should_shutdown {
             break;
@@ -221,25 +212,21 @@ pub fn run_monitor() -> Result<(), String> {
     }
 
     let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-    shutdown_recovery_with(&mut s, |state| restore_all(state, "server shutdown"));
+    shutdown_recovery(&mut s);
     let _ = fs::remove_file(&pid_file);
     Ok(())
 }
 
-/// Startup recovery over the restore seam: records a previous run left
-/// are released before the API starts, and a failure is queued for the
-/// retry queue — the policy has no bookkeeping for those records, so it
-/// would never emit this release itself. The selective retry releases
-/// only records no episode desires.
-pub(crate) fn startup_recovery_with(
-    state: &mut AppState,
-    now: u64,
-    restore: impl FnOnce(&mut AppState) -> (usize, usize),
-) {
+/// Startup recovery: records a previous run left are released before
+/// the API starts, and a failure is queued for the retry queue — the
+/// policy has no bookkeeping for those records, so it would never emit
+/// this release itself. The selective retry releases only records no
+/// episode desires.
+pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
     if state.active_caps.is_empty() {
         return;
     }
-    let result = restore(state);
+    let result = restore_all(state, "recovery at startup");
     if result.1 > 0 {
         queue_retry(state, episode::Action::ReleaseAll, now);
     }
@@ -253,12 +240,9 @@ pub(crate) fn startup_recovery_with(
     );
 }
 
-/// Final restore after the monitor loop exits, over the same seam.
-pub(crate) fn shutdown_recovery_with(
-    state: &mut AppState,
-    restore: impl FnOnce(&mut AppState) -> (usize, usize),
-) {
-    let result = restore(state);
+/// Final restore after the monitor loop exits.
+pub(crate) fn shutdown_recovery(state: &mut AppState) {
+    let result = restore_all(state, "server shutdown");
     log_event(
         state,
         format!(
@@ -287,24 +271,15 @@ pub(crate) fn apply_snapshot_result(
     }
 }
 
-/// One monitor-loop pass over its seams: observe the window, record any
-/// transition before the episode pass reads it, refresh memory on its
-/// cadence, run the episode pass, and report whether shutdown was
-/// requested. The seams keep the wiring itself testable; production
-/// passes the live foreground/window/memory/episode functions.
-pub(crate) fn monitor_pass_with(
-    state: &mut AppState,
-    now: u64,
-    foreground_pid: impl FnOnce() -> Option<u32>,
-    observe: impl FnOnce(&mut AppState, bool) -> (episode::WindowState, &'static str, String),
-    refresh: impl FnOnce(&mut AppState, u64),
-    optimize: impl FnOnce(&mut AppState, u64),
-) -> bool {
+/// One monitor-loop pass: observe the window, record any transition
+/// before the episode pass reads it, refresh memory on its cadence, run
+/// the episode pass, and report whether shutdown was requested.
+pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     let is_foreground = spotify_process_is_foreground(
-        foreground_pid(),
+        memleash::foreground_pid(),
         state.snapshot.processes.iter().map(|process| process.pid),
     );
-    let (current_window_state, label, reason) = observe(state, is_foreground);
+    let (current_window_state, label, reason) = observe_window_state(state, is_foreground);
     if current_window_state != state.window_state || label != state.window_state_label {
         let message = format!("Spotify window state: {label} ({reason})");
         state.window_state = current_window_state;
@@ -321,9 +296,9 @@ pub(crate) fn monitor_pass_with(
         MEMORY_SAMPLE_INTERVAL_MS
     };
     if now.saturating_sub(state.last_memory_sample_at_ms) >= memory_interval {
-        refresh(state, now);
+        refresh_memory(state, now);
     }
-    optimize(state, now);
+    maybe_episode_optimize(state, now, memory_pressure());
     state.shutdown_requested
 }
 
@@ -678,7 +653,7 @@ pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> Mem
     }
 }
 
-fn memory_pressure() -> MemoryPressure {
+pub(crate) fn memory_pressure() -> MemoryPressure {
     use std::sync::OnceLock;
     static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
     // The notification handles live for the process; re-creating them per pass would churn handles
@@ -907,25 +882,7 @@ pub(crate) fn retry_decision(
 /// failed trim/cap/release is queued here and re-judged by `retry_decision`
 /// when due, so a retry can never cap the foreground, active audio, or a
 /// value the policy no longer desires, nor release a cap it now desires.
-pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64) {
-    let pressure = memory_pressure();
-    maybe_episode_optimize_with(state, now, pressure, execute_action)
-}
-
-/// Seam over pressure and action execution so the pass itself is testable:
-/// this pass's actions run before due retries, a failed action is queued,
-/// and a triggered pass on a stale snapshot only releases known active
-/// audio instead of feeding the policy the stale tree.
-pub(crate) fn maybe_episode_optimize_with(
-    state: &mut AppState,
-    now: u64,
-    pressure: MemoryPressure,
-    mut execute: impl FnMut(
-        &mut AppState,
-        episode::Action,
-        &[(windows::ProcessRow, ProcessRole)],
-    ) -> Result<(), String>,
-) {
+pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: MemoryPressure) {
     // A successful shutdown already released everything and the monitor
     // loop is about to exit (its final restore still runs): no pass may
     // re-cap in between, whatever the window or pressure does meanwhile.
@@ -1010,7 +967,7 @@ pub(crate) fn maybe_episode_optimize_with(
 
     let mut applied = 0usize;
     let mut failures = Vec::new();
-    let mut run = |state: &mut AppState, action: episode::Action| match execute(state, action, &targets) {
+    let mut run = |state: &mut AppState, action: episode::Action| match execute_action(state, action, &targets) {
         Ok(()) => applied += 1,
         Err(error) => {
             failures.push(format!("{action:?}: {error}"));
@@ -1050,6 +1007,33 @@ pub(crate) fn maybe_episode_optimize_with(
     }
 }
 
+/// The classified window as an episode trigger state. Hidden to the
+/// tray is its own trigger state, not minimized. The string label lives
+/// only at the API/log edge.
+pub(crate) fn episode_window_state(
+    classified: memleash::WindowState,
+) -> (episode::WindowState, &'static str, &'static str) {
+    match classified {
+        memleash::WindowState::Foreground => {
+            (episode::WindowState::Foreground, "foreground", "foreground-window")
+        }
+        memleash::WindowState::BackgroundVisible => (
+            episode::WindowState::VisibleBackground,
+            "background-visible",
+            "visible-window",
+        ),
+        memleash::WindowState::Minimized => {
+            (episode::WindowState::Minimized, "minimized", "iconic-window")
+        }
+        memleash::WindowState::Hidden => (episode::WindowState::Tray, "hidden", "window-off-screen"),
+        memleash::WindowState::NotFound => (
+            episode::WindowState::Unknown,
+            "window-not-found",
+            "no-titled-window",
+        ),
+    }
+}
+
 /// Reads the live window list and records which window represents Spotify now.
 /// Detection no longer depends on a remembered handle: the window manager is asked
 /// on every pass, so hiding to the tray, a destroyed window and a recreated one are
@@ -1057,23 +1041,6 @@ pub(crate) fn maybe_episode_optimize_with(
 pub(crate) fn observe_window_state(
     state: &mut AppState,
     is_foreground: bool,
-) -> (episode::WindowState, &'static str, String) {
-    observe_window_state_with(state, is_foreground, |pids, main_pids, filter| {
-        memleash::window_state(pids, main_pids, |window| filter(window))
-    })
-}
-
-/// Seam over the live window enumeration so the wiring is testable: which
-/// PIDs count as principal, which candidates survive the area floor, and
-/// how the classified state maps to the episode trigger state.
-pub(crate) fn observe_window_state_with(
-    state: &mut AppState,
-    is_foreground: bool,
-    classify: impl FnOnce(
-        &[u32],
-        &[u32],
-        &dyn Fn(&memleash::WindowCandidate) -> bool,
-    ) -> (memleash::WindowState, Option<memleash::WindowCandidate>),
 ) -> (episode::WindowState, &'static str, String) {
     let pids: Vec<u32> = state.snapshot.processes.iter().map(|p| p.pid).collect();
     if pids.is_empty() {
@@ -1098,27 +1065,9 @@ pub(crate) fn observe_window_state_with(
         .filter(|process| process.is_main)
         .map(|process| process.pid)
         .collect();
-    let (classified, chosen) = classify(&pids, &main_pids, &|window| window.area >= 256);
-    // The string label lives only at the API/log edge.
-    let (window, label, rule) = match classified {
-        memleash::WindowState::Foreground => {
-            (episode::WindowState::Foreground, "foreground", "foreground-window")
-        }
-        memleash::WindowState::BackgroundVisible => (
-            episode::WindowState::VisibleBackground,
-            "background-visible",
-            "visible-window",
-        ),
-        memleash::WindowState::Minimized => {
-            (episode::WindowState::Minimized, "minimized", "iconic-window")
-        }
-        memleash::WindowState::Hidden => (episode::WindowState::Tray, "hidden", "window-off-screen"),
-        memleash::WindowState::NotFound => (
-            episode::WindowState::Unknown,
-            "window-not-found",
-            "no-titled-window",
-        ),
-    };
+    let (classified, chosen) =
+        memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
+    let (window, label, rule) = episode_window_state(classified);
     let reason = match &chosen {
         Some(window) => format!(
             "{rule} pid={} onScreen={} iconic={} foreground={is_foreground}",

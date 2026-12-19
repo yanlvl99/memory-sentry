@@ -416,7 +416,7 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
     }
     // Reconcile now; the pass itself only caps while a trigger holds, so a
     // foreground process is never capped from here.
-    maybe_episode_optimize(state, now_ms());
+    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
@@ -432,7 +432,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     }
     // Reconcile now: back to the automatic floor, or released where no cap
     // applies; the pass only acts while a trigger holds.
-    maybe_episode_optimize(state, now_ms());
+    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
@@ -497,7 +497,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
             );
         }
     }
-    maybe_episode_optimize(state, now_ms());
+    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
@@ -580,7 +580,7 @@ pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
     // Act now rather than waiting for the next poll, so the ceiling lifts
     // the moment focus returns. The restore inside is throttled and
     // idempotent, so a burst of events is harmless.
-    maybe_episode_optimize(state, now);
+    maybe_episode_optimize(state, now, memory_pressure());
 }
 
 pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {

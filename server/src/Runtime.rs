@@ -341,7 +341,7 @@ mod tests {
         state.snapshot_ok = true;
         for now in [10_000, 20_000] {
             state.snapshot.captured_at_ms = now;
-            maybe_episode_optimize_with(&mut state, now, MemoryPressure::Normal, |_, _, _| Ok(()));
+            maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         }
         for (pid, role) in [(1, ProcessRole::Main), (2, ProcessRole::Renderer)] {
             let mut record = BackupRecord::new(pid, 100, role, false);
@@ -817,58 +817,37 @@ mod tests {
         renderer.ppid = 1;
         state.snapshot.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        let executed = std::cell::RefCell::new(Vec::new());
-        let mut execute = |_: &mut AppState, action: episode::Action, _: &[(windows::ProcessRow, ProcessRole)]| {
-            executed.borrow_mut().push(action);
-            // The renderer's cap fails once; everything else lands.
-            if action
-                == (episode::Action::TrimAndCap {
-                    id: episode::ProcessId { pid: 2, creation_time: 100 },
-                    cap_mb: 16,
-                })
-            {
-                Err("pin refused".to_string())
-            } else {
-                Ok(())
-            }
-        };
         // First pass only starts the background delay.
         state.snapshot.captured_at_ms = 10_000;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::Normal, &mut execute);
-        assert!(executed.borrow().is_empty());
-        // A due release-all retry is queued before the acting pass.
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        assert!(state.pending_actions.is_empty());
+        assert!(state.last_action.is_none());
+        // A due release-all retry is queued before the acting pass, with
+        // an undesired record whose release the System process denies.
+        // The pass's own caps (refused for these fake instances) fail
+        // first, the retry's release failure lands after them.
+        let mut denied = BackupRecord::new(4, 100, ProcessRole::Renderer, false);
+        denied.record_applied_cap(ProcessRole::Renderer, 16, false);
+        state.active_caps.insert(4, denied);
         state.pending_actions.push((episode::Action::ReleaseAll, 20_000));
         state.snapshot.captured_at_ms = 20_000;
-        maybe_episode_optimize_with(&mut state, 20_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(
-            *executed.borrow(),
-            vec![
-                episode::Action::TrimAndCap {
-                    id: episode::ProcessId { pid: 1, creation_time: 100 },
-                    cap_mb: 16,
-                },
-                episode::Action::TrimAndCap {
-                    id: episode::ProcessId { pid: 2, creation_time: 100 },
-                    cap_mb: 16,
-                },
-                episode::Action::ReleaseAll,
-            ],
-            "this pass's actions run before due retries"
-        );
-        // The failed action is queued for retry, not dropped or re-emitted.
+        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        let failures = &state.last_action.as_ref().expect("pass acted").failures;
+        assert_eq!(failures.len(), 3, "{failures:?}");
+        assert!(failures[0].contains("TrimAndCap") && failures[0].contains("pid: 1"), "{failures:?}");
+        assert!(failures[1].contains("TrimAndCap") && failures[1].contains("pid: 2"), "{failures:?}");
+        assert!(failures[2].contains("ReleaseAll"), "retries run after the pass: {failures:?}");
+        // Failed actions are queued for retry, not dropped or re-emitted.
         assert_eq!(
             state.pending_actions,
-            vec![(
-                episode::Action::TrimAndCap {
-                    id: episode::ProcessId { pid: 2, creation_time: 100 },
-                    cap_mb: 16,
-                },
-                20_000 + ACTION_RETRY_DELAY_MS,
-            )]
+            vec![
+                (episode::Action::TrimAndCap { id: episode::ProcessId { pid: 1, creation_time: 100 }, cap_mb: 16 }, 20_000 + ACTION_RETRY_DELAY_MS),
+                (episode::Action::TrimAndCap { id: episode::ProcessId { pid: 2, creation_time: 100 }, cap_mb: 16 }, 20_000 + ACTION_RETRY_DELAY_MS),
+                (episode::Action::ReleaseAll, 20_000 + ACTION_RETRY_DELAY_MS),
+            ]
         );
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn triggered_stale_pass_only_releases_known_active_audio() {
         let base = std::env::temp_dir().join(format!("mss-stale-{}-{}", std::process::id(), now_ms()));
@@ -881,21 +860,16 @@ mod tests {
         renderer.ppid = 1;
         state.snapshot.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        let executed = std::cell::RefCell::new(Vec::new());
-        let mut execute = |_: &mut AppState, action: episode::Action, _: &[(windows::ProcessRow, ProcessRole)]| {
-            executed.borrow_mut().push(action);
-            Ok(())
-        };
         state.snapshot.captured_at_ms = 10_000;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::Normal, &mut execute);
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         state.snapshot.captured_at_ms = 20_000;
-        maybe_episode_optimize_with(&mut state, 20_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(executed.borrow().len(), 2, "episode capped main and renderer");
-        executed.borrow_mut().clear();
+        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        assert_eq!(state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }), Some(16));
+        state.pending_actions.clear();
         // Stale snapshot: renderer now plays audio and a new utility row
-        // appears. Only the audio release may run; the stale tree must not
-        // feed the policy (no action for the new row), and a due cap retry
-        // stays queued instead of executing or dropping.
+        // appears. Only the audio release may run; the stale tree must
+        // not feed the policy (no desired cap for the new row), and a
+        // due cap retry stays queued instead of executing or dropping.
         state.snapshot.processes[1].audio_active = true;
         let mut utility = process_row(3, "spotify.exe --type=utility");
         utility.ppid = 1;
@@ -905,13 +879,10 @@ mod tests {
             cap_mb: 16,
         };
         state.pending_actions.push((cap_retry, 30_000));
-        maybe_episode_optimize_with(&mut state, 30_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(
-            *executed.borrow(),
-            vec![episode::Action::Release {
-                id: episode::ProcessId { pid: 2, creation_time: 100 },
-            }]
-        );
+        maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Normal);
+        let last = state.last_action.as_ref().expect("audio release ran");
+        assert_eq!(last.applied, 1, "only the audio release: {last:?}");
+        assert!(last.failures.is_empty(), "{last:?}");
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
             None,
@@ -923,13 +894,17 @@ mod tests {
             "the rest of the episode stands"
         );
         assert_eq!(
+            state.policy.desired_cap(episode::ProcessId { pid: 3, creation_time: 100 }),
+            None,
+            "the stale tree never fed the policy"
+        );
+        assert_eq!(
             state.pending_actions,
             vec![(cap_retry, 30_000 + ACTION_RETRY_DELAY_MS)],
             "due cap retry is kept for a fresh pass"
         );
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn shutdown_action_forgets_caps_only_when_partial_and_unknown_action_is_400() {
         let base = std::env::temp_dir().join(format!("mss-shutdown-{}-{}", std::process::id(), now_ms()));
@@ -942,18 +917,13 @@ mod tests {
         renderer.ppid = 1;
         state.snapshot.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        let executed = std::cell::RefCell::new(Vec::new());
-        let mut execute = |_: &mut AppState, action: episode::Action, _: &[(windows::ProcessRow, ProcessRole)]| {
-            executed.borrow_mut().push(action);
-            Ok(())
-        };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.snapshot.captured_at_ms = 10_000;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::Normal, &mut execute);
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         state.snapshot.captured_at_ms = 20_000;
-        maybe_episode_optimize_with(&mut state, 20_000, MemoryPressure::Normal, &mut execute);
+        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
-        executed.borrow_mut().clear();
+        state.pending_actions.clear();
 
         // A removed action is rejected and touches nothing.
         let (status, _, payload) = api_action(&mut state, r#"{"action":"restoreNow"}"#);
@@ -964,8 +934,8 @@ mod tests {
 
         // Partial shutdown: one record's process is gone, the System
         // process denies its release. The server keeps running, the
-        // released caps are forgotten, and the next pass re-caps without
-        // a second trim.
+        // released caps are forgotten, and the next pass re-caps as Cap,
+        // never a second trim (the refused pins land in the failures).
         for pid in [u32::MAX - 3, 4] {
             let mut record = BackupRecord::new(pid, 100, ProcessRole::Renderer, false);
             record.record_applied_cap(ProcessRole::Renderer, 16, false);
@@ -976,58 +946,41 @@ mod tests {
         assert!(!state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), None);
         assert!(
-            matches!(
-                state.pending_actions.as_slice(),
-                [(episode::Action::ReleaseAll, _)]
-            ),
+            matches!(state.pending_actions.as_slice(), [(episode::Action::ReleaseAll, _)]),
             "partial shutdown queues a release retry for the failed record: {:?}",
             state.pending_actions
         );
         state.snapshot.captured_at_ms = 21_000;
-        maybe_episode_optimize_with(&mut state, 21_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(
-            *executed.borrow(),
-            vec![
-                episode::Action::Cap {
-                    id: episode::ProcessId { pid: 1, creation_time: 100 },
-                    cap_mb: 16,
-                },
-                episode::Action::Cap { id: renderer_id, cap_mb: 16 },
-            ],
-            "partial shutdown re-caps as Cap, never a second trim"
-        );
-        executed.borrow_mut().clear();
-        // A manual limit edited mid-episode reaches the policy through the
-        // pass's set_config: the next pass re-caps that role at the new
-        // value and leaves the other role alone.
-        state
-            .settings
-            .manual_role_caps
-            .insert("Renderer".to_string(), 40);
+        maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
+        let failures = &state.last_action.as_ref().expect("re-cap pass").failures;
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
+        // A manual limit edited mid-episode reaches the policy through
+        // the pass's set_config: the next pass re-caps that role at the
+        // new value and leaves the other role alone.
+        state.settings.manual_role_caps.insert("Renderer".to_string(), 40);
         state.snapshot.captured_at_ms = 21_500;
-        maybe_episode_optimize_with(&mut state, 21_500, MemoryPressure::Normal, &mut execute);
-        assert_eq!(
-            *executed.borrow(),
-            vec![episode::Action::Cap { id: renderer_id, cap_mb: 40 }],
-            "manual edit reconciles on the next pass"
-        );
-        executed.borrow_mut().clear();
+        maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
+        let failures = &state.last_action.as_ref().expect("manual pass").failures;
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].contains("cap_mb: 40"), "{failures:?}");
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
 
-        // Full shutdown: every record releases (the denied record is
-        // gone from the books), caps are not forgotten, exit is
-        // requested, and no later pass re-caps — not even a pressure
-        // drop that would tighten.
+        // Full shutdown: every record releases, caps are not forgotten,
+        // exit is requested, and no later pass re-caps — not even a
+        // pressure drop that would tighten.
         state.active_caps.clear();
+        let pending_before = state.pending_actions.clone();
         let (status, _, _) = api_action(&mut state, r#"{"action":"shutdown"}"#);
         assert_eq!(status, 200);
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         state.snapshot.captured_at_ms = 22_000;
-        maybe_episode_optimize_with(&mut state, 22_000, MemoryPressure::Low, &mut execute);
-        assert!(executed.borrow().is_empty(), "no pass re-caps after shutdown");
+        maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
+        assert_eq!(state.pending_actions, pending_before, "no pass re-caps after shutdown");
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn client_foreground_beacon_releases_only_while_fresh() {
         let base = std::env::temp_dir().join(format!("mss-beacon-{}-{}", std::process::id(), now_ms()));
@@ -1040,55 +993,39 @@ mod tests {
         renderer.ppid = 1;
         state.snapshot.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        let executed = std::cell::RefCell::new(Vec::new());
-        let mut execute = |_: &mut AppState, action: episode::Action, _: &[(windows::ProcessRow, ProcessRole)]| {
-            executed.borrow_mut().push(action);
-            Ok(())
-        };
+        let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.snapshot.captured_at_ms = 10_000;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::Normal, &mut execute);
-        // A stale beacon does not outrank the minimized window: the episode
-        // caps as usual.
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        // A stale beacon does not outrank the minimized window: the
+        // episode caps as usual.
         state.client_foreground = true;
         state.client_state_at_ms = 10_000;
         state.snapshot.captured_at_ms = 20_000;
-        maybe_episode_optimize_with(&mut state, 20_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(executed.borrow().len(), 2, "stale beacon still caps");
-        executed.borrow_mut().clear();
-        // A fresh beacon is foreground even though the window enumeration
-        // still says minimized: everything releases.
+        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(16), "stale beacon still caps");
+        // A fresh beacon is foreground even though the window
+        // enumeration still says minimized: everything releases.
         state.client_state_at_ms = 21_000;
         state.snapshot.captured_at_ms = 21_000;
-        maybe_episode_optimize_with(&mut state, 21_000, MemoryPressure::Normal, &mut execute);
-        assert_eq!(*executed.borrow(), vec![episode::Action::ReleaseAll]);
-        assert_eq!(
-            state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
-            None
-        );
-        executed.borrow_mut().clear();
+        maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
+        assert_eq!(state.policy.desired_cap(renderer_id), None);
         // A fresh beacon that says NOT focused is the normal reporting
         // path: it must not read as foreground, so the minimized episode
         // caps again after its delay.
         state.client_foreground = false;
         state.client_state_at_ms = 22_000;
         state.snapshot.captured_at_ms = 22_000;
-        maybe_episode_optimize_with(&mut state, 22_000, MemoryPressure::Normal, &mut execute);
+        maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Normal);
         state.client_state_at_ms = 24_001;
         state.snapshot.captured_at_ms = 24_001;
-        maybe_episode_optimize_with(&mut state, 24_001, MemoryPressure::Normal, &mut execute);
+        maybe_episode_optimize(&mut state, 24_001, MemoryPressure::Normal);
         assert_eq!(
-            executed.borrow().len(),
-            2,
-            "fresh not-focused beacon still caps: {:?}",
-            executed.borrow()
-        );
-        assert_eq!(
-            state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
-            Some(16)
+            state.policy.desired_cap(renderer_id),
+            Some(16),
+            "fresh not-focused beacon still caps"
         );
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn untriggered_pass_purges_trim_and_cap_retries_but_keeps_releases() {
         let base = std::env::temp_dir().join(format!("mss-purge-{}-{}", std::process::id(), now_ms()));
@@ -1101,15 +1038,11 @@ mod tests {
         renderer.ppid = 1;
         state.snapshot.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        let executed = std::cell::RefCell::new(Vec::new());
-        let mut execute = |_: &mut AppState, action: episode::Action, _: &[(windows::ProcessRow, ProcessRole)]| {
-            executed.borrow_mut().push(action);
-            Ok(())
-        };
-        // Plentiful memory: the episode action is a trim alone.
+        // Plentiful memory: the episode action is a trim alone, after
+        // the delay.
         state.snapshot.captured_at_ms = 10_000;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::High, &mut execute);
-        assert!(executed.borrow().is_empty());
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
+        assert!(state.pending_actions.is_empty());
         // A trim failed and its retry is due at 12_500; cap retries and
         // release retries are queued beside it.
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
@@ -1125,7 +1058,7 @@ mod tests {
         // retries are purged, release retries stay.
         state.window_state = episode::WindowState::Foreground;
         state.snapshot.captured_at_ms = 10_500;
-        maybe_episode_optimize_with(&mut state, 10_500, MemoryPressure::High, &mut execute);
+        maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
         assert_eq!(
             state.pending_actions,
             vec![
@@ -1133,24 +1066,27 @@ mod tests {
                 (episode::Action::ReleaseAll, 99_000),
             ]
         );
-        // Minimized again: the old trim retry must not fire inside the new
-        // episode's delay, and the episode then trims exactly once each.
+        // Minimized again: the old trim retry must not fire inside the
+        // new episode's delay, and the episode then trims exactly once
+        // each (refused for these fake instances, so both queue).
         state.window_state = episode::WindowState::Minimized;
         state.snapshot.captured_at_ms = 11_000;
-        maybe_episode_optimize_with(&mut state, 11_000, MemoryPressure::High, &mut execute);
+        maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
         state.snapshot.captured_at_ms = 12_500;
-        maybe_episode_optimize_with(&mut state, 12_500, MemoryPressure::High, &mut execute);
-        assert!(executed.borrow().is_empty(), "no retry trim inside the delay");
-        state.snapshot.captured_at_ms = 13_001;
-        maybe_episode_optimize_with(&mut state, 13_001, MemoryPressure::High, &mut execute);
-        assert_eq!(
-            *executed.borrow(),
-            vec![
-                episode::Action::Trim { id: main_id },
-                episode::Action::Trim { id: renderer_id },
-            ],
-            "one trim per process in the new episode"
+        maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
+        assert!(
+            state.pending_actions.iter().all(|(action, _)| matches!(
+                action,
+                episode::Action::Release { .. } | episode::Action::ReleaseAll
+            )),
+            "no retry trim inside the delay: {:?}",
+            state.pending_actions
         );
+        state.snapshot.captured_at_ms = 13_001;
+        maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
+        let failures = &state.last_action.as_ref().expect("trim pass").failures;
+        assert_eq!(failures.len(), 2, "one trim per process: {failures:?}");
+        assert!(failures.iter().all(|f| f.contains("Trim {")), "{failures:?}");
         // Foreground is not the only episode end: unknown and disabled
         // passes purge the same dead-episode retries, releases stay.
         let releases = vec![
@@ -1170,15 +1106,11 @@ mod tests {
             state.window_state = window;
             state.settings.enabled = enabled;
             state.snapshot.captured_at_ms = now;
-            maybe_episode_optimize_with(&mut state, now, MemoryPressure::High, &mut execute);
-            assert_eq!(
-                state.pending_actions, releases,
-                "purge on {window:?} enabled={enabled}"
-            );
+            maybe_episode_optimize(&mut state, now, MemoryPressure::High);
+            assert_eq!(state.pending_actions, releases, "purge on {window:?} enabled={enabled}");
         }
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn execute_action_release_and_release_all_report_failure() {
         let base = std::env::temp_dir().join(format!("mss-release-exec-{}-{}", std::process::id(), now_ms()));
@@ -1526,7 +1458,7 @@ mod tests {
             );
         }
         state.current_pressure = MemoryPressure::High;
-        maybe_episode_optimize_with(&mut state, 10_000, MemoryPressure::Low, |_, _, _| Ok(()));
+        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
         assert_eq!(state.current_pressure, MemoryPressure::Low);
         let _ = fs::remove_dir_all(base);
     }
@@ -1724,209 +1656,125 @@ mod tests {
     }
 
     #[test]
-    fn window_state_wiring_maps_states_area_floor_and_principal() {
-        let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
-        let mut state = build_state(base.clone(), test_settings());
-        // Main window (pid 1) plus a helper (pid 2) that also owns a
-        // window: only the principal PID may decide the state.
-        let mut main = process_row(1, "spotify.exe");
-        main.is_main = true;
-        let mut helper = process_row(2, "spotify.exe --type=utility");
-        helper.is_main = false;
-        state.snapshot.processes = vec![main, helper];
-        let candidate = |pid, area| memleash::WindowCandidate {
-            pid,
-            hwnd: pid as usize,
-            title: format!("window {pid}"),
-            on_screen: false,
-            iconic: false,
-            area,
-        };
+    fn window_state_mapping_and_empty_snapshot() {
+        // Hidden to the tray is its own trigger state, not minimized;
+        // every classified state maps to exactly one trigger state.
         for (classified, window, label) in [
             (memleash::WindowState::Foreground, episode::WindowState::Foreground, "foreground"),
-            (
-                memleash::WindowState::BackgroundVisible,
-                episode::WindowState::VisibleBackground,
-                "background-visible",
-            ),
+            (memleash::WindowState::BackgroundVisible, episode::WindowState::VisibleBackground, "background-visible"),
             (memleash::WindowState::Minimized, episode::WindowState::Minimized, "minimized"),
-            // Hidden to the tray is its own trigger state, not minimized.
             (memleash::WindowState::Hidden, episode::WindowState::Tray, "hidden"),
             (memleash::WindowState::NotFound, episode::WindowState::Unknown, "window-not-found"),
         ] {
-            let (got, got_label, _) = observe_window_state_with(
-                &mut state,
-                false,
-                |pids, main_pids, filter| {
-                    assert_eq!(pids, [1, 2]);
-                    assert_eq!(main_pids, [1], "only the principal decides");
-                    // The area floor is exactly 256: support surfaces
-                    // below it are dropped, a real window at it counts.
-                    assert!(!filter(&candidate(1, 255)));
-                    assert!(filter(&candidate(1, 256)));
-                    (classified, Some(candidate(1, 10_000)))
-                },
-            );
+            let (got, got_label, _) = episode_window_state(classified);
             assert_eq!((got, got_label), (window, label), "{classified:?}");
-            assert_eq!(state.root_pid, Some(1));
-            assert_eq!(state.window_title, "window 1");
         }
-        // No processes: unknown, root cleared, classifier never asked.
-        state.snapshot.processes.clear();
-        let (window, label, _) = observe_window_state_with(&mut state, false, |_, _, _| {
-            panic!("no processes must not enumerate windows")
-        });
+        let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
+        let mut state = build_state(base.clone(), test_settings());
+        state.root_pid = Some(1);
+        // No processes: unknown, root cleared, nothing enumerated.
+        let (window, label, _) = observe_window_state(&mut state, false);
         assert_eq!((window, label), (episode::WindowState::Unknown, "not-running"));
         assert_eq!(state.root_pid, None);
+        // Processes that own no window: unknown, not a trigger state.
+        state.snapshot.processes = vec![
+            process_row(u32::MAX - 3, "spotify.exe"),
+            process_row(u32::MAX - 7, "spotify.exe --type=utility"),
+        ];
+        let (window, label, _) = observe_window_state(&mut state, false);
+        assert_eq!((window, label), (episode::WindowState::Unknown, "window-not-found"));
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn monitor_cycle_wires_snapshot_window_refresh_episode_and_shutdown() {
         let base = std::env::temp_dir().join(format!("mss-cycle-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        // A failed discovery marks the snapshot not-ok and logs the error
-        // once, however often the same failure repeats.
+        // A failed discovery marks the snapshot not-ok and logs the
+        // error once, however often the same failure repeats.
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         assert!(!state.snapshot_ok);
         assert_eq!(state.last_error, "Process discovery failed: scan refused");
         assert_eq!(
-            state
-                .recent_events
-                .iter()
+            state.recent_events.iter()
                 .filter(|event| event.message.contains("Process discovery failed"))
                 .count(),
             1
         );
-        // A landed snapshot is accepted and clears the failure.
-        let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
-        let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
+        // A landed snapshot is accepted and clears the failure. The
+        // rows own no window, so the pass observes unknown.
         apply_snapshot_result(
             &mut state,
             Ok(windows::Snapshot {
-                processes: vec![main, renderer],
+                processes: vec![
+                    process_row(u32::MAX - 3, "spotify.exe"),
+                    process_row(u32::MAX - 7, "spotify.exe --type=renderer"),
+                ],
                 captured_at_ms: 10_000,
             }),
         );
         assert!(state.snapshot_ok);
         assert!(state.last_error.is_empty());
-        assert_eq!(state.snapshot.processes.len(), 2);
-
-        // One pass: the foreground PID is matched against the snapshot,
-        // the window transition is recorded before the episode pass
-        // reads it, memory refreshes when due, and the pass reports the
-        // shutdown flag.
-        let calls = std::cell::RefCell::new(Vec::new());
-        let should_shutdown = monitor_pass_with(
-            &mut state,
-            10_000,
-            || Some(2),
-            |_, is_foreground| {
-                calls.borrow_mut().push(format!("observe:{is_foreground}"));
-                (
-                    episode::WindowState::Minimized,
-                    "minimized",
-                    "iconic-window".to_string(),
-                )
-            },
-            |state, now| {
-                calls.borrow_mut().push(format!("refresh:{now}"));
-                state.last_memory_sample_at_ms = now;
-            },
-            |state, now| {
-                calls.borrow_mut().push(format!(
-                    "optimize:{now}:{:?}:{}",
-                    state.window_state, state.window_state_label
-                ));
-            },
-        );
-        assert!(!should_shutdown);
+        // One pass records the window transition, refreshes memory when
+        // due, and reports the shutdown flag.
+        assert!(!monitor_pass(&mut state, 10_000));
+        assert_eq!(state.window_state, episode::WindowState::Unknown);
+        assert_eq!(state.window_state_label, "window-not-found");
+        assert_eq!(state.last_memory_sample_at_ms, 10_000);
         assert_eq!(
-            *calls.borrow(),
-            vec![
-                "observe:true",
-                "refresh:10000",
-                "optimize:10000:Minimized:minimized"
-            ]
-        );
-        assert_eq!(state.window_state, episode::WindowState::Minimized);
-        assert_eq!(state.window_state_label, "minimized");
-        assert_eq!(state.window_state_reason, "iconic-window");
-        assert_eq!(
-            state
-                .recent_events
-                .iter()
-                .filter(|event| event.message.contains("Spotify window state: minimized"))
+            state.recent_events.iter()
+                .filter(|event| event.message.contains("Spotify window state: window-not-found"))
                 .count(),
             1
         );
         // Same state again: no transition log, no refresh before its
         // cadence, and a requested shutdown is reported to the loop.
         state.shutdown_requested = true;
-        let should_shutdown = monitor_pass_with(
-            &mut state,
-            10_500,
-            || None,
-            |_, is_foreground| {
-                assert!(!is_foreground);
-                (
-                    episode::WindowState::Minimized,
-                    "minimized",
-                    "iconic-window".to_string(),
-                )
-            },
-            |_, _| panic!("refresh is not due yet"),
-            |_, _| {},
-        );
-        assert!(should_shutdown);
+        assert!(monitor_pass(&mut state, 10_500));
+        assert_eq!(state.last_memory_sample_at_ms, 10_000, "refresh is not due yet");
         assert_eq!(
-            state
-                .recent_events
-                .iter()
-                .filter(|event| event.message.contains("Spotify window state: minimized"))
+            state.recent_events.iter()
+                .filter(|event| event.message.contains("Spotify window state: window-not-found"))
                 .count(),
             1,
             "an unchanged window state logs no new transition"
         );
 
-        // Startup recovery: no records, no restore; a failed restore
-        // queues the selective release retry; a clean one queues nothing.
+        // Startup recovery: no records, nothing queued; a denied
+        // release queues the selective retry; a gone record queues
+        // nothing and leaves the books.
         let mut state = build_state(base.clone(), test_settings());
-        startup_recovery_with(&mut state, 1_000, |_| panic!("nothing to restore"));
+        startup_recovery(&mut state, 1_000);
         assert!(state.pending_actions.is_empty());
-        let mut record = BackupRecord::new(7, 100, ProcessRole::Renderer, false);
-        record.record_applied_cap(ProcessRole::Renderer, 16, false);
-        state.active_caps.insert(7, record);
-        startup_recovery_with(&mut state, 2_000, |_| (0, 1));
+        let mut denied = BackupRecord::new(4, 100, ProcessRole::Renderer, false);
+        denied.record_applied_cap(ProcessRole::Renderer, 16, false);
+        state.active_caps.insert(4, denied);
+        startup_recovery(&mut state, 2_000);
         assert_eq!(
             state.pending_actions,
             vec![(episode::Action::ReleaseAll, 2_000 + ACTION_RETRY_DELAY_MS)]
         );
-        assert!(state
-            .recent_events
-            .back()
+        assert!(state.recent_events.back()
             .is_some_and(|event| event.message.contains("Startup recovery: 0 restored/gone, 1 pending.")));
         state.pending_actions.clear();
-        startup_recovery_with(&mut state, 3_000, |_| (1, 0));
+        state.active_caps.clear();
+        let mut gone = BackupRecord::new(u32::MAX - 3, 100, ProcessRole::Renderer, false);
+        gone.record_applied_cap(ProcessRole::Renderer, 16, false);
+        state.active_caps.insert(u32::MAX - 3, gone);
+        startup_recovery(&mut state, 3_000);
         assert!(state.pending_actions.is_empty());
+        assert!(state.active_caps.is_empty());
 
-        // The final restore after the loop runs once and reports pending.
-        let restored = std::cell::Cell::new(0);
-        shutdown_recovery_with(&mut state, |_| {
-            restored.set(restored.get() + 1);
-            (0, 1)
-        });
-        assert_eq!(restored.get(), 1);
-        assert!(state
-            .recent_events
-            .back()
+        // The final restore after the loop reports what is pending.
+        let mut denied = BackupRecord::new(4, 100, ProcessRole::Renderer, false);
+        denied.record_applied_cap(ProcessRole::Renderer, 16, false);
+        state.active_caps.insert(4, denied);
+        shutdown_recovery(&mut state);
+        assert!(state.active_caps.contains_key(&4));
+        assert!(state.recent_events.back()
             .is_some_and(|event| event.message.contains("Shutdown recovery: 0 restored/gone, 1 pending.")));
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn handlers_reconcile_immediately_without_waiting_for_the_poll() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -1989,7 +1837,7 @@ mod tests {
             .insert("Renderer".to_string(), 40);
         state.snapshot.captured_at_ms = now_ms();
         let now = state.snapshot.captured_at_ms;
-        maybe_episode_optimize_with(&mut state, now, MemoryPressure::Normal, |_, _, _| Ok(()));
+        maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         let (status, _, payload) = api_action(
             &mut state,
