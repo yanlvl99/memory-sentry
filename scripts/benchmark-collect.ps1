@@ -129,14 +129,20 @@ try {
         $targets += [pscustomobject]@{ Entry = $entry; Name = $witness }
       }
     }
+    $perfByPid = @{}
+    foreach ($instance in Get-CimInstance `
+        Win32_PerfFormattedData_PerfProc_Process `
+        -ErrorAction SilentlyContinue) {
+      $perfByPid[[int]$instance.IDProcess] = $instance
+    }
     foreach ($target in $targets) {
       $creation = ''
       try {
         $process = Get-Process -Id $target.Entry.ProcessId -ErrorAction Stop
         if ($process.SessionId -ne $sessionId -and $target.Name -ne 'Memory Compression') { continue }
-        $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
-          -Filter "IDProcess=$($target.Entry.ProcessId)" -ErrorAction SilentlyContinue
-        $privateWs = if ($perf) { $perf.WorkingSetPrivate / 1MB } else { '' }
+        $perf = $perfByPid[[int]$target.Entry.ProcessId]
+        $privateWs = if ($perf -and $null -ne $perf.WorkingSetPrivate) {
+          $perf.WorkingSetPrivate / 1MB } else { '' }
         # Exact FILETIME from GetProcessTimes via StartTime, matching the
         # server payload; CIM CreationDate only has microsecond precision.
         $creation = try { $process.StartTime.ToFileTimeUtc() }
@@ -171,8 +177,12 @@ try {
         # loudly, or the tree sum silently shrinks.
         $still = Get-Process -Id $target.Entry.ProcessId `
           -ErrorAction SilentlyContinue
-        if ($still -and (-not $creation -or
-            $still.StartTime.ToFileTimeUtc() -eq $creation)) { throw }
+        if (-not $still) { continue }
+        if (-not $creation) { throw }
+        $stillCreation = try { $still.StartTime.ToFileTimeUtc() }
+          catch { throw 'Target process is running but unreadable.' }
+        # CIM fallback creation is microsecond-truncated (10 ticks).
+        if ([Math]::Abs($stillCreation - $creation) -le 10) { throw }
         continue
       }
     }
