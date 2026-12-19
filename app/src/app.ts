@@ -1516,8 +1516,11 @@ function About(props: {
   );
 }
 
+function copyButton(label: string, onCopy: () => void): ReactElement {
+  return h("button", { className: "mss-btn", onClick: onCopy }, icon("copy"), label);
+}
 function copyDiagnosticButton(onCopy: () => void): ReactElement {
-  return h("button", { className: "mss-btn", onClick: onCopy }, icon("copy"), t.copyDiagnostic);
+  return copyButton(t.copyDiagnostic, onCopy);
 }
 
 export function NoticePanel(props: { title: string; body: string; detail?: string; onCopy?: () => void }): ReactElement {
@@ -2044,28 +2047,11 @@ function Diagnostics(props: {
             "div",
             { className: "mss-actions" },
             copyDiagnosticButton(() => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied)),
-            h(
-              "button",
-              {
-                className: "mss-btn",
-                onClick: () => props.onCopy(JSON.stringify(status, null, 2)),
-              },
-              icon("copy"),
-              t.copyStatus,
-            ),
-            h(
-              "button",
-              {
-                className: "mss-btn",
-                onClick: () =>
-                  props.onCopy(
-                    status.recentEvents
-                      .map((e) => `${e.time} [${e.level}] ${e.message}`)
-                      .join("\n"),
-                  ),
-              },
-              icon("copy"),
-              t.copyEvents,
+            copyButton(t.copyStatus, () => props.onCopy(JSON.stringify(status, null, 2))),
+            copyButton(t.copyEvents, () =>
+              props.onCopy(
+                status.recentEvents.map((e) => `${e.time} [${e.level}] ${e.message}`).join("\n"),
+              ),
             ),
           ),
         )
