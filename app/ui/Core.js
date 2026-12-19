@@ -12,7 +12,7 @@ const MSS_PT = MSS_LOCALE === 'pt-BR';
 window.MSS = window.MSS || {};
 
 // One normalizer, so copies cannot drift.
-const MSS_CONFIG_DEFAULTS = { enabled: true, hiddenDelaySeconds: 2, refreshIntervalMs: 700, optimizeWhenBackground: true, optimizeWhenMinimized: true, optimizeWhenHidden: true };
+const MSS_CONFIG_DEFAULTS = { enabled: true, hiddenDelaySeconds: 2, refreshIntervalMs: 700, optimizeWhenBackground: true, optimizeWhenMinimized: true, optimizeWhenHidden: true, policy: { minMB: 4, maxMB: 64 } };
 function MSSNormalizeConfig(raw, previous) {
   const r = (raw && typeof raw === 'object') ? raw : {};
   const prev = previous || MSS_CONFIG_DEFAULTS;
@@ -23,6 +23,7 @@ function MSSNormalizeConfig(raw, previous) {
     refreshIntervalMs: num(r.refreshIntervalMs, prev.refreshIntervalMs),
     optimizeWhenBackground: r.optimizeWhenBackground !== false,
     optimizeWhenMinimized: r.optimizeWhenMinimized !== false,
-    optimizeWhenHidden: r.optimizeWhenHidden !== false
+    optimizeWhenHidden: r.optimizeWhenHidden !== false,
+    policy: r.policy || prev.policy
   };
 }

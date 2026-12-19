@@ -368,7 +368,7 @@ function MSSApp() {
     const timer = window.setTimeout(() => {
       timers.delete(key);
       const capMB = Number(input);
-      if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
+      if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
         const origin = manualInputOrigins.current.get(key);
         manualInputOrigins.current.delete(key);
         // Rejected numbers roll back to applied truth.
@@ -391,10 +391,6 @@ function MSSApp() {
   async function requestManualLimit(process, key, capMB, previousValue) {
     const defaultMB = Number(process.defaultCapMB);
     setManualMessage(null);
-    if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
-      setManualMessage({ text: tx('limitRange'), error: true });
-      return;
-    }
     if (capMB === process.manualCapMB) return;
     // No hidden exception at the role default: typing it saves an explicit manual limit; clearing is the Auto segment's job.
     if (capMB < defaultMB && window.localStorage.getItem('mss.skipLowLimit') !== '1') {

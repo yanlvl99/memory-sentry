@@ -35,7 +35,7 @@ function MSSRolePanel(props) {
             h('button', { type: 'button', className: `mss-seg-btn${pinned ? ' mss-on' : ''}`, 'aria-pressed': pinned, disabled: busy || !config.enabled, title: tx('roleManualHint'), onClick: () => { if (!pinned) onPin(process); } }, tx('segManual'))
           ) : null,
           canEdit && pinned ? h('label', { className: 'mss-role-limit' },
-            h('input', { id: `mss-limit-${key}`, className: 'mss-input', type: 'number', min: 4, max: 64, step: 1, 'aria-label': tx('manualLimit'), title: tx('manualLimit'), value: manualInputs[key] ?? String(process.manualCapMB ?? defaultMB), disabled: busy || !config.enabled, onChange: event => { const value = event.target.value; onInput(key, value); onSchedule(process, key, value); } }),
+            h('input', { id: `mss-limit-${key}`, className: 'mss-input', type: 'number', min: config.policy.minMB, max: config.policy.maxMB, step: 1, 'aria-label': tx('manualLimit'), title: tx('manualLimit'), value: manualInputs[key] ?? String(process.manualCapMB ?? defaultMB), disabled: busy || !config.enabled, onChange: event => { const value = event.target.value; onInput(key, value); onSchedule(process, key, value); } }),
             h('span', { className: 'mss-small' }, 'MB')
           ) : null,
           h('button', { type: 'button', className: 'mss-chip-btn', onClick: () => onCopy(process.pid) }, tx('copyPid')),
