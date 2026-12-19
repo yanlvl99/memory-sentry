@@ -6,7 +6,7 @@
   scenario, and records focus/track/glitch events as event rows in the same
   CSV schema (scripts/benchmark.py COLUMNS). Role/tag/capped stay empty:
   classification comes from the server status payload, joined by
-  pid + creation_time + tick.
+  pid + creation_time.
 .EXAMPLE
   .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
     -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
@@ -48,9 +48,6 @@ $server = Get-Process -Name MemorySentry -ErrorAction SilentlyContinue |
 if ($Arm -eq 'A' -and (Get-Process -Name MemorySentry -ErrorAction SilentlyContinue)) {
   throw 'Arm A must have no Memory Sentry server in any session.'
 }
-if ($Arm -eq 'A' -and $server) {
-  throw 'Arm A must have no Memory Sentry server running.'
-}
 if ($Arm -ne 'A' -and -not $server) {
   throw "Arm $Arm needs the Memory Sentry server running."
 }
@@ -68,6 +65,11 @@ try {
     $timestamp = [int]$tickStart
     $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
     $all = Get-CimInstance Win32_Process
+    # Arm A stays server-free for the whole run, any session: a server
+    # starting mid-run aborts it instead of contaminating the baseline.
+    if ($Arm -eq 'A' -and ($all | Where-Object { $_.Name -eq 'MemorySentry.exe' })) {
+      throw 'Arm A must have no Memory Sentry server in any session.'
+    }
     $byParent = @{}
     foreach ($entry in $all) {
       if (-not $byParent.ContainsKey([int]$entry.ParentProcessId)) {
