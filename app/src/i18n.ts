@@ -226,7 +226,7 @@ const pt: Strings = {
   copyPid: "Copiar PID",
   tagLimit: "Limite de {role} {tag} (MB)",
   trimThis: "Trim só deste processo",
-  trimAllRole: "Trim em todos os processos {role}",
+  trimAllRole: "Trim em todos · {role}",
   trimDone: "Trim feito; nenhum limite foi aplicado.",
   processActions: "Ações do processo",
   backToRoles: "Papéis",

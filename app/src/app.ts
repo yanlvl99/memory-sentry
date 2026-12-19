@@ -824,6 +824,7 @@ export function App(): ReactElement {
                 onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
               },
               h("div", { className: "mss-menu-head" }, fmt(t.limitFor, { scope })),
+              h("div", { role: "radiogroup" },
               h(
                 "button",
                 {
@@ -849,6 +850,7 @@ export function App(): ReactElement {
                 },
                 h("span", { className: "mss-menu-check" }, pinned !== null ? h(Icon, { name: "check" }) : null),
                 h("span", null, t.customLimit),
+              ),
               ),
               limitMenu.custom
                 ? h(
