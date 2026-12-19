@@ -252,7 +252,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
                 Err(_) => continue,
             }
         }
-        let id = episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time };
+        let id = episode_id(process.info.id.pid, process.info.id.creation_time);
         let Some(metrics) = process.metrics else {
             if let Some(sample) = state.samples.get_mut(&id) {
                 sample.cpu_percent = None;
@@ -299,7 +299,7 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
     let active: BTreeSet<episode::ProcessId> = state
         .processes
         .iter()
-        .map(|p| episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time })
+        .map(|p| episode_id(p.info.id.pid, p.info.id.creation_time))
         .collect();
     state.samples.retain(|id, _| active.contains(id));
 }
@@ -365,7 +365,7 @@ pub(crate) fn apply_episode_cap(
         restore_previous_record(state, id.pid, previous);
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
-    match memleash::pin_working_set(memleash::ProcessId { pid: id.pid, creation_time: id.creation_time }, cap_mb, trim_first)
+    match memleash::pin_working_set(memleash_id(id), cap_mb, trim_first)
         .map_err(|error| error.to_string())
     {
         Ok(outcome) => {
@@ -466,10 +466,7 @@ pub(crate) fn restore_undesired(state: &mut AppState, reason: &str) -> (usize, u
         .filter(|record| {
             state
                 .policy
-                .desired_cap(episode::ProcessId {
-                    pid: record.pid,
-                    creation_time: record.creation,
-                })
+                .desired_cap(episode_id(record.pid, record.creation))
                 .is_none()
         })
         .cloned()
@@ -589,7 +586,7 @@ pub(crate) fn execute_action(
     };
     match action {
         episode::Action::Trim { id } => {
-            memleash::empty_working_set(memleash::ProcessId { pid: id.pid, creation_time: id.creation_time })
+            memleash::empty_working_set(memleash_id(id))
                 .map_err(|error| error.to_string())?;
             log_event(
                 state,
@@ -750,7 +747,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             .filter(|process| process.is_audio)
             .filter_map(|process| {
                 ProcessRole::from_label(&process.role).map(|role| episode::Process {
-                    id: episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time },
+                    id: episode_id(process.info.id.pid, process.info.id.creation_time),
                     role,
                     audio_active: true,
                 })
@@ -762,7 +759,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             descendants(state)
                 .iter()
                 .map(|(process, role)| episode::Process {
-                    id: episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time },
+                    id: episode_id(process.info.id.pid, process.info.id.creation_time),
                     role: *role,
                     audio_active: process.is_audio,
                 })

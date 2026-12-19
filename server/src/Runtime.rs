@@ -90,8 +90,17 @@ pub(crate) struct ReleaseError {
     pub(crate) access_denied: bool,
 }
 
+// Identity conversion lives here; Core stays MemLeash-free.
+pub(crate) fn episode_id(pid: u32, creation_time: u64) -> episode::ProcessId {
+    episode::ProcessId { pid, creation_time }
+}
+
+pub(crate) fn memleash_id(id: episode::ProcessId) -> memleash::ProcessId {
+    memleash::ProcessId { pid: id.pid, creation_time: id.creation_time }
+}
+
 pub(crate) fn release_record(record: &BackupRecord) -> Result<ReleaseOutcome, ReleaseError> {
-    match memleash::release(memleash::ProcessId { pid: record.pid, creation_time: record.creation }) {
+    match memleash::release(memleash_id(episode_id(record.pid, record.creation))) {
         Ok(()) => Ok(ReleaseOutcome::Released),
         Err(memleash::Error::ProcessGone { .. }) => Ok(ReleaseOutcome::ProcessGone),
         Err(memleash::Error::PidReused { .. }) => Ok(ReleaseOutcome::PidReused),
