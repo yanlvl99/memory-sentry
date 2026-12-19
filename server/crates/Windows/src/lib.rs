@@ -251,13 +251,17 @@ mod tests {
 
     #[test]
     fn installer_spares_namesake() {
+        if std::env::var_os("MSS_INSTALLER_CHILD").is_some() {
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
         let base = std::env::temp_dir().join(format!("mss-installer-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let spawn = |dir: &str| {
             let dir = base.join(dir);
             std::fs::create_dir_all(&dir).unwrap();
             let exe = dir.join("MemorySentry.exe");
-            std::fs::copy(r"C:\Windows\System32\cmd.exe", &exe).unwrap();
-            let child = std::process::Command::new(&exe).args(["/c", "ping -n 30 127.0.0.1"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            let child = std::process::Command::new(&exe).args(["installer_spares_namesake", "--exact"]).env("MSS_INSTALLER_CHILD", "1").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
             (exe, child)
         };
         let (installed, mut installed_child) = spawn("installed");
@@ -271,7 +275,7 @@ mod tests {
         let _ = installed_child.wait();
         let _ = std::fs::remove_dir_all(&base);
         result.expect("installed copy terminates, no survivor");
-        assert!(installed_gone && namesake_alive);
+        assert!(installed_gone && namesake_alive, "gone={installed_gone} namesake={namesake_alive}");
     }
 
     #[test]
