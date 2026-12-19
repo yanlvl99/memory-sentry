@@ -37,6 +37,8 @@
          Agreement dialog. Without WixUILicenseRtf the WiX UI falls back to a placeholder
          "Lorem ipsum" text, which is not our license. -->
     <WixVariable Id="WixUILicenseRtf" Value="license-mpl2.rtf" />
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="banner.bmp" />
 
     <!-- Program files: %LOCALAPPDATA%\Programs\MemorySentryForSpicetify -->
     <StandardDirectory Id="LocalAppDataFolder">
