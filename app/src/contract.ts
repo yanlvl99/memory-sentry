@@ -52,6 +52,7 @@ export interface Target {
 export interface Status {
   helper: { version: string; startedAt: string; architecture: Architecture; windowsVersion: string };
   spotify: {
+    version: string;
     windowState: WindowState;
     hiddenSeconds: number;
     clientForeground: boolean;
@@ -226,6 +227,7 @@ export function decodeStatus(payload: unknown): Status {
       windowsVersion: typeof helper["windowsVersion"] === "string" && helper["windowsVersion"] ? helper["windowsVersion"] : "unknown",
     },
     spotify: {
+      version: spotify["version"] === null ? "unknown" : str(spotify, "version", "spotify") || fail("spotify.version"),
       windowState: oneOf(spotify, "windowState", WINDOW_STATES, "spotify"),
       hiddenSeconds: numIn(spotify, "hiddenSeconds", "spotify", 0, Infinity),
       clientForeground: bool(spotify, "clientForeground", "spotify"),

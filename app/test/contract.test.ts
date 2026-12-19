@@ -28,6 +28,7 @@ function fixture(name: string): unknown {
 /** Mutable deep copy of the status fixture for negative cases. */
 function statusFixture(): {
   helper: Obj;
+  spotify: Obj;
   config: Obj;
   memory: { targets: Obj[] };
   [key: string]: unknown;
@@ -465,15 +466,18 @@ test("offline paths keep their backslashes in both languages", () => {
 });
 
 test("versions text and prefilled issue url carry no host data beyond versions", () => {
-  const versions = versionsText("1.0.0-rc.11", "Windows 11 (build 26100)");
-  assert.equal(versions, "Memory Sentry: 1.0.0-rc.11\nSpotify: unknown\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
+  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123");
+  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
+  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe").includes("Spotify: unknown"));
   const url = issueUrl(versions, "{\"ok\":true}");
   assert.ok(url?.startsWith("https://github.com/yanlvl99/memory-sentry/issues/new?template=plugin-bug.yml&"));
-  assert.ok(url?.includes(encodeURIComponent("Spotify: unknown").replace(/%20/g, "+")));
+  assert.ok(url?.includes(encodeURIComponent("Spotify: 1.3.9.123").replace(/%20/g, "+")));
   assert.equal(issueUrl(versions, "x".repeat(7000)), null);
   assert.equal(decodeStatus(fixture("status.json")).helper.windowsVersion, "Windows 11 (build 26100)");
-  const old = statusFixture(); delete old.helper["windowsVersion"];
+  const old = statusFixture(); delete old.helper["windowsVersion"]; old.spotify["version"] = null;
   assert.equal(decodeStatus(old).helper.windowsVersion, "unknown");
+  assert.equal(decodeStatus(old).spotify.version, "unknown");
+  assert.equal(decodeStatus(fixture("status.json")).spotify.version, "1.3.9.123");
 });
 
 test("manifest carries the hollow and filled mark in currentColor", () => {
