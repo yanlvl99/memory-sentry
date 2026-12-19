@@ -20,10 +20,14 @@ import { fetchLatestUpdate, validCachedUpdate, type UpdateInfo } from "./update"
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
-const TRIGGER_KEYS: TriggerKey[] = ["optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden"];
+const TRIGGER_LABELS: Record<TriggerKey, string> = {
+  optimizeWhenBackground: t.whenBackground,
+  optimizeWhenMinimized: t.whenMinimized,
+  optimizeWhenHidden: t.whenHidden,
+};
+const TRIGGER_KEYS = Object.keys(TRIGGER_LABELS) as TriggerKey[];
 
-const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
-// Bar segments and role dots share these colours.
+// Bar segments and role dots share these colours; key order is display order.
 const ROLE_COLORS: Record<Role, string> = {
   Main: "#1ed760",
   Audio: "#159a8c",
@@ -33,10 +37,19 @@ const ROLE_COLORS: Record<Role, string> = {
   Helper: "#c65d6e",
   Crashpad: "#8a8f98",
 };
+const ROLE_ORDER = Object.keys(ROLE_COLORS) as Role[];
 
 function formatMB(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
   return value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+function num1(value: number | null, suffix = ""): string {
+  return value === null
+    ? "—"
+    : `${value.toLocaleString(locale, { maximumFractionDigits: 1 })}${suffix}`;
+}
+function formatInt(value: number): string {
+  return value.toLocaleString(locale);
 }
 function residentMB(status: Status, target: Target): number {
   const value = status.memory.privateWorkingSet
@@ -57,6 +70,15 @@ function shouldCap(status: Status): boolean {
   return c.enabled && ((status.spotify.windowState === "background-visible" && c.optimizeWhenBackground) ||
     (status.spotify.windowState === "minimized" && c.optimizeWhenMinimized) ||
     (status.spotify.windowState === "hidden" && c.optimizeWhenHidden));
+}
+function configuredLimit(target: Target): number {
+  return target.limitMB ?? target.tagManualCapMB ?? target.roleManualCapMB ?? target.defaultCapMB;
+}
+function targetName(role: Role, subLabel: string | null): string {
+  return subLabel ? `${role} ${subLabel}` : role;
+}
+function sumMB(status: Status, targets: Target[]): number {
+  return targets.reduce((sum, target) => sum + residentMB(status, target), 0);
 }
 function limitScope(target: Target, tag?: string): { pinned: number | null; inherited: number } {
   return {
@@ -155,8 +177,19 @@ function MenuShell(props: {
     ),
   );
 }
+// Moves focus by delta, wrapping; with none focused, delta 1 lands on the
+// first match and delta -1 on the last.
+function cycleFocus(selector: string, delta: number): void {
+  const items = [...document.querySelectorAll<HTMLElement>(selector)];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = at < 0 ? (delta > 0 ? 0 : items.length - 1) : (at + delta + items.length) % items.length;
+  items[next]?.focus();
+}
+function focusSoon(id: string): void {
+  setTimeout(() => document.getElementById(id)?.focus(), 0);
+}
 function countValue(count: number): string {
-  return fmt(count === 1 ? t.second : t.seconds, { value: count.toLocaleString(locale) });
+  return fmt(count === 1 ? t.second : t.seconds, { value: formatInt(count) });
 }
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -254,6 +287,10 @@ export function App(): ReactElement {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [manualInvalid, setManualInvalid] = useState<Record<string, boolean>>({});
+  const setInput = (key: string, value: string): void =>
+    setManualInputs((prev) => ({ ...prev, [key]: value }));
+  const setInvalid = (key: string, value: boolean): void =>
+    setManualInvalid((prev) => ({ ...prev, [key]: value }));
   const [expandedRole, setExpandedRole] = useState<Role | null>(null);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -276,14 +313,12 @@ export function App(): ReactElement {
   };
   useEffect(() => {
     if (!menu) return;
-    document.querySelector<HTMLElement>(".mss-menu-item:not([aria-disabled=\"true\"])")?.focus();
+    cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", 1);
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape" || event.key === "Tab") closeMenu();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        const items = [...document.querySelectorAll<HTMLElement>(".mss-menu-item:not([aria-disabled=\"true\"])")];
-        const at = items.indexOf(document.activeElement as HTMLElement);
-        items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+        cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", event.key === "ArrowDown" ? 1 : -1);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -291,23 +326,18 @@ export function App(): ReactElement {
   }, [menu !== null]);
   useEffect(() => {
     if (!limitMenu) return;
-    if(!limitMenu.custom)document.querySelector<HTMLElement>(".mss-menu-choice")?.focus();
+    if (!limitMenu.custom) cycleFocus(".mss-menu-choice", 1);
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") closeMenu();
       if (["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(event.key)) {
-        const choices = [...document.querySelectorAll<HTMLElement>(".mss-menu-choice")];
-        const at = choices.indexOf(document.activeElement as HTMLElement);
-        if (at >= 0) {
+        if (document.activeElement?.classList.contains("mss-menu-choice")) {
           event.preventDefault();
-          const delta = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-          choices[(at + delta + choices.length) % choices.length]?.focus();
+          cycleFocus(".mss-menu-choice", event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1);
         }
       }
       if (event.key === "Tab") {
-        const items = [...document.querySelectorAll<HTMLElement>(".mss-limit-menu button,.mss-limit-menu input")];
-        const at = items.indexOf(document.activeElement as HTMLElement);
         event.preventDefault();
-        items[(at + (event.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
+        cycleFocus(".mss-limit-menu button,.mss-limit-menu input", event.shiftKey ? -1 : 1);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -397,7 +427,6 @@ export function App(): ReactElement {
     };
   }, []);
 
-  const focusTab = (screen: Screen): void => { setTimeout(() => document.getElementById(`mss-tab-${screen}`)?.focus(), 0); };
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
     const ok = await copyText(text);
     notify(ok ? success : t.copyFailed, !ok);
@@ -454,13 +483,15 @@ export function App(): ReactElement {
     const previous = status.config;
     setSaving(true);
     setMessage(null);
-    setStatus((current) => (current ? { ...current, config: next } : current));
+    const setConfig = (config: Config): void =>
+      setStatus((current) => (current ? { ...current, config } : current));
+    setConfig(next);
     try {
       const saved = await saveConfig(next);
-      setStatus((current) => (current ? { ...current, config: saved } : current));
+      setConfig(saved);
       return true;
     } catch (err) {
-      setStatus((current) => (current ? { ...current, config: previous } : current));
+      setConfig(previous);
       setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true });
       return false;
     } finally {
@@ -505,7 +536,7 @@ export function App(): ReactElement {
     return runAction(
       () => setManualCap(role, capMB, tag),
       (updated) => {
-        setManualInputs((prev) => ({ ...prev, [key]: String(capMB) }));
+        setInput(key, String(capMB));
         const applied = updated.memory.targets.some(
           (x) => x.role === role && (!tag || x.subLabel === tag) && x.capped,
         );
@@ -519,7 +550,7 @@ export function App(): ReactElement {
     return runAction(
       () => clearManualCap(role, tag),
       () => {
-        setManualInputs((prev) => ({ ...prev, [key]: "" }));
+        setInput(key, "");
         return t.limitCleared;
       },
     );
@@ -534,20 +565,20 @@ export function App(): ReactElement {
     origins.current.delete(key);
     if (!value.trim()) {
       setMessage(null);
-      setManualInputs((prev) => ({ ...prev, [key]: origin }));
-      setManualInvalid((prev) => ({ ...prev, [key]: false }));
+      setInput(key, origin);
+      setInvalid(key, false);
       return false;
     }
     const capMB = Number(value);
     if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
-      setManualInvalid((prev) => ({ ...prev, [key]: true }));
+      setInvalid(key, true);
       setMessage({
         text: fmt(t.limitRange, { min: config.policy.minMB, max: config.policy.maxMB }),
         error: true,
       });
       return false;
     }
-    setManualInvalid((prev) => ({ ...prev, [key]: false }));
+    setInvalid(key, false);
     setMessage(null);
     if (capMB === currentCap) return true;
     if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
@@ -615,7 +646,7 @@ export function App(): ReactElement {
   }
 
   const targets = status.memory.targets;
-  const totalMB = targets.reduce((sum, target) => sum + residentMB(status, target), 0);
+  const totalMB = sumMB(status, targets);
   const cappedCount = targets.filter((target) => target.capped).length;
   const roles = ROLE_ORDER.map((role) => ({
     role,
@@ -658,7 +689,7 @@ export function App(): ReactElement {
               store("mss.dismissedUpdate", update.version);
               setDismissedUpdate(update.version);
               setScreen("overview");
-              focusTab("overview");
+              focusSoon("mss-tab-overview");
             },
           }),
         )
@@ -670,15 +701,15 @@ export function App(): ReactElement {
           ...roleProps(detailEntry),
           onBack: () => {
             setExpandedRole(null);
-            setTimeout(() => document.getElementById(`mss-role-${detailEntry.role}`)?.focus(), 0);
+            focusSoon(`mss-role-${detailEntry.role}`);
           },
           onLimitMenu: (anchor: MenuAnchor, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
             const { pinned, inherited } = limitScope(target, tag);
             const key = scopeKey(detailEntry.role, tag);
             origins.current.delete(key);
-            setManualInputs((prev) => ({ ...prev, [key]: String(pinned ?? inherited) }));
-            setManualInvalid((prev) => ({ ...prev, [key]: false }));
+            setInput(key, String(pinned ?? inherited));
+            setInvalid(key, false);
             setLimitMenu({
               anchor,
               role: detailEntry.role,
@@ -803,7 +834,7 @@ export function App(): ReactElement {
       checking: checkingUpdate,
       message: updateMessage,
       onCheck: () => void checkUpdate(true),
-      onOpenUpdate: () => { setScreen("update"); focusTab("update"); },
+      onOpenUpdate: () => { setScreen("update"); focusSoon("mss-tab-update"); },
       onCopy: copyDiag,
       autoCheck: autoUpdateCheck,
       onAutoCheck: (next: boolean) => {
@@ -898,8 +929,8 @@ export function App(): ReactElement {
                           if (!origins.current.has(key)) origins.current.set(key, pinned !== null ? String(pinned) : "");
                         },
                         onChange: (event: { target: { value: string } }) => {
-                          setManualInputs((prev) => ({ ...prev, [key]: event.target.value }));
-                          setManualInvalid((prev) => ({ ...prev, [key]: false }));
+                          setInput(key, event.target.value);
+                          setInvalid(key, false);
                         },
                         onKeyDown: (event: { key: string; preventDefault: () => void }) => {
                           if (event.key === "Enter") { event.preventDefault(); apply(); }
@@ -1147,13 +1178,12 @@ function Header(props: {
           const item = items[(index + items.length) % items.length];
           if (!item) return;
           props.onScreen(item.screen);
-          setTimeout(() => document.getElementById(`mss-tab-${item.screen}`)?.focus(), 0);
+          focusSoon(`mss-tab-${item.screen}`);
         };
         return items.map((item, index) =>
           h(
             "button",
             {
-              type: "button",
               key: item.screen,
               id: `mss-tab-${item.screen}`,
               role: "tab",
@@ -1579,7 +1609,7 @@ function RoleDetail(props: RoleRowProps & {
 }): ReactElement {
   const first = props.processes[0];
   if (!first) return h(Fragment, null);
-  const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
+  const total = sumMB(props.status, props.processes);
   const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
   const controlsDisabled = !props.editable || props.busy;
   const openMenu = (target: Target | null) =>
@@ -1652,7 +1682,7 @@ function RoleDetail(props: RoleRowProps & {
               : h("span", null, process.role),
             props.debug && process.cpuPercent !== null
               ? h("span", { className: "mss-muted mss-num" },
-                  `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`)
+                  `${t.cpu} ${num1(process.cpuPercent, "%")}`)
               : null,
             !process.capped && shouldCap(props.status) ? h("span", { className: "mss-state mss-state-warn" }, t.notApplied) : null,
           ),
@@ -1679,12 +1709,7 @@ function Settings(props: {
   onTrigger: (key: TriggerKey, value: boolean) => void;
   onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) => void;
 }): ReactElement {
-  const labels: Record<TriggerKey, string> = {
-    optimizeWhenBackground: t.whenBackground,
-    optimizeWhenMinimized: t.whenMinimized,
-    optimizeWhenHidden: t.whenHidden,
-  };
-  const triggers = TRIGGER_KEYS.map((key) => ({ key, label: labels[key] }));
+  const triggers = TRIGGER_KEYS.map((key) => ({ key, label: TRIGGER_LABELS[key] }));
   const active = triggers.filter((x) => props.config[x.key]).length;
   return h(
     "section",
@@ -1854,16 +1879,12 @@ function Diagnostics(props: {
       : status.memory.pressureLevel === "plentiful"
         ? t.pressurePlentiful
         : t.pressureNormal;
-  const num1 = (value: number | null, suffix = ""): string =>
-    value === null
-      ? "—"
-      : `${value.toLocaleString(locale, { maximumFractionDigits: 1 })}${suffix}`;
   const [tableRef, tableOverflow] = useOverflow([shown.length, filter]);
   const columns: [string, boolean, (target: Target) => string][] = [
-    [t.roleColumn, false, (x) => `${x.role}${x.subLabel ? ` ${x.subLabel}` : ""}`],
+    [t.roleColumn, false, (x) => targetName(x.role, x.subLabel)],
     ["PID", true, (x) => String(x.pid)],
     [t.memoryColumn, true, (x) => `${formatMB(residentMB(status, x))} MB`],
-    [t.limitColumn, true, (x) => `${x.limitMB ?? x.tagManualCapMB ?? x.roleManualCapMB ?? x.defaultCapMB} MB`],
+    [t.limitColumn, true, (x) => `${configuredLimit(x)} MB`],
     [t.cpu, true, (x) => num1(x.cpuPercent, "%")],
     [t.faultsPerSec, true, (x) => num1(x.pageFaultsPerSec)],
   ];
@@ -1895,8 +1916,8 @@ function Diagnostics(props: {
             { className: "mss-fields" },
             field(t.pageFaultRate, num1(telemetry.pageFaultsPerSecond)),
             field(t.restoreDuration, num1(telemetry.lastRestoreDurationMs, " ms")),
-            field(t.restored, telemetry.lastRestoreRestored.toLocaleString(locale)),
-            field(t.restoreFailures, telemetry.lastRestoreFailures.toLocaleString(locale)),
+            field(t.restored, formatInt(telemetry.lastRestoreRestored)),
+            field(t.restoreFailures, formatInt(telemetry.lastRestoreFailures)),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(
@@ -1904,16 +1925,16 @@ function Diagnostics(props: {
             { className: "mss-fields" },
             field(t.started, time(status.helper.startedAt)),
             field(t.windowState, windowLabel(status.spotify.windowState)),
-            field(t.hiddenFor, `${status.spotify.hiddenSeconds.toLocaleString(locale)} s`),
+            field(t.hiddenFor, `${formatInt(status.spotify.hiddenSeconds)} s`),
             field(
               t.clientFocus,
               status.spotify.clientStateAgeSeconds === null
                 ? "—"
-                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds.toLocaleString(locale)} s`,
+                : `${status.spotify.clientForeground ? t.on : t.off} · ${formatInt(status.spotify.clientStateAgeSeconds)} s`,
             ),
             field(
               t.systemRam,
-              `${Math.round(status.memory.systemAvailableMB).toLocaleString(locale)} / ${Math.round(status.memory.systemTotalMB).toLocaleString(locale)} MB`,
+              `${formatInt(Math.round(status.memory.systemAvailableMB))} / ${formatInt(Math.round(status.memory.systemTotalMB))} MB`,
             ),
             field(t.pressure, pressure),
           ),

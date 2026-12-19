@@ -34,33 +34,34 @@ declare const Spicetify: { React?: HostReact; showNotification?: (text: string, 
 export const React: HostReact | null =
   typeof Spicetify !== "undefined" && Spicetify?.React ? Spicetify.React : null;
 
+function host(): HostReact {
+  if (!React) throw new Error("Spicetify React is not available.");
+  return React;
+}
+
 export function h(
   type: string | Component<never> | symbol,
   props: Record<string, unknown> | null,
   ...children: ReactNode[]
 ): ReactElement {
-  if (!React) throw new Error("Spicetify React is not available.");
-  return React.createElement(type, props, ...children);
+  // No form here submits; every button is a plain button.
+  return host().createElement(type, type === "button" ? { type, ...props } : props, ...children);
 }
 
 export function useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] {
-  if (!React) throw new Error("Spicetify React is not available.");
-  return React.useState(initial);
+  return host().useState(initial);
 }
 
 export function useEffect(effect: () => void | (() => void), deps?: unknown[]): void {
-  if (!React) throw new Error("Spicetify React is not available.");
-  React.useEffect(effect, deps);
+  host().useEffect(effect, deps);
 }
 
 export function useLayoutEffect(effect: () => void | (() => void), deps?: unknown[]): void {
-  if (!React) throw new Error("Spicetify React is not available.");
-  React.useLayoutEffect(effect, deps);
+  host().useLayoutEffect(effect, deps);
 }
 
 export function useRef<T>(initial: T): { current: T } {
-  if (!React) throw new Error("Spicetify React is not available.");
-  return React.useRef(initial);
+  return host().useRef(initial);
 }
 
 export const Fragment: symbol = React ? React.Fragment : Symbol("fragment");
