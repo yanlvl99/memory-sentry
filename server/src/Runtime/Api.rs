@@ -38,7 +38,12 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let record = state.active_caps.get(&episode_id(p.info.id));
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
-        let manual_cap = state.settings.manual_role_caps.get(role).copied();
+        let role_manual_cap = state.settings.manual_role_caps.get(&(*role, None)).copied();
+        let tag_manual_cap = p.sub_label.as_ref().and_then(|tag| {
+            state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
+        });
+        let manual_cap = tag_manual_cap.or(role_manual_cap);
+        let manual_scope = if tag_manual_cap.is_some() { "\"tag\"" } else if role_manual_cap.is_some() { "\"role\"" } else { "null" };
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -49,7 +54,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"manualScope\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
@@ -61,6 +66,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            manual_scope,
             episode::provisional_floor_mb(*role),
         );
     }
@@ -335,21 +343,31 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<ProcessRole, String> {
+fn manual_cap_key(
+    state: &AppState,
+    body: &str,
+    action: &str,
+) -> Result<(ProcessRole, Option<String>), String> {
     if !state.settings.enabled {
         return Err(format!(
-            "Enable Memory Sentry before {action} a manual role limit."
+            "Enable Memory Sentry before {action} a manual limit."
         ));
     }
-    parse_json_string(body, "role")
+    let role = parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
         .and_then(|value| ProcessRole::from_label(&value))
-        .ok_or_else(|| "A valid process role is required.".to_string())
+        .ok_or_else(|| "A valid process role is required.".to_string())?;
+    let tag = parse_json_string(body, "tag");
+    if let Some(tag) = &tag {
+        if !valid_tag(tag) {
+            return Err("A valid process tag is required.".to_string());
+        }
+    }
+    Ok((role, tag))
 }
 
-
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let role = manual_cap_role(state, body, "setting")?;
+    let key = manual_cap_key(state, body, "setting")?;
     let cap_mb = parse_json_number(body, "capMB")
         .and_then(|value| u32::try_from(value).ok())
         .ok_or("A whole-number limit is required.")?;
@@ -358,17 +376,17 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
             "Manual limits must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."
         ));
     }
-    let previous = state.settings.manual_role_caps.insert(role, cap_mb);
-    save_manual_cap(state, role, previous)
+    let previous = state.settings.manual_role_caps.insert(key.clone(), cap_mb);
+    save_manual_cap(state, key, previous)
 }
 
 fn save_manual_cap(
     state: &mut AppState,
-    role: ProcessRole,
+    key: (ProcessRole, Option<String>),
     previous: Option<u32>,
 ) -> Result<(), String> {
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        rollback(&mut state.settings.manual_role_caps, role, previous);
+        rollback(&mut state.settings.manual_role_caps, key, previous);
         return Err(error);
     }
     maybe_episode_optimize(state, now_ms(), memory_pressure());
@@ -376,12 +394,12 @@ fn save_manual_cap(
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let role = manual_cap_role(state, body, "clearing")?;
-    let previous = state.settings.manual_role_caps.remove(&role);
+    let key = manual_cap_key(state, body, "clearing")?;
+    let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
         return Ok(());
     }
-    save_manual_cap(state, role, previous)
+    save_manual_cap(state, key, previous)
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
@@ -463,6 +481,36 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
                     "Bad Request",
                     error_payload("bad_request", &error),
                 ),
+            }
+        }
+        "trimProcess" | "trimRole" => {
+            let result = if action == "trimProcess" {
+                let pid = parse_json_number(body, "pid").and_then(|v| u32::try_from(v).ok());
+                let creation = parse_json_string(body, "creation")
+                    .and_then(|v| v.parse::<u64>().ok());
+                match (pid, creation) {
+                    (Some(pid), Some(creation_time)) => trim_manual(
+                        state,
+                        None,
+                        Some(episode::ProcessId { pid, creation_time }),
+                    ),
+                    _ => Err("A process identity is required.".to_string()),
+                }
+            } else {
+                match parse_json_string(body, "role")
+                    .and_then(|value| ProcessRole::from_label(&value))
+                {
+                    Some(role) => trim_manual(state, Some(role), None),
+                    None => Err("A valid process role is required.".to_string()),
+                }
+            };
+            match result {
+                Ok(_) => (
+                    200,
+                    "OK",
+                    format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state)),
+                ),
+                Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
             }
         }
         "shutdown" => {

@@ -327,6 +327,7 @@ pub(crate) fn apply_episode_cap(
     state: &mut AppState,
     id: episode::ProcessId,
     role: ProcessRole,
+    tag: Option<&str>,
     cap_mb: u32,
     trim_first: bool,
 ) -> Result<(), String> {
@@ -348,7 +349,10 @@ pub(crate) fn apply_episode_cap(
             );
         }
     }
-    let manual = state.settings.manual_role_caps.contains_key(&role);
+    let manual = tag
+        .and_then(|tag| state.settings.manual_role_caps.get(&(role, Some(tag.to_owned()))))
+        .or_else(|| state.settings.manual_role_caps.get(&(role, None)))
+        .is_some();
     state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());
@@ -535,10 +539,49 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config.enabled = settings.enabled;
     config.triggers = triggers;
     config.background_delay_ms = (settings.hidden_delay_seconds * 1000.0) as u64;
-    for (role, cap_mb) in &settings.manual_role_caps {
-        config = config.with_manual_cap(*role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
+    for ((role, tag), cap_mb) in &settings.manual_role_caps {
+        config = config.with_tag_manual_cap(
+            *role,
+            tag.as_deref(),
+            Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)),
+        );
     }
     config
+}
+
+
+/// User-requested trim: frees resident pages only, never applies a cap and
+/// needs no trigger. Identity is revalidated by MemLeash on the same handle.
+pub(crate) fn trim_manual(
+    state: &mut AppState,
+    role: Option<ProcessRole>,
+    id: Option<episode::ProcessId>,
+) -> Result<usize, String> {
+    if !snapshot_fresh(state, now_ms()) {
+        return Err("Process list is stale; try again.".to_string());
+    }
+    let targets: Vec<episode::ProcessId> = descendants(state)
+        .iter()
+        .filter(|(process, process_role)| {
+            role.is_none_or(|role| *process_role == role)
+                && id.is_none_or(|id| episode_id(process.info.id) == id)
+        })
+        .map(|(process, _)| episode_id(process.info.id))
+        .collect();
+    if targets.is_empty() {
+        return Err("That process is no longer running.".to_string());
+    }
+    let mut failures = Vec::new();
+    for target in &targets {
+        if let Err(error) = memleash::empty_working_set(memleash_id(*target)) {
+            failures.push(format!("PID {}: {error}", target.pid));
+        }
+    }
+    let trimmed = targets.len() - failures.len();
+    if trimmed > 0 {
+        log_event(state, format!("Trimmed {trimmed} process(es) on request; no limit applied."), "info");
+    }
+    if failures.is_empty() { Ok(trimmed) } else { Err(failures.join("; ")) }
 }
 
 pub(crate) fn execute_action(
@@ -546,19 +589,27 @@ pub(crate) fn execute_action(
     action: episode::Action,
     targets: &[episode::Process],
 ) -> Result<(), String> {
-    let role_of = |id: episode::ProcessId| {
-        targets
-            .iter()
-            .find(|process| process.id == id)
-            .map(|process| process.role)
-            .unwrap_or(ProcessRole::Helper)
-    };
+    let target_of = |id: episode::ProcessId| targets.iter().find(|process| process.id == id);
     match action {
         episode::Action::TrimAndCap { id, cap_mb } => {
-            apply_episode_cap(state, id, role_of(id), cap_mb, true)
+            apply_episode_cap(
+                state,
+                id,
+                target_of(id).map_or(ProcessRole::Helper, |p| p.role),
+                target_of(id).and_then(|p| p.tag.as_deref()),
+                cap_mb,
+                true,
+            )
         }
         episode::Action::Cap { id, cap_mb } => {
-            apply_episode_cap(state, id, role_of(id), cap_mb, false)
+            apply_episode_cap(
+                state,
+                id,
+                target_of(id).map_or(ProcessRole::Helper, |p| p.role),
+                target_of(id).and_then(|p| p.tag.as_deref()),
+                cap_mb,
+                false,
+            )
         }
         episode::Action::Release { id } => {
             if state.active_caps.contains_key(&id) {
@@ -689,6 +740,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             .map(|(process, role)| episode::Process {
                 id: episode_id(process.info.id),
                 role: *role,
+                tag: process.sub_label.clone(),
                 audio_active: process.is_audio,
             })
             .collect()
