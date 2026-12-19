@@ -50,13 +50,28 @@ New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 $OldPortable = Join-Path $Dist "portable"
 if (Test-Path -LiteralPath $OldPortable) { Remove-Item -LiteralPath $OldPortable -Recurse -Force }
+# Build the TypeScript Custom App first; only its bundle, manifest and stylesheet ship.
+$NpmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
+if (-not $NpmCommand) { $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue }
+if (-not $NpmCommand) { throw "npm was not found. Install Node.js 22+ to build the Custom App." }
+Push-Location (Join-Path $Root "app")
+try {
+    & $NpmCommand.Source ci --ignore-scripts
+    if ($LASTEXITCODE -ne 0) { throw "npm ci for the Custom App failed with exit code $LASTEXITCODE." }
+    & $NpmCommand.Source run build
+    if ($LASTEXITCODE -ne 0) { throw "Custom App build failed with exit code $LASTEXITCODE." }
+} finally { Pop-Location }
 New-Item -ItemType Directory -Path (Join-Path $Stage "app") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $Stage "docs") -Force | Out-Null
-Copy-Item -Path (Join-Path $Root "app\*") -Destination (Join-Path $Stage "app") -Recurse -Force
+foreach ($appFile in @("index.js", "manifest.json", "style.css")) {
+    $source = Join-Path $Root ("app\" + $appFile)
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Custom App file $appFile is missing after the build." }
+    Copy-Item -LiteralPath $source -Destination (Join-Path $Stage "app") -Force
+}
 foreach ($doc in @("README.md", "LICENSE", "PRIVACY.md", "SECURITY.md")) {
     Copy-Item -LiteralPath (Join-Path $Root $doc) -Destination $Stage -Force
 }
-foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "BENCHMARKING.md", "SERVER.md", "RELEASE_CHECKLIST.md", "DEVELOPMENT.md")) {
+foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "BENCHMARKING.md", "SERVER.md", "RELEASE_CHECKLIST.md", "DEVELOPMENT.md", "FRONTEND.md")) {
     Copy-Item -LiteralPath (Join-Path $Root ("docs\" + $doc)) -Destination (Join-Path $Stage "docs") -Force
 }
 

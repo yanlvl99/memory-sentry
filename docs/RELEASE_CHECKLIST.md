@@ -1,14 +1,14 @@
 # Release checklist
 
-Do not call the release stable until all required real-desktop tests are complete.
+Do not call the release stable until all required desktop tests are complete.
 
 ## Build and package
 
-- [ ] `cargo test --manifest-path server/Cargo.toml --workspace --locked` passes (the workspace switch also runs the Core, Spotify and Windows crate suites).
+- [ ] The validation commands in [DEVELOPMENT.md](DEVELOPMENT.md#validate) pass.
 - [ ] Windows x64 and ARM64 builds succeed (x86_64-pc-windows-msvc and aarch64-pc-windows-msvc).
 - [ ] The WiX toolset builds the per-user MSI in CI.
-- [ ] Only the official MSI and its SHA-256 checksum are uploaded and independently verified.
-- [ ] Setup version and the version stated in README agree; the changelog accurately describes the unreleased changes.
+- [ ] Only the official MSIs (x64 and ARM64) and their SHA-256 checksums are uploaded and independently verified.
+- [ ] The MSI file names and the server `--version` agree with the version in `server/Cargo.toml` (the MSI ProductVersion is its numeric prefix, without any prerelease suffix); the changelog accurately describes the unreleased changes.
 - [ ] Root README is valid and points at the GitHub Releases MSI as the only installation method.
 - [ ] No Node.js requirement remains for new server installations. Any remaining Node dependency is clearly documented as legacy recovery only.
 
@@ -22,7 +22,9 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Confirm an unresponsive recovery path leaves backups and blocks file removal.
 - [ ] Test legacy Node migration with and without Node.js 22+ and with successful and failed recovery.
 - [ ] Run at least five restore-to-interaction samples on representative low-, mid-, and higher-spec supported PCs; compare medians and record playback continuity, working-set reduction while minimized, UI reload/state retention, any temporary black screen on restore, and time until keyboard/mouse input is accepted.
-- [ ] Verify the five-second confirmation countdown for manual role limits below the role's automatic floor (the dashboard default for that role).
+- [ ] Verify the five-second confirmation countdown for manual role/tag limits below the highest automatic floor among the scope's processes (the dashboard default for that scope), that a tag limit wins over the role limit, and that clearing it falls back to the role limit.
+- [ ] Verify manual trim (this process and all of role) trims resident pages without applying a cap and without a selected trigger.
+- [ ] Verify the update check: prerelease installs see prereleases, stable installs do not, Later dismisses that version, turning the automatic check off stops the request, and Download MSI matches the machine architecture (release-page fallback when the asset is missing).
 - [ ] Verify English/Portuguese UI language selection.
 - [ ] Verify no network telemetry is emitted by the server.
 - [ ] Verify uninstall removes only the Memory Sentry program files and Custom App, leaving the data folder (settings and logs under `%LOCALAPPDATA%\MemorySentryForSpicetify`) intact.
@@ -32,5 +34,5 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Promote `develop` to `main` through a release pull request, then create the version tag on the `main` merge commit; the publish workflow builds and attaches the installers from that tag.
 - [ ] CI passes on the exact release commit.
 - [ ] MSI and SHA-256 files are attached to the correct release.
-- [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 real-desktop test passes.
+- [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 desktop test passes.
 - [ ] Never state the release has no antivirus warnings; the current executable is unsigned.

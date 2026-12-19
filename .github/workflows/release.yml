@@ -14,6 +14,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate release version
         id: version
@@ -28,6 +33,12 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag_name=v$version" >> $env:GITHUB_OUTPUT
+      - name: Typecheck and test the Custom App
+        working-directory: app
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
       - name: Run Rust tests
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build Windows x64 server

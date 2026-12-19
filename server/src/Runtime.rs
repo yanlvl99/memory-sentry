@@ -60,7 +60,18 @@ pub(crate) struct Settings {
     optimize_when_background: bool,
     optimize_when_minimized: bool,
     optimize_when_hidden: bool,
-    manual_role_caps: BTreeMap<ProcessRole, u32>,
+    manual_role_caps: BTreeMap<(ProcessRole, Option<String>), u32>,
+}
+
+impl Settings {
+    /// (role cap, tag cap) for one process; the tag cap wins where a
+    /// single effective limit is needed.
+    fn manual_caps(&self, role: ProcessRole, tag: Option<&str>) -> (Option<u32>, Option<u32>) {
+        (
+            self.manual_role_caps.get(&(role, None)).copied(),
+            tag.and_then(|tag| self.manual_role_caps.get(&(role, Some(tag.to_owned()))).copied()),
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -125,8 +136,6 @@ struct Event {
 
 #[derive(Clone, Debug)]
 struct LastAction {
-    time: String,
-    applied: usize,
     failures: Vec<String>,
 }
 
@@ -160,7 +169,7 @@ pub(crate) struct AppState {
     processes: Vec<memleash::ScannedProcess>,
     snapshot_captured_at_ms: u64,
     snapshot_ok: bool,
-    root_pid: Option<u32>,
+    root_pid: Option<episode::ProcessId>,
     window_state: episode::WindowState,
     window_state_reason: String,
     hidden_since_ms: u64,
@@ -241,7 +250,7 @@ fn default_settings() -> Settings {
         enabled: true,
         hidden_delay_seconds: DEFAULT_HIDDEN_DELAY_SECONDS,
         refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
-        optimize_when_background: true,
+        optimize_when_background: false,
         optimize_when_minimized: true,
         optimize_when_hidden: true,
         manual_role_caps: BTreeMap::new(),
@@ -284,7 +293,7 @@ mod tests {
     fn capped_episode_state(base: &std::path::Path) -> AppState {
         let mut state = build_state(base.to_path_buf(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -372,16 +381,18 @@ mod tests {
     #[test]
     fn manual_caps_per_role() {
         let caps = parse_manual_role_caps(
-            r#"{"manualRoleCaps":["Renderer:40","Renderer:#7:80","Audio:512","Main:3","Unknown:40"]}"#,
+            r#"{"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}"#,
         );
-        assert_eq!(caps.len(), 1);
-        assert_eq!(caps.get(&ProcessRole::Renderer), Some(&40));
+        assert_eq!(caps.len(), 2);
+        assert_eq!(caps.get(&(ProcessRole::Renderer, None)), Some(&40));
+        assert_eq!(caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
         let mut settings = test_settings();
         settings.manual_role_caps = caps;
         let config = episode_config(&settings);
         assert_eq!(config, {
             let mut expected = episode::Config::default();
-            expected = expected.with_manual_cap(ProcessRole::Renderer, Some(40));
+            expected = expected.with_manual_cap(ProcessRole::Renderer, None, Some(40));
+            expected = expected.with_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
             expected
         });
     }
@@ -411,7 +422,7 @@ mod tests {
             (false, true, false, true, (false, true, false)),
             (false, true, true, true, (false, true, true)),
             (true, true, false, true, (true, true, false)),
-            (false, false, false, true, (true, true, true)),
+            (false, false, false, true, (false, true, true)),
             (true, true, true, false, (false, false, false)),
         ] {
             let mut settings = test_settings();
@@ -429,15 +440,15 @@ mod tests {
     #[test]
     fn episode_config_manual_caps() {
         let mut settings = test_settings();
-        settings.manual_role_caps = BTreeMap::from([(ProcessRole::Helper, 44)]);
+        settings.manual_role_caps = BTreeMap::from([((ProcessRole::Helper, None), 44)]);
         let mut expected = episode::Config::default();
-        expected = expected.with_manual_cap(ProcessRole::Helper, Some(44));
+        expected = expected.with_manual_cap(ProcessRole::Helper, None, Some(44));
         assert_eq!(episode_config(&settings), expected);
         settings.manual_role_caps =
-            BTreeMap::from([(ProcessRole::Renderer, 999), (ProcessRole::Gpu, 1)]);
+            BTreeMap::from([((ProcessRole::Renderer, None), 999), ((ProcessRole::Gpu, None), 1)]);
         let mut expected = episode::Config::default();
-        expected = expected.with_manual_cap(ProcessRole::Renderer, Some(MAX_CAP_MB));
-        expected = expected.with_manual_cap(ProcessRole::Gpu, Some(MIN_CAP_MB));
+        expected = expected.with_manual_cap(ProcessRole::Renderer, None, Some(MAX_CAP_MB));
+        expected = expected.with_manual_cap(ProcessRole::Gpu, None, Some(MIN_CAP_MB));
         assert_eq!(episode_config(&settings), expected);
     }
 
@@ -469,14 +480,14 @@ mod tests {
     #[test]
     fn release_retry_keeps_new_cap() {
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
-        let renderer = episode::Process { id, role: ProcessRole::Renderer, audio_active: false };
+        let renderer = episode::Process { id, role: ProcessRole::Renderer, tag: None, audio_active: false };
         let mut policy = episode::Policy::new(episode::Config::default());
         let observe = |policy: &mut episode::Policy, now_ms, window| {
             policy.observe(episode::Observation {
                 now_ms,
                 window,
                 pressure: MemoryPressure::Normal,
-                processes: &[renderer],
+                processes: std::slice::from_ref(&renderer),
             })
         };
         assert!(observe(&mut policy, 0, episode::WindowState::Minimized).is_empty());
@@ -564,7 +575,7 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
         let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
-        let targets = vec![episode::Process { id, role: ProcessRole::Renderer, audio_active: false }];
+        let targets = vec![episode::Process { id, role: ProcessRole::Renderer, tag: None, audio_active: false }];
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
         assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
@@ -591,6 +602,7 @@ mod tests {
         let renderer = episode::Process {
             id: episode::ProcessId { pid: 4, creation_time: 100 },
             role: ProcessRole::Renderer,
+            tag: None,
             audio_active: false,
         };
         for now_ms in [0, 10_000] {
@@ -598,7 +610,7 @@ mod tests {
                 now_ms,
                 window: episode::WindowState::Minimized,
                 pressure: MemoryPressure::Normal,
-                processes: &[renderer],
+                processes: std::slice::from_ref(&renderer),
             });
         }
         assert_eq!(state.policy.desired_cap(renderer.id), Some(32));
@@ -646,7 +658,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-pass-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -717,7 +729,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-shutdown-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -757,7 +769,7 @@ mod tests {
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
         assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
-        state.settings.manual_role_caps.insert(ProcessRole::Renderer, 40);
+        state.settings.manual_role_caps.insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = 21_500;
         maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
         let failures = &state.last_action.as_ref().expect("manual pass").failures;
@@ -781,7 +793,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-beacon-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -819,7 +831,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-purge-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -942,7 +954,7 @@ mod tests {
         let previous = BackupRecord::new(16, false);
         state.active_caps.insert(fake, previous);
         assert!(persist_or_log(&mut state));
-        assert!(apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 8, true).is_err());
+        assert!(apply_episode_cap(&mut state, fake, ProcessRole::Renderer, None, 8, true).is_err());
         assert_eq!(state.active_caps[&fake].applied_maximum_mb, Some(16));
         assert_eq!(load_backup_file(&state.backup_path)[&fake].applied_maximum_mb, Some(16));
 
@@ -950,16 +962,16 @@ mod tests {
         let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
         let stale = BackupRecord::new(16, false);
         state.active_caps.insert(episode::ProcessId { pid: me.pid, creation_time: 999 }, stale);
-        apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, true).expect("trim and cap");
+        apply_episode_cap(&mut state, id, ProcessRole::Renderer, None, 64, true).expect("trim and cap");
         assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
         assert_eq!(load_backup_file(&state.backup_path)[&id].applied_maximum_mb, Some(64));
-        apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, false).expect("cap only");
+        apply_episode_cap(&mut state, id, ProcessRole::Renderer, None, 64, false).expect("cap only");
         restore_one_record(&mut state, id, "test cleanup").expect("own cap releases again");
 
         let blocker = base.join("blocker");
         fs::write(&blocker, "file").expect("blocker file");
         state.backup_path = blocker.join("working-set-backup.tsv");
-        let error = apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 20, false)
+        let error = apply_episode_cap(&mut state, fake, ProcessRole::Renderer, None, 20, false)
             .expect_err("persist failure stops before the pin");
         assert!(error.contains("could not be saved"), "{error}");
         assert_eq!(state.active_caps[&fake].applied_maximum_mb, Some(16));
@@ -991,21 +1003,44 @@ accept_snapshot(&mut state, Vec::new(), now);
         ));
         let settings = test_settings();
         let mut state = build_state(base.clone(), settings);
+        assert!(!state.settings.optimize_when_background);
+        assert!(state.settings.optimize_when_minimized);
+        assert!(state.settings.optimize_when_hidden);
         update_config(
             &mut state,
-            r#"{"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
+            r#"{"optimizeWhenBackground":true,"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
         )
-        .expect("partial trigger change should save");
+        .expect("explicit trigger change should save");
+        assert!(state.settings.optimize_when_background);
         assert!(!state.settings.optimize_when_minimized);
         assert!(!state.settings.optimize_when_hidden);
-        assert!(state.settings.optimize_when_background);
         update_config(&mut state, r#"{"optimizeWhenBackground":false}"#)
             .expect("an all-off trigger set should be coerced");
-        assert!(state.settings.optimize_when_background);
+        assert!(!state.settings.optimize_when_background);
+        assert!(state.settings.optimize_when_minimized);
+        assert!(state.settings.optimize_when_hidden);
         let loaded = load_settings(&state.settings_path).expect("trigger states should persist");
-        assert!(loaded.optimize_when_background);
-        assert!(!loaded.optimize_when_minimized);
-        assert!(!loaded.optimize_when_hidden);
+        assert!(!loaded.optimize_when_background);
+        assert!(loaded.optimize_when_minimized);
+        assert!(loaded.optimize_when_hidden);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn settings_trigger_defaults_preserve_explicit_choices() {
+        let base = std::env::temp_dir().join(format!("mss-trigger-defaults-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("settings.json");
+        let token = "a".repeat(64);
+        for (fields, expected) in [
+            ("", (false, true, true)),
+            (r#","optimizeWhenBackground":true,"optimizeWhenMinimized":false,"optimizeWhenHidden":false"#, (true, false, false)),
+            (r#","optimizeWhenBackground":false,"optimizeWhenMinimized":false,"optimizeWhenHidden":false"#, (false, true, true)),
+        ] {
+            fs::write(&path, format!(r#"{{"token":"{token}"{fields}}}"#)).unwrap();
+            let loaded = load_settings(&path).expect("trigger settings should load");
+            assert_eq!((loaded.optimize_when_background, loaded.optimize_when_minimized, loaded.optimize_when_hidden), expected);
+        }
         let _ = fs::remove_dir_all(base);
     }
 
@@ -1087,10 +1122,10 @@ accept_snapshot(&mut state, Vec::new(), now);
         ));
         let mut settings = test_settings();
         settings.enabled = false;
-        settings.manual_role_caps.insert(ProcessRole::Renderer, 52);
+        settings.manual_role_caps.insert((ProcessRole::Renderer, None), 52);
         write_settings(&path, &settings).expect("settings should be written");
         let loaded = load_settings(&path).expect("settings should load");
-        assert_eq!(loaded.manual_role_caps.get(&ProcessRole::Renderer), Some(&52));
+        assert_eq!(loaded.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&52));
         assert!(!loaded.enabled);
         let _ = fs::remove_file(path);
     }
@@ -1098,7 +1133,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     #[test]
     fn sampler_derives_rates() {
         let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
-        state.root_pid = Some(10);
+        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 5 });
         let row = |cpu_time_ms, page_fault_count| {
             let mut row = scanned(10, Some("spotify.exe"));
             row.info.id.creation_time = 5;
@@ -1125,7 +1160,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut live = scanned(me.pid, Some("spotify.exe"));
         live.info.id = me;
         state.processes = vec![live];
-        state.root_pid = Some(me.pid);
+        state.root_pid = Some(episode_id(me));
         let now = now_ms();
         state.last_status_request_ms = now;
         monitor_pass(&mut state, now);
@@ -1139,7 +1174,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
         state.samples.insert(episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }, Sample { cpu_percent: Some(9.0), page_faults_delta: Some(3), page_faults_per_sec: Some(1.5), ..Sample::default() });
         state.processes = vec![dead];
-        state.root_pid = Some(u32::MAX - 3);
+        state.root_pid = Some(episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 });
         state.last_status_request_ms = now + 4_000;
         monitor_pass(&mut state, now + 4_000);
         assert!(state.processes[0].metrics.is_none(), "inspect error clears metrics");
@@ -1197,7 +1232,20 @@ accept_snapshot(&mut state, Vec::new(), now);
             row(11, 10, "spotify.exe --type=renderer"),
             row(12, 99, "spotify.exe --type=utility"),
         ];
-        state.root_pid = Some(1);
+        // Orphan of a previous root incarnation and its later child stay out.
+        let mut orphan = row(4, 1, "spotify.exe --type=renderer");
+        orphan.info.id.creation_time = 50;
+        let mut orphan_child = row(5, 4, "spotify.exe --type=utility");
+        orphan_child.info.id.creation_time = 150;
+        state.processes.push(orphan);
+        state.processes.push(orphan_child);
+        // Orphan of a reused intermediate pid stays out too.
+        state.processes[1].info.id.creation_time = 200;
+        state.processes[2].info.id.creation_time = 250;
+        let mut mid_orphan = row(6, 2, "spotify.exe --type=utility");
+        mid_orphan.info.id.creation_time = 150;
+        state.processes.push(mid_orphan);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let targets: Vec<(u32, ProcessRole)> =
             descendants(&state).iter().map(|(p, role)| (p.info.id.pid, *role)).collect();
         assert_eq!(
@@ -1208,7 +1256,7 @@ accept_snapshot(&mut state, Vec::new(), now);
                 (3, ProcessRole::Utility)
             ]
         );
-        state.root_pid = Some(10);
+        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 100 });
         let targets: Vec<u32> = descendants(&state).iter().map(|(p, _)| p.info.id.pid).collect();
         assert_eq!(targets, vec![10, 11]);
         state.root_pid = None;
@@ -1236,7 +1284,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{cap_mb}}}"#))
                 .expect("boundary value");
             let persisted = load_settings(&state.settings_path).expect("persisted");
-            assert_eq!(persisted.manual_role_caps.get(&ProcessRole::Renderer), Some(&cap_mb));
+            assert_eq!(persisted.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&cap_mb));
         }
 
         let _ = fs::remove_dir_all(base);
@@ -1253,9 +1301,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         let good_path = state.settings_path.clone();
         state.settings_path = blocker.join("settings.json");
         assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":40}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&MAX_CAP_MB));
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&MAX_CAP_MB));
         assert!(set_manual_cap(&mut state, r#"{"role":"GPU","capMB":40}"#).is_err());
-        assert!(!state.settings.manual_role_caps.contains_key(&ProcessRole::Gpu));
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Gpu, None)));
         state.settings_path = good_path;
 
         let before = fs::read_to_string(&state.settings_path).expect("settings file");
@@ -1263,18 +1311,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(fs::read_to_string(&state.settings_path).unwrap(), before);
         state.settings_path = blocker.join("settings.json");
         assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&MAX_CAP_MB));
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&MAX_CAP_MB));
         state.settings_path = base.join("settings.json");
-        clear_manual_cap(&mut state, r#"{"identity":"Renderer"}"#).expect("clearing a set role");
+        clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).expect("clearing a set role");
         assert!(state.settings.manual_role_caps.is_empty());
         let persisted = load_settings(&state.settings_path).expect("persisted");
         assert!(persisted.manual_role_caps.is_empty());
 
-        state.settings.manual_role_caps.insert(ProcessRole::Renderer, 40);
+        state.settings.manual_role_caps.insert((ProcessRole::Renderer, None), 40);
         state.settings.enabled = false;
         assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":52}"#).is_err());
         assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
-        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1286,9 +1334,9 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#,
         );
         assert_eq!(status, 200);
-        assert_eq!(state.settings.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let persisted = load_settings(&state.settings_path).expect("set should persist");
-        assert_eq!(persisted.manual_role_caps.get(&ProcessRole::Renderer), Some(&40));
+        assert_eq!(persisted.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let (status, _, _) = api_action(
             &mut state,
             r#"{"action":"clearManualCap","role":"Renderer"}"#,
@@ -1357,7 +1405,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     fn window_state_mapping_and_empty_snapshot() {
         let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let (window, _) = observe_window_state(&mut state, false);
         state.window_state = window;
         assert_eq!((window, window_state_label(&state)), (episode::WindowState::Unknown, "not-running"));
@@ -1469,7 +1517,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         assert!(
             payload.contains(r#""capped":true"#)
-                && payload.contains(r#""manualCapMB":40"#)
+                && payload.contains(r#""roleManualCapMB":40"#)
                 && payload.contains(r#""limitMB":32"#),
             "response carries the capped target: {payload}"
         );
@@ -1492,7 +1540,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         state
             .settings
             .manual_role_caps
-            .insert(ProcessRole::Renderer, 40);
+            .insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = now_ms();
         let now = state.snapshot_captured_at_ms;
         maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
@@ -1505,39 +1553,222 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         assert!(
             payload.contains(r#""capped":true"#)
-                && payload.contains(r#""manualCapMB":null"#),
+                && payload.contains(r#""roleManualCapMB":null"#),
             "response carries the automatic cap: {payload}"
         );
         let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
-    fn status_payload_contract() {
+    fn tag_cap_api_and_round_trip() {
+        let base = std::env::temp_dir().join(format!("mss-tag-api-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        state.processes[1].sub_label = Some("#7".to_owned());
+        let (status, _, payload) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#7","capMB":80}"##);
+        assert_eq!(status, 200);
+        assert_eq!(
+            state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
+            Some(80),
+            "tag reaches the episode policy"
+        );
+        assert!(payload.contains(r#""tagManualCapMB":80"#), "{payload}");
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        let loaded = load_settings(&state.settings_path).expect("reload");
+        assert_eq!(loaded.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
+        // Malformed tag must not widen to the role scope.
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#);
+        assert_eq!(status, 400);
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        for tag in ["", "a:b", "has space", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+            let body = format!(
+                r#"{{"action":"setManualCap","role":"Renderer","tag":"{tag}","capMB":40}}"#
+            );
+            let (status, _, _) = api_action(&mut state, &body);
+            assert_eq!(status, 400, "invalid tag {tag:?}");
+        }
+        for body in [
+            r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
+            r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
+            r#"{"action":"trimRole","identity":"Renderer"}"#,
+            r##"{"action":"trimRole","role":"Renderer","tag":"#7"}"##,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":40,"pid":2}"#,
+            r##"{"action":"setManualCap","role":"Renderer","capMB":40,"x":{"tag":"#7"}}"##,
+            r#"[{"action":"shutdown"}]"#,
+            r#"{"action":"shutdown"}junk"#,
+            r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
+            r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
+            r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
+            r##"{"action":"setManualCap","role":"Renderer","\u0074ag":"#7","capMB":4}"##,
+            r#"{"action":"setManualCap","identity":"Renderer","identity":"Main","capMB":4}"#,
+            r#"{"action":"setManualCap","role":"Renderer","identity":"Main","capMB":4}"#,
+        ] {
+            let (status, _, payload) = api_action(&mut state, body);
+            assert_eq!(status, 400, "{body}");
+            assert!(payload.contains("Invalid request."), "{body}: {payload}");
+        }
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        let (status, _, _) = api_action(&mut state, r##"{"action":"clearManualCap","role":"Renderer","tag":"#7"}"##);
+        assert_eq!(status, 200);
+        assert!(state.settings.manual_role_caps.is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trim_manual_refusals() {
+        let base = std::env::temp_dir().join(format!("mss-trim-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        let caps_before = state.active_caps.len();
+        // Reused pid: same pid, different creation.
+        let refused = trim_manual(&mut state, TrimTarget::Process(episode::ProcessId { pid: 2, creation_time: 999 }));
+        assert!(refused.unwrap_err().contains("no longer running"));
+        // Stale snapshot.
+        state.snapshot_captured_at_ms = 1;
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert!(refused.unwrap_err().contains("stale"));
+        state.snapshot_captured_at_ms = now_ms();
+        // Disabled is the kill switch.
+        state.settings.enabled = false;
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert_eq!(refused.unwrap_err(), "Memory Sentry is off.");
+        state.settings.enabled = true;
+        state.shutdown_requested = true;
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert_eq!(refused.unwrap_err(), "Memory Sentry is off.");
+        state.shutdown_requested = false;
+        state.processes[0].is_main = false;
+        let refused = trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer));
+        assert!(refused.unwrap_err().contains("no longer running"));
+        state.processes[0].is_main = true;
+        assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        // Success path: trim this test process as a descendant; no cap appears.
+        let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
+        let mut own = scanned(me.pid, Some("spotify.exe --type=renderer"));
+        own.info.id = me;
+        own.info.parent_pid = 1;
+        state.processes.push(own);
+        state.snapshot_captured_at_ms = now_ms();
+        // Observable effect: touched pages leave the working set.
+        let mut blob = vec![0u8; 64 * 1024 * 1024];
+        for page in blob.chunks_mut(4096) { page[0] = 1; }
+        let before = memleash::inspect(me).expect("inspect").working_set_mb;
+        assert!(trim_manual(&mut state, TrimTarget::Process(episode_id(me))).is_ok());
+        let after = memleash::inspect(me).expect("inspect").working_set_mb;
+        assert!(after < before - 16.0, "trim lowered resident pages: {before} -> {after}");
+        assert_eq!(blob[0], 1);
+        assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        // Role trim reaches the same descendant (fake renderer removed first).
+        state.processes.retain(|p| p.info.id.pid != 2);
+        state.snapshot_captured_at_ms = now_ms();
+        assert!(trim_manual(&mut state, TrimTarget::Role(ProcessRole::Renderer)).is_ok());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ambiguous_post_guard_covers_config() {
+        use std::io::{Read, Write};
+        let base = std::env::temp_dir().join(format!("mss-http-{}-{}", std::process::id(), now_ms()));
+        let state = build_state(base.clone(), test_settings());
+        let port = state.settings.port;
+        let shared = Arc::new(Mutex::new(state));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            handle_http_request(stream, shared);
+        });
+        let body = r#"{"enabled":true,"enabled":false}"#;
+        let mut client = std::net::TcpStream::connect(addr).expect("connect");
+        write!(
+            client,
+            "POST /api/config HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://xpui.app.spotify.com\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+            "a".repeat(64),
+            body.len()
+        )
+        .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        server.join().expect("server");
+        assert!(response.contains("400"), "{response}");
+        assert!(response.contains("Invalid request."), "{response}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manual_cap_cardinality() {
+        let base = std::env::temp_dir().join(format!("mss-card-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        for i in 0..MAX_MANUAL_CAPS {
+            state.settings.manual_role_caps.insert(
+                (ProcessRole::Renderer, Some(format!("#{i}"))),
+                40,
+            );
+        }
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#new","capMB":40}"##);
+        assert_eq!(status, 400, "65th new key rejected");
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#0","capMB":41}"##);
+        assert_eq!(status, 200, "editing an existing key still works");
+        let many = (0..MAX_MANUAL_CAPS + 5)
+            .map(|i| format!("\"Renderer:@#{i}:40\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let parsed = parse_manual_role_caps(&format!("{{\"manualRoleCaps\":[{many}]}}"));
+        assert_eq!(parsed.len(), MAX_MANUAL_CAPS);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn status_payload_shape() {
         let base = std::env::temp_dir().join(format!("mss-status-contract-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state
             .settings
             .manual_role_caps
-            .insert(ProcessRole::Renderer, 40);
+            .insert((ProcessRole::Renderer, None), 40);
         let mut utility = scanned(3, Some("spotify.exe --type=utility"));
         utility.info.parent_pid = 1;
         state.processes.push(utility);
         let recycled = BackupRecord::new(8, false);
         state.active_caps.insert(episode::ProcessId { pid: 3, creation_time: 999 }, recycled);
 
+        state.processes[1].sub_label = Some("#7".to_owned());
+        state.settings.manual_role_caps.insert((ProcessRole::Renderer, Some("#7".to_owned())), 80);
         let payload = status_payload(&state);
         assert!(
-            payload.contains(r#""rootPid":1"#)
-                && payload.contains(r#""windowState":"minimized""#),
+            payload.contains(r##""subLabel":"#7""##)
+                && payload.contains(r#""roleManualCapMB":40,"tagManualCapMB":80"#),
+            "tag cap in payload: {payload}"
+        );
+        assert!(
+            payload.contains(r#""windowState":"minimized""#)
+                && !payload.contains(r#""rootPid""#)
+                && !payload.contains(r#""lastAction""#),
             "spotify block: {payload}"
         );
         assert!(
             payload.contains(r#""policy":{"minMB":4,"maxMB":256}"#),
             "policy range: {payload}"
         );
-        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
-        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":40,"defaultCapMB":32"#), "renderer: {payload}");
-        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
+        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":32"#), "renderer: {payload}");
+        assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        // An active audio session decides the reported default, not the role.
+        state.processes[2].is_audio = true;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""role":"Utility""#) && payload.contains(r#""defaultCapMB":46"#), "audio utility: {payload}");
+        // Instantaneous scarcity alone does not move the reported default:
+        // the running episode locked the normal level.
+        state.current_pressure = MemoryPressure::Low;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""defaultCapMB":46"#), "locked normal audio utility: {payload}");
+        // Once an observation escalates the episode to scarce, the reported
+        // default stays at the scarce floor after pressure recovers.
+        state.snapshot_captured_at_ms = now_ms();
+        maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
+        state.current_pressure = MemoryPressure::Normal;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
+        state.processes[2].is_audio = false;
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
         state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
@@ -1551,7 +1782,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.telemetry.sample_interval_ms = Some(2_000);
         let payload = status_payload(&state);
         assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#), "measured: {payload}");
-        assert!(payload.contains(r#""pageFaultDelta":9,"pageFaultsPerSecond":4.500,"sampleIntervalMs":2000"#), "telemetry: {payload}");
+        assert!(payload.contains(r#""pageFaultsPerSecond":4.500"#) && !payload.contains(r#""pageFaultDelta""#), "telemetry: {payload}");
         let _ = fs::remove_dir_all(base);
     }
 }

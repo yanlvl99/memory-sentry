@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "contractVersion": 2,
+  "config": {
+    "enabled": true,
+    "hiddenDelaySeconds": 2,
+    "refreshIntervalMs": 1000,
+    "optimizeWhenBackground": false,
+    "optimizeWhenMinimized": true,
+    "optimizeWhenHidden": true,
+    "policy": { "minMB": 4, "maxMB": 256 }
+  }
+}

@@ -17,10 +17,32 @@ jobs:
       - name: Test platform-independent Rust policy
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
 
+  front-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Typecheck, test and build the Custom App
+        working-directory: app
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+          npm run build
+
   windows-setup-build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked

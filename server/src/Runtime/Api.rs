@@ -7,6 +7,17 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
+pub(crate) const API_VERSION: u32 = 2;
+
+pub(crate) fn error_payload(code: &str, message: &str) -> String {
+    format!(
+        "{{\"ok\":false,\"contractVersion\":{},\"error\":{},\"errorCode\":{}}}",
+        API_VERSION,
+        json_quote(message),
+        json_quote(code)
+    )
+}
+
 pub(crate) fn public_config(settings: &Settings) -> String {
     format!(
         "{{\"enabled\":{},\"hiddenDelaySeconds\":{},\"refreshIntervalMs\":{},\"optimizeWhenBackground\":{},\"optimizeWhenMinimized\":{},\"optimizeWhenHidden\":{},\"policy\":{{\"minMB\":{},\"maxMB\":{}}}}}",
@@ -27,7 +38,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let record = state.active_caps.get(&episode_id(p.info.id));
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
-        let manual_cap = state.settings.manual_role_caps.get(role).copied();
+        let (role_manual_cap, tag_manual_cap) =
+            state.settings.manual_caps(*role, p.sub_label.as_deref());
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -38,19 +50,19 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
-            json_optional_string(p.sub_label.as_deref()),
-            json_optional_number(p.metrics.map(|m| m.working_set_mb)),
-            json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
-            json_optional_number(sample.cpu_percent),
-            json_optional_u64(sample.page_faults_delta),
-            json_optional_number(sample.page_faults_per_sec),
+            json_opt_str(p.sub_label.as_deref()),
+            json_opt_num(p.metrics.map(|m| m.working_set_mb)),
+            json_opt_num(p.metrics.and_then(|m| m.private_working_set_mb)),
+            json_opt_num(sample.cpu_percent),
+            json_opt_num(sample.page_faults_per_sec),
             capped,
             record.map(|r| r.manual).unwrap_or(false),
-            current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            episode::provisional_floor_mb(*role),
+            json_opt_u32(current_cap),
+            json_opt_u32(role_manual_cap),
+            json_opt_u32(tag_manual_cap),
+            state.policy.default_cap_mb(*role, p.is_audio, state.current_pressure),
         );
     }
 
@@ -67,26 +79,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_quote(&e.message)
         );
     }
-
-    let last_action = state
-        .last_action
-        .as_ref()
-        .map(|action| {
-            let mut failures_buf = String::new();
-            for failure in action.failures.iter() {
-                if !failures_buf.is_empty() {
-                    failures_buf.push(',');
-                }
-                let _ = write!(failures_buf, "{}", json_quote(failure));
-            }
-            format!(
-                "{{\"time\":{},\"applied\":{},\"failures\":[{}]}}",
-                json_quote(&action.time),
-                action.applied,
-                failures_buf
-            )
-        })
-        .unwrap_or_else(|| "null".to_string());
 
     let hidden_seconds = if state.hidden_since_ms > 0 {
         now_ms().saturating_sub(state.hidden_since_ms) / 1000
@@ -116,29 +108,25 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf
     );
     let telemetry = format!(
-        "{{\"lastRestoreDurationMs\":{},\"lastRestoreAt\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultDelta\":{},\"pageFaultsPerSecond\":{},\"sampleIntervalMs\":{}}}",
-        json_optional_number(state.telemetry.last_restore_duration_ms),
-        json_optional_string(state.telemetry.last_restore_at.as_deref()),
+        "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
+        json_opt_num(state.telemetry.last_restore_duration_ms),
         state.telemetry.last_restore_restored,
         state.telemetry.last_restore_failures,
-        json_optional_u64(state.telemetry.page_fault_delta),
-        json_optional_number(state.telemetry.page_faults_per_second),
-        json_optional_u64(state.telemetry.sample_interval_ms)
+        json_opt_num(state.telemetry.page_faults_per_second)
     );
 
     format!(
-        "{{\"ok\":true,\"helper\":{{\"version\":{},\"startedAt\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        API_VERSION,
         json_quote(VERSION),
         json_quote(&state.started_at),
-        state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
+        json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
         json_quote(window_state_label(state)),
-        json_quote(&state.window_state_reason),
         hidden_seconds,
         state.client_foreground,
-        json_optional_number(client_state_age_seconds.map(|v| v as f64)),
+        json_opt_num(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
-        last_action,
         telemetry,
         json_quote(&state.last_error),
         events_buf
@@ -170,19 +158,17 @@ pub(crate) fn json_num(value: f64) -> String {
         "0".to_string()
     }
 }
-pub(crate) fn json_optional_number(value: Option<f64>) -> String {
+pub(crate) fn json_opt_num(value: Option<f64>) -> String {
     value
         .filter(|v| v.is_finite())
         .map(json_num)
         .unwrap_or_else(|| "null".to_string())
 }
-pub(crate) fn json_optional_u64(value: Option<u64>) -> String {
-    value
-        .map(|v| v.to_string())
-        .unwrap_or_else(|| "null".to_string())
-}
-pub(crate) fn json_optional_string(value: Option<&str>) -> String {
+pub(crate) fn json_opt_str(value: Option<&str>) -> String {
     value.map(json_quote).unwrap_or_else(|| "null".to_string())
+}
+pub(crate) fn json_opt_u32(value: Option<u32>) -> String {
+    value.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
 }
 
 pub(crate) struct HttpRequest {
@@ -323,21 +309,47 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<ProcessRole, String> {
-    if !state.settings.enabled {
-        return Err(format!(
-            "Enable Memory Sentry before {action} a manual role limit."
-        ));
-    }
-    parse_json_string(body, "role")
-        .or_else(|| parse_json_string(body, "identity"))
-        .and_then(|value| ProcessRole::from_label(&value))
-        .ok_or_else(|| "A valid process role is required.".to_string())
+/// Substring parsing reads the first key; duplicates and escapes would make
+/// scope ambiguous, so every action rejects them.
+fn ambiguous_body(body: &str) -> bool {
+    let flat = body.trim();
+    !flat.starts_with('{')
+        || !flat.ends_with('}')
+        || flat.matches('{').count() != 1
+        || flat.matches('}').count() != 1
+        || body.contains('\\')
+        || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
+            .iter()
+            .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
 }
 
+fn manual_cap_key(
+    state: &AppState,
+    body: &str,
+    action: &str,
+) -> Result<(ProcessRole, Option<String>), String> {
+    if !state.settings.enabled {
+        return Err(format!(
+            "Enable Memory Sentry before {action} a manual limit."
+        ));
+    }
+    let role = parse_json_string(body, "role")
+        .and_then(|value| ProcessRole::from_label(&value))
+        .ok_or_else(|| "A valid process role is required.".to_string())?;
+    let tag = parse_json_string(body, "tag");
+    if tag.is_none() && body.contains("\"tag\"") {
+        return Err("A valid process tag is required.".to_string());
+    }
+    if let Some(tag) = &tag {
+        if !valid_tag(tag) {
+            return Err("A valid process tag is required.".to_string());
+        }
+    }
+    Ok((role, tag))
+}
 
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let role = manual_cap_role(state, body, "setting")?;
+    let key = manual_cap_key(state, body, "setting")?;
     let cap_mb = parse_json_number(body, "capMB")
         .and_then(|value| u32::try_from(value).ok())
         .ok_or("A whole-number limit is required.")?;
@@ -346,17 +358,22 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
             "Manual limits must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."
         ));
     }
-    let previous = state.settings.manual_role_caps.insert(role, cap_mb);
-    save_manual_cap(state, role, previous)
+    if !state.settings.manual_role_caps.contains_key(&key)
+        && state.settings.manual_role_caps.len() >= MAX_MANUAL_CAPS
+    {
+        return Err("Too many manual limits.".to_string());
+    }
+    let previous = state.settings.manual_role_caps.insert(key.clone(), cap_mb);
+    save_manual_cap(state, key, previous)
 }
 
 fn save_manual_cap(
     state: &mut AppState,
-    role: ProcessRole,
+    key: (ProcessRole, Option<String>),
     previous: Option<u32>,
 ) -> Result<(), String> {
     if let Err(error) = write_settings(&state.settings_path, &state.settings) {
-        rollback(&mut state.settings.manual_role_caps, role, previous);
+        rollback(&mut state.settings.manual_role_caps, key, previous);
         return Err(error);
     }
     maybe_episode_optimize(state, now_ms(), memory_pressure());
@@ -364,12 +381,12 @@ fn save_manual_cap(
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let role = manual_cap_role(state, body, "clearing")?;
-    let previous = state.settings.manual_role_caps.remove(&role);
+    let key = manual_cap_key(state, body, "clearing")?;
+    let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
         return Ok(());
     }
-    save_manual_cap(state, role, previous)
+    save_manual_cap(state, key, previous)
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
@@ -387,7 +404,8 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         next.optimize_when_hidden = value;
     }
     if !next.optimize_when_background && !next.optimize_when_minimized && !next.optimize_when_hidden {
-        next.optimize_when_background = true;
+        next.optimize_when_minimized = true;
+        next.optimize_when_hidden = true;
     }
     next.hidden_delay_seconds = parse_json_number_f64(body, "hiddenDelaySeconds")
         .unwrap_or(next.hidden_delay_seconds)
@@ -432,49 +450,56 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
 }
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
+    if ambiguous_body(body) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
+    }
     let action = parse_json_string(body, "action").unwrap_or_default();
-    match action.as_str() {
-        "setManualCap" | "clearManualCap" => {
-            let result = if action == "setManualCap" {
-                set_manual_cap(state, body)
-            } else {
-                clear_manual_cap(state, body)
-            };
-            match result {
-                Ok(()) => (
-                    200,
-                    "OK",
-                    format!("{{\"ok\":true,\"status\":{}}}", status_payload(state)),
-                ),
-                Err(error) => (
-                    400,
-                    "Bad Request",
-                    format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error)),
-                ),
+    let foreign: &[&str] = match action.as_str() {
+        "setManualCap" => &["pid", "creation", "identity"],
+        "clearManualCap" => &["pid", "creation", "capMB", "identity"],
+        "trimProcess" => &["role", "identity", "tag", "capMB"],
+        "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
+        "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
+        _ => &[],
+    };
+    if foreign.iter().any(|key| body.contains(&format!("\"{key}\""))) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
+    }
+    let result = match action.as_str() {
+        "setManualCap" => set_manual_cap(state, body),
+        "clearManualCap" => clear_manual_cap(state, body),
+        "trimProcess" => {
+            let pid = parse_json_number(body, "pid").and_then(|v| u32::try_from(v).ok());
+            let creation = parse_json_string(body, "creation").and_then(|v| v.parse::<u64>().ok());
+            match (pid, creation) {
+                (Some(pid), Some(creation_time)) => {
+                    trim_manual(state, TrimTarget::Process(episode::ProcessId { pid, creation_time }))
+                }
+                _ => Err("A process identity is required.".to_string()),
             }
         }
+        "trimRole" => match parse_json_string(body, "role")
+            .and_then(|value| ProcessRole::from_label(&value))
+        {
+            Some(role) => trim_manual(state, TrimTarget::Role(role)),
+            None => Err("A valid process role is required.".to_string()),
+        },
         "shutdown" => {
             // Only partial shutdown forgets caps; full shutdown exits.
             let result = restore_all(state, "installer shutdown request");
             if result.1 > 0 {
-                // Released caps must not stay applied in policy bookkeeping.
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());
-            } else {
-                state.shutdown_requested = true;
+                return (409, "Conflict", error_payload("restore_incomplete", "Some process limits could not be released yet."));
             }
-            let payload = format!("{{\"ok\":{}}}", result.1 == 0);
-            if result.1 == 0 {
-                (200, "OK", payload)
-            } else {
-                (409, "Conflict", payload)
-            }
+            state.shutdown_requested = true;
+            return (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{API_VERSION}}}"));
         }
-        _ => (
-            400,
-            "Bad Request",
-            r#"{"ok":false,"error":"Unknown action."}"#.to_string(),
-        ),
+        _ => return (400, "Bad Request", error_payload("unknown_action", "Unknown action.")),
+    };
+    match result {
+        Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{API_VERSION},\"status\":{}}}", status_payload(state))),
+        Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
     }
 }
 
@@ -496,7 +521,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
                 stream,
                 400,
                 "Bad Request",
-                &format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error)),
+                &error_payload("bad_request", &error),
                 None,
             );
             return;
@@ -522,7 +547,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Host is not allowed."}"#,
+            &error_payload("host_not_allowed", "Host is not allowed."),
             None,
         );
         return;
@@ -532,7 +557,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Origin is not allowed."}"#,
+            &error_payload("origin_not_allowed", "Origin is not allowed."),
             None,
         );
         return;
@@ -549,7 +574,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
                 stream,
                 500,
                 "Internal Server Error",
-                r#"{"ok":false,"error":"State unavailable."}"#,
+                &error_payload("state_unavailable", "State unavailable."),
                 Some(origin),
             );
             return;
@@ -567,7 +592,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Invalid local token."}"#,
+            &error_payload("invalid_token", "Invalid local token."),
             Some(origin),
         );
         return;
@@ -579,20 +604,24 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
         }
+        ("POST", path) if path != "/api/action" && ambiguous_body(&request.body) => {
+            let payload = error_payload("bad_request", "Invalid request.");
+            write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
+        }
         ("POST", "/api/window-state") => {
             apply_window_state(&mut state, &request.body, now_ms());
-            write_http_response(stream, 200, "OK", r#"{"ok":true}"#, Some(origin));
+            write_http_response(stream, 200, "OK", &format!(r#"{{"ok":true,"contractVersion":{API_VERSION}}}"#), Some(origin));
         }
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
             Ok(()) => {
                 let payload = format!(
-                    "{{\"ok\":true,\"config\":{}}}",
-                    public_config(&state.settings)
+                    "{{\"ok\":true,\"contractVersion\":{},\"config\":{}}}",
+                    API_VERSION, public_config(&state.settings)
                 );
                 write_http_response(stream, 200, "OK", &payload, Some(origin));
             }
             Err(error) => {
-                let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
+                let payload = error_payload("bad_request", &error);
                 write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
             }
         },
@@ -604,7 +633,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             404,
             "Not Found",
-            r#"{"ok":false,"error":"Endpoint not found."}"#,
+            &error_payload("not_found", "Endpoint not found."),
             Some(origin),
         ),
     }
@@ -742,11 +771,35 @@ mod tests {
     }
 
     #[test]
+    fn contract_fixtures_match_the_wire_shape() {
+        // Shared with the TypeScript decoder tests, which decode them fully;
+        // this side only pins the version both sides agree on.
+        for fixture in [
+            include_str!("../../../contract/fixtures/status.json"),
+            include_str!("../../../contract/fixtures/config.json"),
+            include_str!("../../../contract/fixtures/error.json"),
+        ] {
+            assert!(
+                fixture.contains(&format!("\"contractVersion\": {API_VERSION}")),
+                "{fixture}"
+            );
+        }
+        assert_eq!(
+            error_payload("bad_request", "Nope."),
+            format!(
+                r#"{{"ok":false,"contractVersion":{API_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
+            )
+        );
+    }
+
+    #[test]
     fn non_finite_numbers_serialize_as_zero_or_null() {
         assert_eq!(json_num(f64::NAN), "0");
         assert_eq!(json_num(f64::INFINITY), "0");
-        assert_eq!(json_optional_number(Some(f64::NAN)), "null");
-        assert_eq!(json_optional_number(Some(12.5)), "12.500");
-        assert_eq!(json_optional_string(None), "null");
+        assert_eq!(json_opt_num(Some(f64::NAN)), "null");
+        assert_eq!(json_opt_num(Some(12.5)), "12.500");
+        assert_eq!(json_opt_str(None), "null");
+        assert_eq!(json_opt_u32(None), "null");
+        assert_eq!(json_opt_u32(Some(32)), "32");
     }
 }

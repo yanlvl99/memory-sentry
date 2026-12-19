@@ -51,7 +51,7 @@ Open Memory Sentry from Spotify's sidebar.
 
 The main memory mode has two states:
 
-- **Enabled:** Runs the episode policy and allows manual cap values per role.
+- **Enabled:** Runs the episode policy and allows manual cap values per role or per process tag.
 - **Disabled:** Stops applying new limits and releases the caps already applied.
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
@@ -85,33 +85,33 @@ If restoration cannot be confirmed, recovery data is retained for another attemp
 Memory Sentry is designed to run locally.
 
 - No telemetry, analytics SDK, crash-reporting service, or remote logging.
+- When the dashboard opens, it checks GitHub Releases for a newer version. That automatic check can be turned off in Settings > About, and nothing downloads or installs by itself.
 - The server API binds to `127.0.0.1` and requires an internal per-install token.
 - Settings, recovery data, and diagnostic logs stay on the PC.
-- Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not intentionally read or stored.
+- Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not read or stored.
 - The installer runs per-user and does not require administrator privileges.
 
 See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for more details.
 
 ## Development
 
-The project uses Rust for the Windows server and JavaScript for the Spicetify Custom App.
+The project uses Rust for the Windows server and TypeScript for the Spicetify Custom App.
 
 Requirements:
 - Stable Rust toolchain.
+- Node.js 22+ for the Custom App build.
 
-Run the main checks from the repository root:
+The validation commands live in the [Development Guide](docs/DEVELOPMENT.md#validate).
 
-```bash
-cargo test --manifest-path server/Cargo.toml --locked
-```
-
-CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on real Windows desktop systems.
+CI also builds the Windows x64 and ARM64 packages. Automated checks do not replace testing the full application with Spotify on a Windows desktop.
 
 See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testing details.
 
 ## Documentation
 
 - [Installation Guide](docs/INSTALLATION.md)
+- [Server Guide](docs/SERVER.md)
+- [Frontend Guide](docs/FRONTEND.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Benchmarking Guide](docs/BENCHMARKING.md)
 - [Development Guide](docs/DEVELOPMENT.md)

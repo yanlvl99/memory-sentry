@@ -2,9 +2,9 @@
 
 Memory Sentry supports Windows 10 and Windows 11 desktop editions only. These steps apply to the experimental Memory Sentry server.
 
-## Dashboard shows "connection unavailable"
+## Dashboard shows "Memory Sentry server is not connected"
 
-The dashboard shows the detailed connection error. The launcher creates `%LOCALAPPDATA%\MemorySentryForSpicetify\logs\startup.log` before reading settings, so early configuration failures should now be recorded too.
+Under that heading the dashboard shows setup steps, not the raw connection error. If it instead says the app and server versions do not match, the installed Custom App and server come from different releases; rerun the official MSI so both are installed together. The launcher creates `%LOCALAPPDATA%\MemorySentryForSpicetify\logs\startup.log` before reading settings, so early configuration failures should now be recorded too.
 
 The single supported installation method is the official per-user MSI at https://github.com/yanlvl99/memory-sentry/releases; there is no separate build or custom portable installer.
 
@@ -45,7 +45,7 @@ Memory Sentry is designed to substantially reduce Spotify's resident working set
 
 On very low-end PCs, the window can briefly appear black while Spotify's interface becomes visible again. **That alone does not prove a reload or loss of state.** Check whether the previous page and UI state return as they were. Input may also take a few seconds to respond after the window is restored. A persistent black screen, lost state, crash, interrupted playback, or unusably long delay is not something to dismiss as normal.
 
-The dashboard's **Limit restoration duration** measures the server's limit-restoration operation, not the time until Spotify accepts the first input. Page faults may contribute to delay, but the available counters do not identify the cause of a particular event. If the problem persists, turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include local logs plus manually measured restore-to-interaction times in a report.
+The dashboard's **Limit restoration duration** measures the server's limit-restoration operation, not the time until Spotify accepts the first input. Page faults may contribute to delay, but the available counters do not identify the cause of a particular event. If the problem persists, turn **Memory Sentry off** by selecting **Disabled** in the Overview memory mode to stop all limits, then include local logs plus manually measured restore-to-interaction times in a report.
 
 ## Working set dropped, but commit size or pagefile activity did not
 
@@ -55,7 +55,7 @@ Private working set, commit size, and pagefile I/O are different measurements. P
 
 The server acts only on Spotify's process tree, never system-wide; see the [episode policy](SERVER.md#current-behavior). Applied caps are recorded so they can be released back to the Windows defaults, though that release is not guaranteed to complete immediately.
 
-If hard faults, pagefile I/O, or restore latency rise sharply on a low-memory PC, the limits may be too aggressive for that machine. Turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include the measurements in a report.
+If hard faults, pagefile I/O, or restore latency rise sharply on a low-memory PC, the limits may be too aggressive for that machine. Turn **Memory Sentry off** by selecting **Disabled** in the Overview memory mode to stop all limits, then include the measurements in a report.
 
 ## Uninstall stops because recovery failed
 

@@ -6,7 +6,29 @@ Process discovery, classification, command lines, memory counters and the workin
 
 ## Current behavior
 
-After the configured background delay in a selected trigger state (minimized, visible but unfocused, or hidden in the tray), each process in Spotify's tree is trimmed once per background episode and capped at its role floor, even when memory is plentiful; scarce memory uses the lower floor, housekeeping roles first. Only the foreground, an unknown window state, or a state whose trigger is not selected stays uncapped. A process with an active audio session caps at the audio floor (46 MB, or 36 MB under scarcity) whatever its role label; no automatic cap passes 46 MB. Returning to the foreground, an unknown window state, or disabling releases everything, and startup releases whatever a previous run left. A manual limit is per role and only sets the cap value when a selected trigger applies. Role floors are provisional starting points for pilot calibration, not measured values. A cap trims first, then pins floor and ceiling at the same value — trimming after pinning would empty the working set past the hard floor. If pinning fails with a Win32 error, the server falls back to a ceiling-only cap at the same value and logs it as such.
+- At least one trigger always stays selected (minimized, visible but unfocused, or hidden in the
+  tray). Fresh settings select minimized and tray; visible but unfocused is opt-in. Existing
+  settings keep their saved trigger choices. After the configured background delay in a selected
+  trigger state, each process in Spotify's tree is trimmed once per background episode and capped at its role floor, even when
+  memory is plentiful; scarce memory uses the lower floor, housekeeping roles first.
+- Only the foreground, an unknown window state, or a state whose trigger is not selected stays
+  uncapped. Returning to the foreground, an unknown window state, or disabling releases
+  everything, and startup releases whatever a previous run left.
+- A process with an active audio session caps at the audio floor (46 MB, or 36 MB under scarcity)
+  whatever its role label; no automatic cap passes 46 MB. The status payload reports that same
+  value as the process's `defaultCapMB`: while an episode runs it follows the episode's locked
+  pressure level (scarcity only escalates within an episode, never relaxes), and with no episode
+  running it previews the current pressure. `pressureLevel` stays the instantaneous reading.
+- A manual limit is 4-256 MB, per role or per tag (the process sub-label, such as `#7` or
+  `network`). A tag limit wins over the role limit, and a manual limit wins over the role, audio
+  and scarcity floors; either only sets the cap value when a selected trigger applies. Clearing a
+  tag limit falls back to the role limit, or to the automatic floor when there is none.
+- A user-requested trim from the process menu trims resident pages only: it applies no cap and
+  needs no trigger.
+- Role floors are provisional starting points for pilot calibration, not measured values.
+- A cap trims first, then pins floor and ceiling at the same value — trimming after pinning would
+  empty the working set past the hard floor. If pinning fails with a Win32 error, the server falls
+  back to a ceiling-only cap at the same value and logs it as such.
 
 ## Safety model
 
@@ -31,4 +53,4 @@ The current release is unsigned and may show SmartScreen or antivirus reputation
 
 ## Status
 
-The project is experimental. Unit tests, cross-compilation and CI packaging do not replace real-desktop validation: playback continuity, foreground restoration, startup recovery, upgrade and uninstall behavior on real Windows 10 and 11 desktops with Spotify and Spicetify installed still need to be measured before a release is called stable.
+The project is experimental. Unit tests, cross-compilation and CI packaging do not replace desktop validation: playback continuity, foreground restoration, startup recovery, upgrade and uninstall behavior on Windows 10 and 11 desktops with Spotify and Spicetify installed still need to be measured before a release is called stable.

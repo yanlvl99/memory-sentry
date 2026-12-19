@@ -308,17 +308,33 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
 }
 
 pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, ProcessRole)> {
-    let Some(root_pid) = state.root_pid else {
+    let Some(root) = state
+        .processes
+        .iter()
+        .find(|p| Some(episode_id(p.info.id)) == state.root_pid && p.is_main)
+    else {
         return Vec::new();
     };
+    let (root_pid, root_creation) = (root.info.id.pid, root.info.id.creation_time);
     let ids = memleash::descendant_pids(
-        state.processes.iter().map(|p| (p.info.id.pid, p.info.parent_pid)),
+        state
+            .processes
+            .iter()
+            .filter(|p| {
+                p.info.id.creation_time >= root_creation
+                    && (p.info.id.pid == root_pid
+                        || state.processes.iter().any(|parent| {
+                            parent.info.id.pid == p.info.parent_pid
+                                && parent.info.id.creation_time <= p.info.id.creation_time
+                        }))
+            })
+            .map(|p| (p.info.id.pid, p.info.parent_pid)),
         root_pid,
     );
     state
         .processes
         .iter()
-        .filter(|p| ids.contains(&p.info.id.pid))
+        .filter(|p| ids.contains(&p.info.id.pid) && p.info.id.creation_time >= root_creation)
         .filter_map(|p| ProcessRole::from_label(&p.role).map(|role| (p, role)))
         .collect()
 }
@@ -327,6 +343,7 @@ pub(crate) fn apply_episode_cap(
     state: &mut AppState,
     id: episode::ProcessId,
     role: ProcessRole,
+    tag: Option<&str>,
     cap_mb: u32,
     trim_first: bool,
 ) -> Result<(), String> {
@@ -348,7 +365,8 @@ pub(crate) fn apply_episode_cap(
             );
         }
     }
-    let manual = state.settings.manual_role_caps.contains_key(&role);
+    let (role_cap, tag_cap) = state.settings.manual_caps(role, tag);
+    let manual = tag_cap.or(role_cap).is_some();
     state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());
@@ -535,10 +553,52 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config.enabled = settings.enabled;
     config.triggers = triggers;
     config.background_delay_ms = (settings.hidden_delay_seconds * 1000.0) as u64;
-    for (role, cap_mb) in &settings.manual_role_caps {
-        config = config.with_manual_cap(*role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
+    for ((role, tag), cap_mb) in &settings.manual_role_caps {
+        config = config.with_manual_cap(
+            *role,
+            tag.as_deref(),
+            Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)),
+        );
     }
     config
+}
+
+/// User-requested trim: trims resident pages only, never applies a cap and
+/// needs no trigger. Identity is revalidated by MemLeash on the same handle.
+pub(crate) enum TrimTarget {
+    Process(episode::ProcessId),
+    Role(ProcessRole),
+}
+
+pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<(), String> {
+    if !state.settings.enabled || state.shutdown_requested {
+        return Err("Memory Sentry is off.".to_string());
+    }
+    if !snapshot_fresh(state, now_ms()) {
+        return Err("Process list is stale; try again.".to_string());
+    }
+    let targets: Vec<episode::ProcessId> = descendants(state)
+        .iter()
+        .filter(|(process, process_role)| match target {
+            TrimTarget::Role(role) => *process_role == role,
+            TrimTarget::Process(id) => episode_id(process.info.id) == id,
+        })
+        .map(|(process, _)| episode_id(process.info.id))
+        .collect();
+    if targets.is_empty() {
+        return Err("That process is no longer running.".to_string());
+    }
+    let mut failures = Vec::new();
+    for target in &targets {
+        if let Err(error) = memleash::empty_working_set(memleash_id(*target)) {
+            failures.push(format!("PID {}: {error}", target.pid));
+        }
+    }
+    let trimmed = targets.len() - failures.len();
+    if trimmed > 0 {
+        log_event(state, format!("Trimmed {trimmed} process(es) on request; no limit applied."), "info");
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
 
 pub(crate) fn execute_action(
@@ -546,19 +606,17 @@ pub(crate) fn execute_action(
     action: episode::Action,
     targets: &[episode::Process],
 ) -> Result<(), String> {
-    let role_of = |id: episode::ProcessId| {
-        targets
-            .iter()
-            .find(|process| process.id == id)
-            .map(|process| process.role)
-            .unwrap_or(ProcessRole::Helper)
-    };
     match action {
-        episode::Action::TrimAndCap { id, cap_mb } => {
-            apply_episode_cap(state, id, role_of(id), cap_mb, true)
-        }
-        episode::Action::Cap { id, cap_mb } => {
-            apply_episode_cap(state, id, role_of(id), cap_mb, false)
+        episode::Action::TrimAndCap { id, cap_mb } | episode::Action::Cap { id, cap_mb } => {
+            let target = targets.iter().find(|process| process.id == id);
+            apply_episode_cap(
+                state,
+                id,
+                target.map_or(ProcessRole::Helper, |p| p.role),
+                target.and_then(|p| p.tag.as_deref()),
+                cap_mb,
+                matches!(action, episode::Action::TrimAndCap { .. }),
+            )
         }
         episode::Action::Release { id } => {
             if state.active_caps.contains_key(&id) {
@@ -689,6 +747,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             .map(|(process, role)| episode::Process {
                 id: episode_id(process.info.id),
                 role: *role,
+                tag: process.sub_label.clone(),
                 audio_active: process.is_audio,
             })
             .collect()
@@ -744,8 +803,6 @@ targets.iter().any(|process| process.id == id)
     }
     if applied > 0 || !failures.is_empty() {
         state.last_action = Some(LastAction {
-            time: iso_now(),
-            applied,
             failures: failures.clone(),
         });
         for failure in failures.iter().take(6) {
@@ -803,8 +860,16 @@ pub(crate) fn observe_window_state(
         ),
         None => format!("{rule} foreground={is_foreground}"),
     };
-    if let Some(window) = chosen {
-        state.root_pid = Some(window.pid);
+    match &chosen {
+        Some(window) => {
+            state.root_pid = state
+                .processes
+                .iter()
+                .find(|p| p.info.id.pid == window.pid && p.is_main)
+                .map(|p| episode_id(p.info.id));
+        }
+        // No window: do not keep acting on a stale root identity.
+        None => state.root_pid = None,
     }
     (window, reason)
 }

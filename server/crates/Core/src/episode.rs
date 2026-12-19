@@ -39,18 +39,18 @@ impl Default for Triggers {
     fn default() -> Self {
         Self {
             on_minimize: true,
-            on_unfocus: true,
+            on_unfocus: false,
             on_tray: true,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
     pub enabled: bool,
     pub triggers: Triggers,
     pub background_delay_ms: u64,
-    manual_caps_mb: [Option<u32>; 7],
+    manual_caps_mb: BTreeMap<(ProcessRole, Option<String>), u32>,
 }
 
 impl Default for Config {
@@ -59,7 +59,7 @@ impl Default for Config {
             enabled: true,
             triggers: Triggers::default(),
             background_delay_ms: PROVISIONAL_BACKGROUND_DELAY_MS,
-            manual_caps_mb: [None; 7],
+            manual_caps_mb: BTreeMap::new(),
         }
     }
 }
@@ -75,13 +75,20 @@ impl Config {
             }
     }
 
-    pub fn with_manual_cap(mut self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
-        self.manual_caps_mb[role as usize] = cap_mb.map(|cap| cap.max(MIN_CAP_MB));
+    /// A tag cap wins over the role cap; untagged processes use the role cap.
+    pub fn with_manual_cap(mut self, role: ProcessRole, tag: Option<&str>, cap_mb: Option<u32>) -> Self {
+        let key = (role, tag.map(str::to_owned));
+        match cap_mb {
+            Some(cap) => { self.manual_caps_mb.insert(key, cap.max(MIN_CAP_MB)); }
+            None => { self.manual_caps_mb.remove(&key); }
+        }
         self
     }
 
-    pub(crate) fn manual_cap_mb(&self, role: ProcessRole) -> Option<u32> {
-        self.manual_caps_mb[role as usize]
+    pub(crate) fn manual_cap_mb(&self, role: ProcessRole, tag: Option<&str>) -> Option<u32> {
+        tag.and_then(|tag| self.manual_caps_mb.get(&(role, Some(tag.to_owned()))))
+            .or_else(|| self.manual_caps_mb.get(&(role, None)))
+            .copied()
     }
 }
 
@@ -91,6 +98,16 @@ pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
         ProcessRole::Utility | ProcessRole::Helper => 8,
         ProcessRole::Crashpad => 4,
         ProcessRole::Audio => 46,
+    }
+}
+
+/// Automatic cap for a process: an active audio session decides the floor,
+/// not the role label; scarce memory uses the lower floor.
+pub fn default_cap_mb(role: ProcessRole, audio_active: bool, pressure: MemoryPressure) -> u32 {
+    let role = if audio_active { ProcessRole::Audio } else { role };
+    match pressure {
+        MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
+        MemoryPressure::Low => provisional_minimum_floor_mb(role),
     }
 }
 
@@ -109,10 +126,11 @@ pub struct ProcessId {
 }
 
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Process {
     pub id: ProcessId,
     pub role: ProcessRole,
+    pub tag: Option<String>,
     pub audio_active: bool,
 }
 
@@ -169,6 +187,18 @@ impl Policy {
         self.episode.capped.get(&id).copied()
     }
 
+    /// Automatic cap to report for a process: the episode's locked pressure
+    /// level once an episode is running (it only escalates, never relaxes
+    /// mid-episode), otherwise the current pressure as a preview.
+    pub fn default_cap_mb(
+        &self,
+        role: ProcessRole,
+        audio_active: bool,
+        current: MemoryPressure,
+    ) -> u32 {
+        default_cap_mb(role, audio_active, self.episode.level.unwrap_or(current))
+    }
+
     pub fn forget_caps(&mut self) {
         self.episode.capped.clear();
     }
@@ -216,17 +246,8 @@ impl Policy {
             ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
-            // The session flag decides the audio floor, not the role label.
-            let role = if process.audio_active {
-                ProcessRole::Audio
-            } else {
-                process.role
-            };
-            let automatic = match level {
-                MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
-                MemoryPressure::Low => provisional_minimum_floor_mb(role),
-            };
-            let cap_mb = self.config.manual_cap_mb(process.role).unwrap_or(automatic);
+            let automatic = default_cap_mb(process.role, process.audio_active, level);
+            let cap_mb = self.config.manual_cap_mb(process.role, process.tag.as_deref()).unwrap_or(automatic);
 
             if !self.episode.trimmed.contains(&process.id) {
                 self.episode.trimmed.insert(process.id);
@@ -268,10 +289,15 @@ mod tests {
         }
     }
 
+    fn all_triggers() -> Config {
+        Config { triggers: Triggers::new(true, true, true).unwrap(), ..Config::default() }
+    }
+
     fn process(pid: u32, role: ProcessRole) -> Process {
         Process {
             id: id(pid),
             role,
+            tag: None,
             audio_active: false,
         }
     }
@@ -314,6 +340,14 @@ mod tests {
         assert!(Triggers::new(true, false, false).is_some());
         assert!(Triggers::new(false, true, false).is_some());
         assert!(Triggers::new(false, false, true).is_some());
+    }
+
+    #[test]
+    fn default_triggers_are_minimized_and_tray() {
+        let config = Config::default();
+        assert!(!config.triggered(WindowState::VisibleBackground));
+        assert!(config.triggered(WindowState::Minimized));
+        assert!(config.triggered(WindowState::Tray));
     }
 
     #[test]
@@ -417,6 +451,16 @@ mod tests {
         );
         assert!(observe(&mut policy, 7_000, WindowState::Minimized, MemoryPressure::High, &processes)
         .is_empty());
+        // The reported default follows the locked episode level, not the
+        // recovered instantaneous pressure.
+        assert_eq!(
+            policy.default_cap_mb(ProcessRole::Renderer, false, MemoryPressure::High),
+            8
+        );
+        assert_eq!(
+            policy.default_cap_mb(ProcessRole::Renderer, true, MemoryPressure::Normal),
+            36
+        );
         assert!(observe(&mut policy, 8_000, WindowState::Minimized, MemoryPressure::Low, &processes)
         .is_empty());
     }
@@ -424,7 +468,8 @@ mod tests {
     #[test]
     fn visible_background_caps() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Low, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::Low, &processes),
@@ -447,7 +492,8 @@ mod tests {
         let mut audio = process(2, ProcessRole::Audio);
         audio.audio_active = true;
         let processes = [process(1, ProcessRole::Renderer), audio];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::High, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::High, &processes),
@@ -491,11 +537,11 @@ mod tests {
     #[test]
     fn audio_start_raises_cap() {
         let mut root = process(1, ProcessRole::Main);
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&root));
         root.role = ProcessRole::Audio;
         root.audio_active = true;
         assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, std::slice::from_ref(&root)),
             vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
         assert_eq!(
@@ -567,12 +613,12 @@ mod tests {
         policy.set_config(Config::default());
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes)
         .is_empty());
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48)));
         assert_eq!(
             observe(&mut policy, 4_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 48 }]
         );
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(24)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(24)));
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 24 }]
@@ -594,7 +640,7 @@ mod tests {
 
     #[test]
     fn manual_caps_visible_trigger() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let config = all_triggers().with_manual_cap(ProcessRole::Renderer, None, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Normal, &processes);
@@ -620,7 +666,7 @@ mod tests {
             ..Config::default()
         };
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(config);
+        let mut policy = Policy::new(config.clone());
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Low, &processes);
         assert!(observe(&mut policy, 10_000, WindowState::VisibleBackground, MemoryPressure::Low, &processes)
         .is_empty());
@@ -637,14 +683,14 @@ mod tests {
 
     #[test]
     fn manual_role_limit_sets_the_cap_value() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(256));
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(256));
         let processes = [process(1, ProcessRole::Renderer)];
         for pressure in [
             MemoryPressure::High,
             MemoryPressure::Normal,
             MemoryPressure::Low,
         ] {
-            let (_, actions) = acted(config, pressure, &processes);
+            let (_, actions) = acted(config.clone(), pressure, &processes);
             assert_eq!(
                 actions,
                 vec![Action::TrimAndCap {
@@ -660,26 +706,47 @@ mod tests {
     }
 
     #[test]
+    fn tag_manual_limit_wins_over_role() {
+        let config = Config::default()
+            .with_manual_cap(ProcessRole::Renderer, None, Some(40))
+            .with_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
+        let mut tagged = process(1, ProcessRole::Renderer);
+        tagged.tag = Some("#7".to_owned());
+        let other = process(2, ProcessRole::Renderer);
+        let mut unmatched = process(3, ProcessRole::Renderer);
+        unmatched.tag = Some("#3".to_owned());
+        let (_, actions) = acted(config.clone(), MemoryPressure::Normal, &[tagged, other, unmatched]);
+        assert_eq!(actions, vec![
+            Action::TrimAndCap { id: id(1), cap_mb: 80 },
+            Action::TrimAndCap { id: id(2), cap_mb: 40 },
+            Action::TrimAndCap { id: id(3), cap_mb: 40 },
+        ]);
+        let cleared = config.with_manual_cap(ProcessRole::Renderer, Some("#7"), None);
+        assert_eq!(cleared.manual_cap_mb(ProcessRole::Renderer, Some("#7")), Some(40));
+        assert_eq!(cleared.manual_cap_mb(ProcessRole::Renderer, None), Some(40));
+    }
+
+    #[test]
     fn manual_limit_is_per_role_and_clamped() {
         let mut config = Config::default();
         for (index, role) in ROLES.iter().enumerate() {
-            config = config.with_manual_cap(*role, Some(41 + index as u32));
+            config = config.with_manual_cap(*role, None, Some(41 + index as u32));
         }
         for (index, role) in ROLES.iter().enumerate() {
             assert_eq!(
-                config.manual_cap_mb(*role),
+                config.manual_cap_mb(*role, None),
                 Some(41 + index as u32),
                 "{role:?}"
             );
         }
-        let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
+        let cleared = config.with_manual_cap(ProcessRole::Gpu, None, None);
         for (index, role) in ROLES.iter().enumerate() {
             let expected = (*role != ProcessRole::Gpu).then_some(41 + index as u32);
-            assert_eq!(cleared.manual_cap_mb(*role), expected, "{role:?}");
+            assert_eq!(cleared.manual_cap_mb(*role, None), expected, "{role:?}");
         }
-        let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, Some(1));
+        let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(1));
         assert_eq!(
-            clamped.manual_cap_mb(ProcessRole::Renderer),
+            clamped.manual_cap_mb(ProcessRole::Renderer, None),
             Some(MIN_CAP_MB)
         );
     }
@@ -694,6 +761,7 @@ mod tests {
                 creation_time: 200,
             },
             role: ProcessRole::Renderer,
+            tag: None,
             audio_active: false,
         }];
         assert_eq!(
@@ -725,7 +793,7 @@ mod tests {
 
     #[test]
     fn manual_caps_active_audio() {
-        let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(20));
+        let config = Config::default().with_manual_cap(ProcessRole::Audio, None, Some(20));
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let (_, actions) = acted(config, MemoryPressure::Low, &[audio]);
@@ -797,16 +865,16 @@ mod tests {
     fn audio_stop_keeps_cap() {
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
-        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &[audio]);
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&audio));
         assert_eq!(actions, vec![Action::TrimAndCap { id: id(1), cap_mb: 46 }]);
         audio.audio_active = false;
         assert!(observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[audio]).is_empty());
 
         let mut root = process(1, ProcessRole::Main);
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&root));
         root.audio_active = true;
         assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, std::slice::from_ref(&root)),
             vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
         root.audio_active = false;
@@ -821,7 +889,7 @@ mod tests {
         // Session flag decides the automatic floor, not role label.
         let mut renderer = process(1, ProcessRole::Renderer);
         renderer.audio_active = true;
-        let processes = [renderer, process(2, ProcessRole::Utility)];
+        let processes = [renderer.clone(), process(2, ProcessRole::Utility)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
         assert_eq!(
             actions,
@@ -1024,6 +1092,7 @@ mod tests {
         let mut audio = [Process {
             id: id(1),
             role: ProcessRole::Audio,
+            tag: None,
             audio_active: true,
         }];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::Low, &audio);
@@ -1035,7 +1104,8 @@ mod tests {
     #[test]
     fn plentiful_caps_new_processes_at_episode_level() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let mut policy = Policy::new(Config::default());
+        let config = all_triggers();
+        let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Low, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::Low, &processes),
@@ -1099,7 +1169,8 @@ mod tests {
     #[test]
     fn visible_plentiful_keeps_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
-        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        let config = all_triggers();
+        let (mut policy, actions) = acted(config, MemoryPressure::Normal, &processes);
         assert_eq!(
             actions,
             vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
@@ -1151,7 +1222,7 @@ mod tests {
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::High, &processes)
         .is_empty());
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48)));
         assert_eq!(
             observe(&mut policy, 4_000, WindowState::Minimized, MemoryPressure::High, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 48 }]

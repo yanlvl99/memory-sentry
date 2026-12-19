@@ -47,7 +47,6 @@
       <Directory Id="SpicetifyFolder" Name="spicetify">
         <Directory Id="CustomAppsFolder" Name="CustomApps">
           <Directory Id="CUSTOMAPPFOLDER" Name="MemorySentryForSpicetify">
-            <Directory Id="CustomAppUiFolder" Name="ui" />
           </Directory>
         </Directory>
       </Directory>
@@ -57,7 +56,6 @@
       <ComponentGroupRef Id="ProgramComponents" />
       <ComponentGroupRef Id="DocsComponents" />
       <ComponentGroupRef Id="CustomAppComponents" />
-      <ComponentGroupRef Id="CustomAppUiComponents" />
     </Feature>
 
     <!-- Wizard with a Next flow and a location page. -->
@@ -192,6 +190,7 @@
         <File Id="DocServer" Source="..\..\dist\stage\docs\SERVER.md" />
         <File Id="DocReleaseChecklist" Source="..\..\dist\stage\docs\RELEASE_CHECKLIST.md" />
         <File Id="DocDevelopment" Source="..\..\dist\stage\docs\DEVELOPMENT.md" />
+        <File Id="DocFrontend" Source="..\..\dist\stage\docs\FRONTEND.md" />
       </Component>
     </ComponentGroup>
 
@@ -203,21 +202,5 @@
       </Component>
     </ComponentGroup>
 
-    <ComponentGroup Id="CustomAppUiComponents" Directory="CustomAppUiFolder">
-      <Component Id="CustomAppUi" Guid="{7F4E3C92-2D53-4C80-9F31-2C3D4E5F6070}">
-        <File Id="UiCore" Source="..\..\dist\stage\app\ui\Core.js" KeyPath="yes" />
-        <File Id="UiI18n" Source="..\..\dist\stage\app\ui\I18n.js" />
-        <File Id="UiApi" Source="..\..\dist\stage\app\ui\Api.js" />
-        <File Id="UiIcons" Source="..\..\dist\stage\app\ui\Icons.js" />
-        <File Id="UiWidgets" Source="..\..\dist\stage\app\ui\Widgets.js" />
-        <File Id="UiTopBar" Source="..\..\dist\stage\app\ui\TopBar.js" />
-        <File Id="UiRolePanel" Source="..\..\dist\stage\app\ui\RolePanel.js" />
-        <File Id="UiHero" Source="..\..\dist\stage\app\ui\Hero.js" />
-        <File Id="UiSettings" Source="..\..\dist\stage\app\ui\Settings.js" />
-        <File Id="UiDiagnostics" Source="..\..\dist\stage\app\ui\Diagnostics.js" />
-        <File Id="UiFooter" Source="..\..\dist\stage\app\ui\Footer.js" />
-        <File Id="UiApp" Source="..\..\dist\stage\app\ui\App.js" />
-      </Component>
-    </ComponentGroup>
   </Fragment>
 </Wix>

@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "contractVersion": 2,
+  "error": "Manual limits must be between 4 and 256 MB.",
+  "errorCode": "bad_request"
+}
