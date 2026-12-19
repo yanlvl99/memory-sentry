@@ -14,6 +14,7 @@ import {
   decodeStatus,
   limitScope,
 } from "../src/contract";
+import { strings } from "../src/i18n";
 import { notify } from "../src/react";
 import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
 
@@ -445,4 +446,11 @@ test("a scope aggregates its distinct automatic defaults", () => {
   const rolePinned = { ...plain, roleManualCapMB: 40 };
   assert.deepEqual(limitScope([rolePinned, audio], "#7"), { pinned: null, inherited: [40] });
   assert.deepEqual(limitScope([renderer], "#7"), { pinned: 40, inherited: [32] });
+});
+
+test("offline paths keep their backslashes in both languages", () => {
+  for (const localeStrings of [strings.en, strings.pt]) {
+    assert.ok(localeStrings.offlineStep2.includes("%LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify"));
+    assert.ok(localeStrings.statusError.includes("%LOCALAPPDATA%\\MemorySentryForSpicetify\\logs"));
+  }
 });

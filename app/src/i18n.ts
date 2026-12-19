@@ -26,7 +26,7 @@ const en = {
     "The local server is not answering, so no limits can be applied.",
   offlineStep1: "Install or repair the server with the latest installer from GitHub Releases.",
   offlineStep2:
-    "If it is not running, run MemorySentry.exe from %LOCALAPPDATA%\Programs\MemorySentryForSpicetify.",
+    "If it is not running, run MemorySentry.exe from %LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify.",
   offlineStep3:
     "If it still fails, open the installation guide or startup.log in the logs folder.",
   retry: "Retry now",
@@ -171,7 +171,7 @@ const en = {
   errorUnavailable: "The server is unavailable right now. Try again soon.",
   serverError: "The local server returned an error.",
   statusError:
-    "Could not connect to the local server. Check startup.log in %LOCALAPPDATA%\MemorySentryForSpicetify\logs.",
+    "Could not connect to the local server. Check startup.log in %LOCALAPPDATA%\\MemorySentryForSpicetify\\logs.",
 } as const;
 
 type Strings = { [K in keyof typeof en]: string };
@@ -199,7 +199,7 @@ const pt: Strings = {
     "O servidor local não está respondendo, então nenhum limite pode ser aplicado.",
   offlineStep1: "Instale ou repare o servidor com o instalador mais recente em GitHub Releases.",
   offlineStep2:
-    "Se não estiver rodando, execute o MemorySentry.exe em %LOCALAPPDATA%\Programs\MemorySentryForSpicetify.",
+    "Se não estiver rodando, execute o MemorySentry.exe em %LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify.",
   offlineStep3:
     "Se ainda falhar, abra o guia de instalação ou o startup.log na pasta de logs.",
   retry: "Tentar novamente",
@@ -344,7 +344,7 @@ const pt: Strings = {
   errorUnavailable: "O servidor está indisponível agora. Tente de novo em instantes.",
   serverError: "O servidor local retornou um erro.",
   statusError:
-    "Não foi possível conectar ao servidor local. Consulte startup.log em %LOCALAPPDATA%\MemorySentryForSpicetify\logs.",
+    "Não foi possível conectar ao servidor local. Consulte startup.log em %LOCALAPPDATA%\\MemorySentryForSpicetify\\logs.",
 };
 
 export const locale =
@@ -352,6 +352,7 @@ export const locale =
     ? "pt-BR"
     : "en-US";
 export const t: Strings = locale === "pt-BR" ? pt : en;
+export const strings = { en, pt };
 
 export function fmt(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name]));
