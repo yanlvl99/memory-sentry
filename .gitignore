@@ -15,6 +15,8 @@ target/
 # Local runtime data
 node_modules/
 app/.test-dist/
+# Built by app/build.mjs; the MSI build regenerates it.
+app/index.js
 *.log
 *.tmp
 .env
