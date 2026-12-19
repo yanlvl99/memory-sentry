@@ -16,7 +16,7 @@ param(
   [Parameter(Mandatory)][ValidateSet('A','B','C')][string]$Arm,
   [Parameter(Mandatory)][ValidateSet('paused-minimized','playing-minimized',
     'playing-visible-unfocused','return-to-focus','memory-pressure',
-    'track-skip','soak','floor-sweep')][string]$Scenario,
+    'track-skip','soak')][string]$Scenario,
   [Parameter(Mandatory)][ValidateSet('warm','cold')][string]$Cache,
   [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Block,
   [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Sequence,
@@ -26,17 +26,30 @@ param(
   [ValidateRange(100,60000)][int]$IntervalMs = 1000,
   [ValidateSet('baseline','episode','return','washout')][string]$Phase = 'episode',
   [string]$SweepRole = '',
-  [string]$SweepLevelMb = '',
+  [ValidateRange(0,256)][int]$SweepLevelMb = 0,
   [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
-$columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
+$columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,pressure,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
 
+if ($RunId -notmatch '^[A-Za-z0-9._-]+$' -or $Session -notmatch '^[A-Za-z0-9._-]+$') {
+  throw 'RunId and Session must be plain identifiers (no commas).'
+}
+if ($SweepRole -and $SweepLevelMb -eq 0) { throw 'Sweep needs a level.' }
 # Preflight: fail loudly before writing anything.
 $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop
 if ($null -eq $memory.AvailableMBytes) { throw 'Memory counters unavailable.' }
-$spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue
-if (-not $spotify) { throw 'Spotify is not running; nothing to sample.' }
+$mySession = (Get-Process -Id $PID).SessionId
+$spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue |
+  Where-Object { $_.SessionId -eq $mySession }
+if (-not $spotify) { throw 'Spotify is not running in this session.' }
+$server = Get-Process -Name MemorySentry -ErrorAction SilentlyContinue
+if ($Arm -eq 'A' -and $server) {
+  throw 'Arm A must have no Memory Sentry server running.'
+}
+if ($Arm -ne 'A' -and -not $server) {
+  throw "Arm $Arm needs the Memory Sentry server running."
+}
 if ((Test-Path $Out) -and (Get-Item $Out).Length -gt 0) {
   $header = Get-Content $Out -TotalCount 1
   if ($header -ne $columns) { throw "Existing $Out has a different header." }
@@ -71,8 +84,10 @@ try {
       }
     }
     $targets = @()
+    $visited = [Collections.Generic.HashSet[int]]::new()
     while ($queue.Count -gt 0) {
       $entry = $queue.Dequeue()
+      if (-not $visited.Add([int]$entry.ProcessId)) { continue }
       $targets += [pscustomobject]@{ Entry = $entry; Name = 'Spotify' }
       foreach ($child in $byParent[[int]$entry.ProcessId]) {
         $queue.Enqueue($child)
@@ -96,7 +111,7 @@ try {
         $row = @(
           $RunId, $Session, $timestamp, $tick, $Arm, $Scenario, $Cache,
           $Block, $Sequence, $Phase, $target.Entry.ProcessId, $creation,
-          $target.Name, '', '', $SweepRole, $SweepLevelMb,
+          $target.Name, '', '', $SweepRole, $(if ($SweepLevelMb) { $SweepLevelMb } else { '' }), '',
           $privateWs, ($process.WorkingSet64 / 1MB),
           ($process.PrivateMemorySize64 / 1MB),
           $process.TotalProcessorTime.TotalSeconds,
