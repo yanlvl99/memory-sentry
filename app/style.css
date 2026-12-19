@@ -248,7 +248,7 @@
   color: #121212;
   font-weight: 700;
 }
-.mss-mode-sm .mss-seg-btn { padding: 4px 12px; font-size: 12px; line-height: 16px; }
+.mss-mode-sm .mss-seg-btn { min-width: 64px; padding: 4px 12px; font-size: 12px; line-height: 16px; text-align: center; }
 
 /* Composition bar: one segment per process, coloured by role. Overflow stays
    visible so a segment's focus outline is never clipped. */

@@ -1836,7 +1836,6 @@ function Diagnostics(props: {
                         h("td", { className: "mss-num" }, String(target.pid)),
                         h("td", { className: "mss-num" }, `${formatMB(residentMB(status, target))} MB`),
                         h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${target.limitMB} MB` : "—"),
-                        target.capped ? null : h("td", { className: "mss-sr-only" }, stateFor(target).text),
                         h(
                           "td",
                           { className: "mss-num" },
