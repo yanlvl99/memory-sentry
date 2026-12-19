@@ -73,7 +73,7 @@ When GitHub Releases has a newer version than the installed server, an
 update bar appears under the navigation on every screen and an Update tab
 joins the tab strip; the check never switches screens or moves focus by
 itself. The update screen shows the version jump, plain-text release
-notes, Download update (the MSI matching `helper.architecture`; if that
+notes, Download MSI (the installer matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
 wrong-architecture installer), View release and Later. Later dismisses
 that version: bar and tab go away, About still shows it. Settings >

@@ -413,8 +413,8 @@ export function errorText(err: unknown): string {
 }
 
 export function reasonLabel(reason: string): string {
-  if (locale !== "pt-BR") return reason;
-  return reason
+  if (locale !== "pt-BR") return reason.charAt(0).toUpperCase() + reason.slice(1);
+  const translated = reason
     .replace("no-processes", "sem processos")
     .replace("foreground-window", "janela em primeiro plano")
     .replace("visible-window", "janela visível")
@@ -424,6 +424,7 @@ export function reasonLabel(reason: string): string {
     .replace(/onScreen=/g, "naTela=")
     .replace(/iconic=/g, "minimizada=")
     .replace(/foreground=/g, "primeiroPlano=");
+  return translated.charAt(0).toUpperCase() + translated.slice(1);
 }
 
 /** Rewrite the message shapes the server emits in English. */

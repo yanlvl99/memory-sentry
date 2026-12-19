@@ -313,9 +313,10 @@
 }
 .mss-role { border-top: 1px solid var(--mss-border); }
 .mss-role-head > .mss-num,
+.mss-process-head > .mss-num,
 .mss-role-row > .mss-num,
 .mss-process > .mss-num,
-.mss-role-head > span:nth-child(4) { text-align: right; }
+.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { text-align: right; }
 .mss-role-head > span:nth-child(1), .mss-process-head > span:nth-child(1) { grid-area: name; }
 .mss-role-head > span:nth-child(2), .mss-process-head > span:nth-child(2) { grid-area: resident; }
 .mss-role-head > span:nth-child(3), .mss-process-head > span:nth-child(3) { grid-area: state; }
@@ -656,9 +657,9 @@
 }
 .mss-fineprint summary {
   min-height: 32px;
-  padding: 4px 0;
-  font-size: 14px;
-  line-height: 20px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 600;
   color: #ffffff;
   cursor: pointer;
@@ -701,6 +702,9 @@
 @media (max-width: 767px) {
   .mss-page { padding: 0 16px 40px; }
   .mss-about-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 0; }
+  /* Page padding drops to 16 px here; halve the panel bleed so its radius
+     stays on screen instead of running edge to edge. */
+  .mss-role-detail { margin: 0 -8px 16px; padding: 16px 8px; }
 }
 @media (max-width: 725px) {
   .mss-role-head, .mss-process-head { display: none; }

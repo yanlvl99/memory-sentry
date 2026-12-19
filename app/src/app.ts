@@ -284,7 +284,7 @@ export function App(): ReactElement {
   const installedVersion = status?.helper.version;
   useEffect(() => {
     if (installedVersion) void checkUpdate(false);
-    // Once per installed version; manual checks live in Diagnostics.
+    // Once per installed version; manual checks live in Settings > About.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installedVersion, autoUpdateCheck]);
 
@@ -1045,9 +1045,8 @@ function UpdateScreen(props: {
         h(
           "div",
           { className: "mss-hint mss-num" },
-          fmt(t.updateBody, { current: props.current }),
+          fmt(t.updateBody, { current: props.current }) + (published ? ` · ${published}` : ""),
         ),
-        published ? h("div", { className: "mss-hint mss-num" }, published) : null,
       ),
     ),
     update.notes.length
