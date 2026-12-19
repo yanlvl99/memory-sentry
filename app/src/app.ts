@@ -59,6 +59,9 @@ function roleState(processes: Target[]): { text: string; tone: string } {
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
+function effectiveCapMB(target: Target): number | null {
+  return target.tagManualCapMB ?? target.roleManualCapMB;
+}
 function scopeKey(role: Role, tag?: string): string {
   return tag ? `${role}:${tag}` : role;
 }
@@ -497,7 +500,7 @@ export function App(): ReactElement {
       panel(
         h(
           "section",
-          { className: "mss-state", role: "status", "aria-live": "polite" },
+          { className: "mss-loading", role: "status", "aria-live": "polite" },
           h("span", { className: "mss-spinner", "aria-hidden": "true" }),
           t.loading,
         ),
@@ -701,7 +704,7 @@ export function App(): ReactElement {
                 });
               },
               onPin: (target: Target, tag?: string) =>
-                void applyManual(entry.role, target.defaultCapMB, tag),
+                void applyManual(entry.role, target.limitMB ?? effectiveCapMB(target) ?? target.defaultCapMB, tag),
               onClear: (target: Target, tag?: string) =>
                 void clearManual(entry.role, target.defaultCapMB, tag),
             }),
@@ -1290,7 +1293,7 @@ function About(props: {
 function NoticePanel(props: { title: string; body: string; detail: string }): ReactElement {
   return h(
     "section",
-    { className: "mss-state mss-state-panel", role: "alert" },
+    { className: "mss-state-panel", role: "alert" },
     h("h2", { className: "mss-h2" }, props.title),
     h("p", null, props.body),
     props.detail ? h("pre", { className: "mss-diag" }, props.detail) : null,
@@ -1326,7 +1329,7 @@ function NoticePanel(props: { title: string; body: string; detail: string }): Re
 function OfflinePanel(props: { onRetry: () => void }): ReactElement {
   return h(
     "section",
-    { className: "mss-state mss-state-panel", role: "alert" },
+    { className: "mss-state-panel", role: "alert" },
     h("h2", { className: "mss-h2" }, t.offlineTitle),
     h("p", null, t.offlineLead),
     h("pre", { className: "mss-diag" }, t.statusError),
@@ -1474,7 +1477,7 @@ function LimitEditor(props: EditorProps & {
       : h(
           "span",
           { className: "mss-muted mss-num" },
-          `${target.limitMB ?? target.tagManualCapMB ?? target.roleManualCapMB ?? target.defaultCapMB} MB`,
+          `${target.limitMB ?? effectiveCapMB(target) ?? target.defaultCapMB} MB`,
         ),
   );
 }
@@ -1487,8 +1490,8 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const controlsDisabled = !props.editable || props.busy;
   // The limit column shows caps actually in force; tags can differ.
-  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB))];
-  const anyManual = props.processes.some((p) => p.tagManualCapMB !== null || p.roleManualCapMB !== null);
+  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? effectiveCapMB(p)))];
+  const anyManual = props.processes.some((p) => effectiveCapMB(p) !== null);
   const limitText =
     shown.length === 1 && shown[0] === null
       ? "—"
@@ -1496,19 +1499,9 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
       event.preventDefault();
+      if (!target && props.legacy) return;
       props.onMenu(event.clientX, event.clientY, target);
     };
-  const editorProps = {
-    disabled: controlsDisabled,
-    policy: props.policy,
-    manualInputs: props.manualInputs,
-    manualInvalid: props.manualInvalid,
-    onInput: props.onInput,
-    onFocusInput: props.onFocusInput,
-    onCommit: props.onCommit,
-    onPin: props.onPin,
-    onClear: props.onClear,
-  };
   return h(
     "div",
     { className: "mss-role" },
@@ -1550,7 +1543,8 @@ function RoleRow(props: RoleRowProps): ReactElement {
             { className: "mss-limit-controls" },
             h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
             h(LimitEditor, {
-              ...editorProps,
+              ...props,
+              disabled: controlsDisabled,
               target: first,
               label: fmt(t.manualLimit, { role: roleLabel(props.role) }),
               inheritedLabel: t.automatic,
@@ -1599,7 +1593,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                     "span",
                     { className: "mss-process-limit" },
                     h(LimitEditor, {
-                      ...editorProps,
+                      ...props,
                       disabled: controlsDisabled || props.legacy,
                       target: process,
                       tag: process.subLabel,
@@ -1936,7 +1930,7 @@ function Diagnostics(props: {
                       "tr",
                       null,
                       h("th", { scope: "col" }, t.roleColumn),
-                      h("th", { scope: "col", className: "mss-num" }, t.pidColumn),
+                      h("th", { scope: "col", className: "mss-num" }, "PID"),
                       h("th", { scope: "col", className: "mss-num" }, t.memoryColumn),
                       h("th", { scope: "col", className: "mss-num" }, t.limitColumn),
                       h("th", { scope: "col" }, t.stateColumn),

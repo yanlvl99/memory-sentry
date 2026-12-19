@@ -418,7 +418,7 @@
 .mss-limit-editor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .mss-process-limit { grid-area: limit; display: flex; justify-content: flex-end; }
 .mss-menu-btn {
-  grid-area: chevron; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px;
+  grid-area: chevron; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--mss-muted); font-size: 16px; line-height: 16px; cursor: pointer;
 }
 .mss-menu-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
@@ -533,7 +533,7 @@
 }
 .mss-banner-warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mss-warn) 55%, transparent); }
 .mss-banner-error { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mss-danger) 55%, transparent); }
-.mss-state {
+.mss-state-panel, .mss-loading {
   display: flex;
   align-items: center;
   gap: 12px;

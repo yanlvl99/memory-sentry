@@ -39,11 +39,17 @@ test("legacy server payload decodes as role cap and flags legacy", () => {
     delete target["roleManualCapMB"];
     delete target["tagManualCapMB"];
   }
+  payload.memory.targets[2]!["manualCapMB"] = 40;
   const status = decodeStatus(payload);
   assert.equal(status.legacyServer, true);
   assert.equal(status.memory.targets[2]?.roleManualCapMB, 40);
   assert.equal(status.memory.targets[2]?.tagManualCapMB, null);
   assert.equal(decodeStatus(fixture("status.json")).legacyServer, false);
+  const partial = JSON.parse(JSON.stringify(fixture("status.json"))) as {
+    memory: { targets: Record<string, unknown>[] };
+  };
+  delete partial.memory.targets[2]!["tagManualCapMB"];
+  assert.throws(() => decodeStatus(partial), (err: unknown) => err instanceof ApiError);
 });
 
 test("config fixture decodes", () => {

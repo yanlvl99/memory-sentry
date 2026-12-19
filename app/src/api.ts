@@ -1,5 +1,4 @@
-// Loopback API client. Endpoints and payloads are unchanged from the JS app;
-// only decoding and error typing are new.
+// Loopback API client; decoding and error typing live in contract.ts.
 
 import {
   ApiError,

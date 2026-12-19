@@ -220,6 +220,20 @@ function capOrNull(value: unknown, path: string, policy: Config["policy"]): numb
   return value === null || value === undefined ? null : intIn(value, path, policy.minMB, policy.maxMB);
 }
 
+/** Legacy shape is both fields absent; a partial new shape fails closed. */
+function manualCaps(t: Obj, path: string, policy: Config["policy"]): Pick<Target, "roleManualCapMB" | "tagManualCapMB"> {
+  if (t["roleManualCapMB"] === undefined && t["tagManualCapMB"] === undefined) {
+    // Older v1 servers send only manualCapMB, which meant the role cap.
+    return { roleManualCapMB: capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy), tagManualCapMB: null };
+  }
+  if (t["roleManualCapMB"] === undefined || t["tagManualCapMB"] === undefined) fail(path);
+  if (t["manualCapMB"] !== undefined) capOrNull(t["manualCapMB"], `${path}.manualCapMB`, policy);
+  return {
+    roleManualCapMB: capOrNull(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy),
+    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
+  };
+}
+
 function decodeTarget(value: unknown, path: string, policy: Config["policy"]): Target {
   const t = obj(value, path);
   return {
@@ -235,13 +249,7 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     capped: bool(t["capped"], `${path}.capped`),
     manual: bool(t["manual"], `${path}.manual`),
     limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
-    // Older v1 servers send only manualCapMB, which meant the role cap.
-    roleManualCapMB: capOrNull(
-      t["roleManualCapMB"] !== undefined ? t["roleManualCapMB"] : t["manualCapMB"],
-      `${path}.roleManualCapMB`,
-      policy,
-    ),
-    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
+    ...manualCaps(t, path, policy),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }
