@@ -196,7 +196,7 @@ class IntegrityTest(unittest.TestCase):
                             for i in result["incomplete"]))
         rows = read_rows(FIXTURE)
         for row in rows:  # compress every episode to one second
-            if row["timestamp_ms"] == "120000":
+            if row["timestamp_ms"] not in ("0", ""):
                 row["timestamp_ms"] = "1000"
         result = analyze(rows)
         self.assertTrue(any("120 s episode window" in str(i)

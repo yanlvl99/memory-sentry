@@ -1,10 +1,4 @@
 run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,pressure,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason
-r1B,s1B,130000,2,B,playing-minimized,warm,1,2,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
-r1C,s1C,130000,2,C,playing-minimized,warm,1,3,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
-r2B,s2B,130000,2,B,playing-minimized,warm,2,2,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
-r2C,s2C,130000,2,C,playing-minimized,warm,2,3,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
-r3B,s3B,130000,2,B,playing-minimized,warm,3,2,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
-r3C,s3C,130000,2,C,playing-minimized,warm,3,3,return,,,,,,,,normal,,,,,,,,,,,release,10,0,
 r1A,s1A,0,0,A,playing-minimized,warm,1,1,episode,10,1,Spotify,Renderer,,,,normal,60.0,60.0,200,0.0,0,0,,1000,0,0,,,0,
 r1A,s1A,0,0,A,playing-minimized,warm,1,1,episode,11,1,Spotify,Utility,,,,normal,40.0,40.0,200,0.0,0,0,,1000,0,0,,,0,
 r1A,s1A,2000,1,A,playing-minimized,warm,1,1,episode,10,1,Spotify,Renderer,,,,normal,60.0,60.0,200,0.0333,20,0,,1000,0,0,,,0,
