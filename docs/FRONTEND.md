@@ -25,11 +25,18 @@ runs the same build and stages only `index.js`, `manifest.json` and
 ## Contract v1
 
 The loopback API is versioned. Every JSON response carries
-`"contractVersion": 1`; errors also carry a machine-readable `errorCode`
-next to the human `error` message. `app/src/contract.ts` decodes payloads by
-hand at the trust boundary: a different contract version is an
-*incompatible* state with its own screen, malformed fields fail closed with
-the field path, and unknown fields are ignored so a v1 server can grow.
+`"contractVersion": 1` and an `ok` flag; errors also carry a
+machine-readable `errorCode` next to the human `error` message, and the UI
+shows its own localized text per code instead of the raw server string.
+`app/src/contract.ts` decodes payloads by hand at the trust boundary: a
+different contract version or an unknown enum value (role, window state,
+pressure, event level, `helper.architecture` — `x64` or `arm64`, reported by
+the server so the update screen can offer the matching MSI) is an
+*incompatible* state with its own screen; malformed or out-of-range fields
+fail closed with the field path (ranges mirror the server clamps: delay
+0.5-60 s, refresh 250-10000 ms, manual limits inside the policy range);
+unknown fields are ignored so a v1 server can grow. All fetches, loopback
+and GitHub alike, time out after 5 s.
 `contract/fixtures/` holds payloads shared by the Rust contract test and the
 TypeScript decoder tests, so both sides read the same wire shape.
 
@@ -61,14 +68,21 @@ button shape at Primer's control size) linking to GitHub issues. There
 is no footer.
 
 When GitHub Releases has a newer version than the installed server, an
-update bar appears under the navigation on every screen and a dot marks
-the Diagnostics tab; opening it shows a dedicated update screen with
-the version jump, plain-text release notes, Download update (the x64
-MSI asset), View release and Later. Later dismisses that version only.
-Diagnostics > About always shows the installed and latest versions with
-a manual check. The check reads the public GitHub release feed once per
-installed version, fails silently offline, and never downloads or
-installs by itself.
+update bar appears under the navigation on every screen and an Update tab
+joins the tab strip; the check never switches screens or moves focus by
+itself. The update screen shows the version jump, plain-text release
+notes, Download update (the MSI matching `helper.architecture`; if that
+asset is missing the button falls back to the release page rather than a
+wrong-architecture installer), View release and Later. Later dismisses
+that version: bar and tab go away, About still shows it. Diagnostics >
+About always shows the installed and latest versions, a manual check, and
+the automatic-check switch. A prerelease install reads the `/releases`
+list (so the next release candidate is visible) and falls back to
+`/releases/latest`; a stable install reads `/releases/latest` only.
+Results are cached in `localStorage` for 24 h per installed version and
+reused as the offline fallback; turning the automatic check off stops
+the request entirely (manual checks still work). Nothing is downloaded
+or installed by itself.
 
 The summary keeps the composition bar: a 24 px stacked bar, one segment
 per process in role order, segments identified by the matching role dots
@@ -91,12 +105,15 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Measure | Value | Origin |
 | --- | --- | --- |
 | Spacing steps | 4/8/12/16/24/32 px | Fluent 2 spacing tokens |
-| Type | 12/16, 14/20, 16/22, 20/28, 24/32 | Fluent 2 type ramp; Spotify text sits at 14, titles 20-24 |
-| Page | max 920 px, 24 px inline padding | Spotify content inset; settings column |
-| Controls | 32 px tall | Fluent/Primer/Carbon default field height |
-| Table rows | 44 px role, 36 px process, header 32 px | Desktop data-table density (44-48 px rows); 14/20 text + 12/12 padding |
+| Type | 12/16, 14/20, 20/28, 24/32, 28/36 total | Fluent 2 type ramp (caption/body/title/large title); Spotify text sits at 14, titles 20-24. No 13 px anywhere |
+| Page | 920 px content, 968 px max-width incl. 24 px inline padding | Spotify content inset; settings column |
+| Controls | 32 px fields/chips/segmented, 36 px buttons | Fluent/Primer/Carbon default field height; Spotify pill button |
+| Table rows | 44 px role, 36 px process, header 32 px, About 44 px | Desktop data-table density (44-48 px rows) |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
-| Radius | 4 px fields, 8 px surfaces, pill buttons/chips/switch | Fluent radius ramp; Spotify pill buttons, 8 px cards |
+| Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch, 50% icon/dot | Fluent radius ramp; Spotify pill buttons, 8 px cards |
+| Slider | 76 px end labels, 76 px value, shared track | Longest end labels ("60 segundos", "10.000 ms") untruncated; tracks align |
+| Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Its own composition bar; `assets/memory-sentry-mark.svg` |
+| Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px | Each follows the content that stops fitting; tabs scroll, never wrap |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | `--spice-text/subtext/main/card/button` | Spicetify host tokens, so themes restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
@@ -105,23 +122,43 @@ No invented numbers. Every measure comes from the host or a cited system:
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
 
 Alignment is measured on the rendered mock, not eyeballed: page content
-fills the 920 px column (page padding sits outside it), header, summary,
-bar, table and settings sharing the same left and right edges, Resident
-and Limit columns at the same x in header, role rows and expanded process
-rows, 44 px role rows, 24 px composition bar, 32 px chips/inputs/segmented
-controls and 40x24 switches.
+fills the 920 px column, header, summary, bar, table and settings sharing
+the same left and right edges, Resident/State/Limit columns at the same x
+in header, role rows and expanded process rows (the expanded panel bleeds
+16 px each side and pads 16 px back onto the grid), 44 px role and About
+rows, 36 px process rows and buttons, 24 px composition bar, 32 px
+chips/inputs/segmented controls and 40x24 switches. The diagnostics table
+is a labelled scroll region with edge shadows, a caption, numeric PID and
+no trailing cell padding.
 
-- Targets are at least 32 px tall, focus is a visible 2 px outline, sliders
-  and inputs carry labels, toggles expose `aria-pressed`/`aria-checked`, and
-  `prefers-reduced-motion` disables the spinner and transitions (WCAG 2.2 AA
-  target size, focus visible and contrast are the floor, not the goal).
-- States are explicit: loading, server missing (setup steps), connection
-  lost (last known values, auto-retry), incompatible contract, token not
-  substituted, empty process list, and inline save/manual errors.
+- Targets are at least 32 px tall, focus is a visible 2 px outline (never
+  clipped by the composition bar), sliders and inputs carry labels and
+  `aria-describedby` descriptions, and `prefers-reduced-motion` disables
+  the spinner and transitions (WCAG 2.2 AA target size, focus visible and
+  contrast are the floor, not the goal). Muted/warn/danger colours mix
+  toward the host text colour so they keep contrast on light themes too.
+- Navigation is an APG tablist (roving tabindex, arrow/Home/End keys,
+  `aria-controls` panels); mode and limit switches are radiogroups;
+  trigger chips are checkboxes with a visible check, the last active one
+  `aria-disabled` instead of `disabled`. Saving, busy and offline states
+  use `aria-disabled` plus handler guards (inputs `readOnly`) so controls
+  stay mounted and focus is never dropped. The low-limit dialog traps
+  Tab, restores focus to the input, is described by its warning text, and
+  announces only the flip to ready, not every countdown second. Manual
+  limits commit on blur/Enter; empty reverts, out-of-range sets
+  `aria-invalid` with an inline error. Copy actions await the clipboard
+  and report real success or failure. External links are anchors labelled
+  as opening in a new tab.
+- States are explicit and coherent across tabs: loading, server missing
+  on the first failed contact (setup steps), connection lost (last known
+  values, auto-retry), incompatible contract, token not substituted,
+  empty process list, a global last-error banner, and inline
+  save/manual errors visible on the screen that caused them.
 - Strings are typed (`app/src/i18n.ts`): English defines the shape and
   pt-BR must match it key for key, so a missing translation fails typecheck.
 - The copied diagnostic is redacted by construction: no token, file paths,
-  PIDs or track names, so it can be pasted into a GitHub issue as-is.
+  PIDs, track names or raw last-error text (only whether one exists), so
+  it can be pasted into a GitHub issue as-is.
 
 ## Sources
 
