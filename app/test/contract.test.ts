@@ -158,6 +158,8 @@ test("unknown fields and unknown error codes are tolerated", () => {
 test("update versions compare as semver, prereleases included", () => {
   assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0-rc.11"), true);
   assert.equal(isNewerVersion("1.0.0-rc.11", "1.0.0-rc.12"), false);
+  assert.equal(isNewerVersion("1.0.0", "1.0.0-rc.12"), true);
+  assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0"), false);
   assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0-rc.12"), false);
   assert.equal(isNewerVersion("garbage", "1.0.0-rc.11"), false);
 });

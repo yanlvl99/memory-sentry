@@ -47,6 +47,7 @@ test("pull requests come from merge subjects, once, in order", () => {
 test("previous tag for the unreleased rc.12 is rc.11", () => {
   const tags = ["v1.0.0-rc.10", "v1.0.0-rc.11", "nightly-2026-01-01"];
   assert.equal(previousTag(tags, "1.0.0-rc.12"), "v1.0.0-rc.11");
+  assert.equal(previousTag(tags, "1.0.0"), "v1.0.0-rc.11");
   assert.equal(previousTag(tags, "1.0.0-rc.10"), undefined);
 });
 
