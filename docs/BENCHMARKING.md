@@ -76,8 +76,9 @@ The pilot also runs 12 paired A/C blocks in the primary cell
 purely to estimate paired-difference variance; sweep variance alone
 cannot size stage 2, and 12 pairs give a crude variance, which the
 sizing simulation must not pretend is precise. After the pilot: freeze
-candidate floors, guardrail thresholds (induced CPU, faults, release
-latency, server overhead), the meaningful effect size and the analyzer
+candidate floors, guardrail thresholds and their decision rule (point
+estimate or interval bound, per guardrail), the meaningful effect size
+and the analyzer
 commit hash in this document, with Yan's approval, **before** stage 2
 starts. Block count is the smallest multiple of six such that, resampling
 the pilot paired differences with replacement to that many blocks
@@ -156,6 +157,12 @@ C−B describes product generations, never the effect of a floor alone.
   reported there, does not count toward the intended cell, and is replaced
   by another run. It is never deleted: reaching scarce depends on the
   level tested, so deleting wrong-stratum runs would select on dose.
+  The same stratum rule pairs stage 2 and the pilot: B/C payloads must
+  report the intended stratum (scarce only in the pressure scenario,
+  normal otherwise) or the block is wrong-stratum and replaced. Arm A
+  has no payload, so its stratum is inferred from the recorded
+  available-memory band and the fixed workload, a declared limitation
+  of the control.
 - **Fixed state per run, recorded:** Spotify and Spicetify versions,
   playlist/track and position, audio quality, volume, crossfade/autoplay,
   hardware acceleration, extensions, network, audio device, selected
@@ -168,10 +175,16 @@ C−B describes product generations, never the effect of a floor alone.
   and safety counts include excluded runs so nothing leaves a denominator
   by being excluded. External load is recorded as context, not an
   exclusion: load can be induced by the treatment itself, so excluding
-  on it would bias toward C. An excluded run is listed with its reason
-  and its block is replaced by an appended block with the same arm order
-  and a new block number, declared before stage 2, never decided after
-  seeing the paired difference.
+  on it would bias toward C. A block that loses a run — exclusion,
+  crash, hang, glitch, dose failure or wrong pressure stratum — is
+  marked excluded as a whole for pairing, safety counts retained, listed
+  with its reason, and replaced by an appended block with the same arm
+  order and a new block number. A sweep run in the wrong stratum is
+  marked excluded the same way and replaced. Replacement is declared
+  before stage 2 and happens once per failed block; a replacement that
+  also fails on a guardrail makes the result negative or inconclusive,
+  never a third try. None of this is decided after seeing the paired
+  difference, and no block is rerun until it passes.
 - **Statistics.** The paired block is the unit. Report paired differences
   (C−A, B−A, C−B) as median, IQR, p95, bootstrap 95% interval for the
   median and n, per scenario and cache stratum. Block count for stage 2
@@ -228,10 +241,17 @@ clock offset while resident memory decays on its own. The configured
 background delay is fixed state, recorded, and below that offset.
 Episode duration is 120 s for every arm of a block, sampled every
 second; the analyzer marks a run incomplete when the sampled window is
-under 110 s, when a B/C background episode shows no cap, or when a sweep
-run's swept role is not capped at exactly the declared level on every
-sample (a residual tag limit beating the role limit fails there, not in
-the Pareto picture). An Audio sweep run also needs its track-skip
+outside 110–130 s (soak excepted), when sampling is sparser than 60
+ticks or a gap over 5 s, when a C episode has any Spotify sample
+uncapped, when a B episode shows no cap at all (the frozen old product
+may cap a subset; that is its declared dose), or when a sweep run's
+swept role is not capped at exactly the declared level on every sample
+(a residual tag limit beating the role limit fails there, not in the
+Pareto picture). Dose is the episode-start status snapshot replicated
+over the window; a second payload saved at episode end goes in the run
+record and must show the same capped state, or the run is dose-failed
+and replaced. The pilot analyzes with `analyze --arms AC`; stage 2 with
+the default `--arms ABC`. An Audio sweep run also needs its track-skip
 latency recorded. Return-to-focus runs declare their time out (10 min
 default cell) in the run record. The pressure scenario records the
 external workload and the observed available-memory band.
@@ -255,9 +275,10 @@ on a Windows desktop with Spotify, by hand, under this protocol.
 - **Release latency:** focus event to caps released. It is not
   restore-to-interaction, which also pays Spotify's fault-in and repaint
   and is recorded separately when measured.
-- **Track-skip latency:** skip command to audible next track, by the
-  declared operational method (playback position vs wall clock and/or
-  loopback silence analysis); the method and its limit go in the report.
+- **Track-skip latency:** skip command to audible next track, measured
+  by loopback silence analysis, fixed before the pilot so Audio levels
+  stay comparable; playback-position timing is exploratory only. The
+  method and its limit go in the report.
 
 The behavior under test is the [episode policy](SERVER.md#current-behavior).
 Any audio interruption, residual cap or persistent hang stops the run and
