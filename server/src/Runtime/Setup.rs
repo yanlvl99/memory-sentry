@@ -623,8 +623,16 @@ fn cleanup_legacy_startup() {
     }
 }
 
-/// The first non-option token is the script; a later mention is not identity.
-fn command_line_runs_helper(command_line: &str, helper: &Path) -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HelperIdentity {
+    Confirmed,
+    Ambiguous,
+    NotHelper,
+}
+
+/// Only an absolute script path right after the executable confirms identity;
+/// anything that could be the helper blocks deletion instead of being killed.
+fn command_line_runs_helper(command_line: &str, helper: &Path) -> HelperIdentity {
     let mut token = String::new();
     let mut quoted = false;
     let mut chars = command_line.chars().peekable();
@@ -644,84 +652,34 @@ fn command_line_runs_helper(command_line: &str, helper: &Path) -> bool {
     if !token.is_empty() {
         tokens.push(token);
     }
-    // Node options precede the script; some take the next token as their value.
-    let mut tokens = tokens.into_iter().skip(1);
-    let script = loop {
-        let Some(token) = tokens.next() else {
-            return false;
-        };
-        if token == "--" {
-            match tokens.next() {
-                Some(script) => break script,
-                None => return false,
-            }
-        }
-        if !token.starts_with('-') || token == "-" {
-            break token;
-        }
-        let (name, inline_value) = match token.split_once('=') {
-            Some((name, _)) => (name, true),
-            None => (token.as_str(), false),
-        };
-        // Eval/print/check run no script file, whatever follows.
-        if matches!(name, "-e" | "--eval" | "-p" | "--print" | "-c" | "--check") {
-            return false;
-        }
-        if !inline_value
-            && matches!(
-                name,
-                "-r" | "--require"
-                    | "--import"
-                    | "--loader"
-                    | "--experimental-loader"
-                    | "-C"
-                    | "--conditions"
-                    | "--env-file"
-                    | "--env-file-if-exists"
-                    | "--input-type"
-                    | "--max-old-space-size"
-                    | "--max-semi-space-size"
-                    | "--stack-size"
-            )
-            && tokens.next().is_none()
-        {
-            return false;
-        }
+    let Ok(helper) = fs::canonicalize(helper) else {
+        return HelperIdentity::Ambiguous;
     };
-    // Canonicalize both sides: relative, 8.3 and \\?\ spellings name one file.
-    // A relative script resolves against the helper directory, its launch cwd.
-    let script_path = Path::new(&script);
-    let script_path = if script_path.is_absolute() {
-        script_path.to_path_buf()
-    } else {
-        helper.parent().unwrap_or(Path::new("")).join(script_path)
+    let is_helper = |token: &str| {
+        Path::new(token).is_absolute()
+            && fs::canonicalize(token).is_ok_and(|path| path == helper)
     };
-    if let (Ok(script), Ok(helper)) = (fs::canonicalize(&script_path), fs::canonicalize(helper)) {
-        return script == helper;
+    let script = match tokens.get(1).map(String::as_str) {
+        Some("--") => tokens.get(2),
+        _ => tokens.get(1),
+    };
+    if script.is_some_and(|token| is_helper(token)) {
+        return HelperIdentity::Confirmed;
     }
-    // Lexical fallback when either side cannot be canonicalized.
-    let normalize = |path: &Path| {
-        let text = path
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_ascii_lowercase();
-        let text = text
-            .strip_prefix(r"\\?\unc\")
-            .map(|rest| format!(r"\\{rest}"))
-            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_string());
-        let mut parts: Vec<&str> = Vec::new();
-        for part in text.split('\\') {
-            match part {
-                "" | "." if !parts.is_empty() => {}
-                ".." if parts.len() > 1 => {
-                    parts.pop();
-                }
-                part => parts.push(part),
-            }
-        }
-        parts.join("\\")
-    };
-    normalize(&script_path) == normalize(helper)
+    // A helper path or bare helper.js anywhere else may be the script behind
+    // Node options we do not parse, or a relative launch: never guess.
+    let mentions = tokens.iter().skip(1).any(|token| {
+        is_helper(token)
+            || (!Path::new(token).is_absolute()
+                && Path::new(token)
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("helper.js")))
+    });
+    if mentions {
+        HelperIdentity::Ambiguous
+    } else {
+        HelperIdentity::NotHelper
+    }
 }
 
 fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
@@ -749,8 +707,15 @@ fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
                 ));
             }
         };
-        if !command_line_runs_helper(&command_line, &helper) {
-            continue;
+        match command_line_runs_helper(&command_line, &helper) {
+            HelperIdentity::Confirmed => {}
+            HelperIdentity::NotHelper => continue,
+            HelperIdentity::Ambiguous => {
+                return Err(format!(
+                    "Node PID {} may run the legacy helper; identity could not be confirmed and recovery files were preserved.",
+                    process.id.pid
+                ));
+            }
         }
         if !memleash::terminate(process.id, 1, Duration::from_secs(3)).map_err(|error| {
             format!("Could not stop legacy helper PID {}; recovery files were preserved: {error}", process.id.pid)
@@ -842,37 +807,37 @@ mod tests {
         let helper = install.join("helper.js");
         fs::write(&helper, "").expect("helper file");
         let absolute = helper.to_string_lossy().into_owned();
-        let mut cases: Vec<(String, bool)> = vec![
-            (format!(r#""C:\Program Files\nodejs\node.exe" "{absolute}""#), true),
-            (format!("node.exe --max-old-space-size=512 {absolute}"), true),
-            (format!("node.exe --max-old-space-size 512 -r preload.js {absolute}"), true),
-            (format!("node.exe -- {absolute} --eval x"), true),
-            ("node.exe helper.js".to_string(), true),
-            (r"node.exe .\helper.js".to_string(), true),
-            (r"node.exe sub\..\helper.js".to_string(), true),
-            (format!(r"node.exe \\?\{absolute}"), true),
-            (format!("node.exe {}", absolute.replace('\\', "/")), true),
-            (format!("node.exe {}", absolute.to_ascii_uppercase()), true),
-            (format!(r#"node.exe --eval "require('{absolute}')""#), false),
-            (format!("node.exe -e code {absolute}"), false),
-            (format!("node.exe other.js {absolute}"), false),
-            (format!("node.exe {absolute}.bak"), false),
-            (format!("node.exe --require {absolute} other.js"), false),
-            ("node.exe --version".to_string(), false),
-            (r"node.exe other\helper.js".to_string(), false),
+        let mut cases: Vec<(String, HelperIdentity)> = vec![
+            (format!(r#""C:\Program Files\nodejs\node.exe" "{absolute}""#), HelperIdentity::Confirmed),
+            (format!("node.exe --max-old-space-size=512 {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe --title foo {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe -- {absolute} --eval x"), HelperIdentity::Confirmed),
+            ("node.exe helper.js".to_string(), HelperIdentity::Ambiguous),
+            (r"node.exe .\helper.js".to_string(), HelperIdentity::Ambiguous),
+            (r"node.exe sub\..\helper.js".to_string(), HelperIdentity::Ambiguous),
+            (format!(r"node.exe \\?\{absolute}"), HelperIdentity::Confirmed),
+            (format!("node.exe {}", absolute.replace('\\', "/")), HelperIdentity::Confirmed),
+            (format!("node.exe {}", absolute.to_ascii_uppercase()), HelperIdentity::Confirmed),
+            (format!(r#"node.exe --eval "require('{absolute}')""#), HelperIdentity::NotHelper),
+            (format!("node.exe -e code {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe other.js {absolute}"), HelperIdentity::Ambiguous),
+            (format!("node.exe {absolute}.bak"), HelperIdentity::NotHelper),
+            (format!("node.exe --require {absolute} other.js"), HelperIdentity::Ambiguous),
+            ("node.exe --version".to_string(), HelperIdentity::NotHelper),
+            (r"node.exe other\helper.js".to_string(), HelperIdentity::Ambiguous),
             (
                 format!(
                     "node.exe {}",
                     base.join("Elsewhere").join("helper.js").display()
                 ),
-                false,
+                HelperIdentity::NotHelper,
             ),
         ];
         // 8.3 aliases exist only where the volume generates them.
         let short = base.join("SPICET~1").join("helper.js");
         if fs::canonicalize(&short).is_ok() {
-            cases.push((format!("node.exe {}", short.display()), true));
-            cases.push((r"node.exe ..\SPICET~1\helper.js".to_string(), true));
+            cases.push((format!("node.exe {}", short.display()), HelperIdentity::Confirmed));
+            cases.push((r"node.exe ..\SPICET~1\helper.js".to_string(), HelperIdentity::Ambiguous));
         }
         for (command_line, expected) in cases {
             assert_eq!(
