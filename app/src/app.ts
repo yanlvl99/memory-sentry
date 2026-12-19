@@ -1459,16 +1459,6 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const state = roleState(props.processes);
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const controlsDisabled = !props.editable || props.busy;
-  const editor: EditorProps = {
-    policy: props.policy,
-    manualInputs: props.manualInputs,
-    manualInvalid: props.manualInvalid,
-    onInput: props.onInput,
-    onFocusInput: props.onFocusInput,
-    onCommit: props.onCommit,
-    onPin: props.onPin,
-    onClear: props.onClear,
-  };
   // The limit column shows caps actually in force; tags can differ.
   const shown = [...new Set(props.processes.map((p) => p.limitMB ?? effectiveCapMB(p)))];
   const anyManual = props.processes.some((p) => effectiveCapMB(p) !== null);
@@ -1525,7 +1515,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
             { className: "mss-limit-controls" },
             h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
             h(LimitEditor, {
-              ...editor,
+              ...props,
               disabled: controlsDisabled,
               target: first,
               shownMB: first.roleManualCapMB ?? first.defaultCapMB,
@@ -1576,7 +1566,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                     "span",
                     { className: "mss-process-limit" },
                     h(LimitEditor, {
-                      ...editor,
+                      ...props,
                       disabled: controlsDisabled || props.status.legacyServer,
                       target: process,
                       shownMB: effectiveCapMB(process) ?? process.defaultCapMB,
