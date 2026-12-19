@@ -4,7 +4,6 @@ use memory_sentry_windows as windows;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::os::windows::io::AsRawHandle;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -237,7 +236,6 @@ fn run_command(
         .write(true)
         .open(output_path)
         .map_err(|e| format!("Could not open the Spicetify output log: {e}"))?;
-    windows::make_non_inheritable(output_file.as_raw_handle());
     let stderr_file = output_file
         .try_clone()
         .map_err(|e| format!("Could not duplicate the Spicetify output log: {e}"))?;
@@ -249,9 +247,9 @@ fn run_command(
         .spawn()
         .map_err(|e| format!("Could not run {} {}: {e}", cli.display(), args.join(" ")))?;
     let deadline = Instant::now() + timeout;
-    let (success, timed_out) = loop {
+    let (success, stopped) = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break (status.success(), false),
+            Ok(Some(status)) => break (status.success(), None),
             Ok(None) if Instant::now() < deadline
                 && fs::metadata(output_path).map(|m| m.len()).unwrap_or(0) <= 1024 * 1024 =>
             {
@@ -260,8 +258,13 @@ fn run_command(
             Ok(None) => {
                 // Kill the tree: a shim (Scoop/WinGet) would otherwise leave
                 // the real Spicetify running past the timeout.
+                let reason = if Instant::now() >= deadline {
+                    format!("did not finish within {} seconds", timeout.as_secs())
+                } else {
+                    "produced more than 1 MiB of output".to_string()
+                };
                 kill_tree(&mut child);
-                break (false, true);
+                break (false, Some(reason));
             }
             Err(e) => {
                 kill_tree(&mut child);
@@ -279,13 +282,10 @@ fn run_command(
     }
     let mut output = String::from_utf8_lossy(&bytes).into_owned();
     let _ = fs::remove_file(output_path);
-    if timed_out {
-        output.push_str(&format!(
-            "\nSpicetify did not finish within {} seconds and was stopped.",
-            timeout.as_secs()
-        ));
+    if let Some(reason) = &stopped {
+        output.push_str(&format!("\nSpicetify {reason} and was stopped."));
     }
-    Ok((success, output.trim().to_string(), timed_out))
+    Ok((success, output.trim().to_string(), stopped.is_some()))
 }
 
 fn run_spicetify(
@@ -1121,7 +1121,8 @@ mod tests {
         assert!(output.contains("did not finish"), "{output}");
         assert!(started.elapsed() < Duration::from_secs(10));
         // A verbose child is stopped at the disk cap, output stays bounded.
-        let (ok, output, _) = run_command(
+        let started = Instant::now();
+        let (ok, output, stopped) = run_command(
             powershell,
             &[
                 "-NoProfile",
@@ -1132,7 +1133,9 @@ mod tests {
             &output_path,
         )
         .expect("cap run");
-        assert!(!ok);
+        assert!(!ok && stopped, "{output}");
+        assert!(output.contains("more than 1 MiB"), "{output}");
+        assert!(started.elapsed() < Duration::from_secs(30));
         assert!(output.len() <= 64 * 1024 + 128, "{}", output.len());
         let _ = fs::remove_dir_all(base);
     }
