@@ -14,7 +14,7 @@ Settings, an internal per-install access token, a recovery file listing the proc
 
 ## Update check and browser storage
 
-When the dashboard opens, it asks the public GitHub Releases API whether a newer Memory Sentry exists (a prerelease install also sees newer prereleases). That request goes to GitHub like any other web request, so GitHub sees the usual connection metadata (such as IP address and user agent); Memory Sentry sends no settings, process data, or identifiers with it, and nothing is downloaded or installed automatically. Diagnostics > About has a switch to turn the automatic check off; a manual check remains available there.
+When the dashboard opens, it asks the public GitHub Releases API whether a newer Memory Sentry exists (a prerelease install also sees newer prereleases). That request goes to GitHub like any other web request, so GitHub sees the usual connection metadata (such as IP address and user agent); Memory Sentry sends no settings, process data, or identifiers with it, and nothing is downloaded or installed automatically. Settings > About has a switch to turn the automatic check off; a manual check remains available there.
 
 The dashboard also keeps four preferences in the browser's `localStorage` inside Spotify: debug mode on/off, the dismissed update version, whether the low-limit warning was acknowledged, and the automatic update-check switch, plus a cached update-check result (version and timestamp, reused for 24 hours and as an offline fallback). No other data is stored there. Copy buttons write to the clipboard only when clicked.
 

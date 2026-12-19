@@ -93,7 +93,9 @@ its role. Around it, the generated-UI tells are removed: no uppercase
 eyebrow over the total (sentence-case label, 28 px total), no green
 segmented mode or green-tinted chips (white selected, like the host), no
 state column shouting green for the normal case (muted text; colour only
-for over-limit/not-applied exceptions), no side-stripe banners, no
+for the not-applied exception; a capped process cannot sit above its
+limit, the Windows working-set cap does not allow it, so no such state
+exists in the UI), no side-stripe banners, no
 instructional hint around the bar, no circled chevrons, and section
 headings in sentence case at 20 px. Settings keep their one-line
 descriptions in a fixed 240 px label column with controls on one shared
@@ -190,3 +192,10 @@ no trailing cell padding.
 - GitHub Desktop update check in About:
   <https://docs.github.com/en/desktop/installing-and-authenticating-to-github-desktop/updating-github-desktop>
 - Octicons mark-github (MIT): <https://primer.style/foundations/icons>
+
+Role rows carry each process tag (`subLabel` from the classification:
+Renderer `#<client-id>` or `ext`, Utility the utility sub-type head such
+as `network`) as a pill next to the role name and again on the process
+row, so a role is never presented as an anonymous group. Tags use the
+12/16 caption size, 2/8 px padding on the spacing scale and pill radius,
+matching the other small controls.
