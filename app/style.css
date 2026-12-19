@@ -472,12 +472,12 @@
   font-weight: 600;
 }
 /* Fixed columns so both tracks align: end labels 80 (longest measures
-   75.2 at 12px, 76 left 0.8 of font slack), value 88 (longest value
-   "60 segundos" measures 85.6 at 600 14px). Track = 656-80-80-88-24 = 384. */
+   75.2 at 12px), value 100 (longest is fractional: "10,5 segundos"
+   measures 97.5 at 600 14px, ceil4 = 100). Track = 656-80-80-100-24 = 372. */
 .mss-slider {
   margin-top: 4px;
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr) 80px 88px;
+  grid-template-columns: 80px minmax(0, 1fr) 80px 100px;
   align-items: center;
   gap: 8px;
 }
@@ -748,7 +748,7 @@
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-update { padding-top: 24px; }
-  .mss-slider { grid-template-columns: minmax(0, 1fr) 88px; }
+  .mss-slider { grid-template-columns: minmax(0, 1fr) 100px; }
   .mss-slider-end { display: none; }
   .mss-filter { max-width: none; }
 }

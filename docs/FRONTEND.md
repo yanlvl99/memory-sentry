@@ -157,12 +157,12 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Type | 12/16, 14/20, 20/28, 24/32, 28/36 total | Fluent 2 type ramp (caption/body/title/large title); Spotify text sits at 14, titles 20-24. No 13 px anywhere |
 | Page | 920 px content, 968 px max-width incl. 24 px inline padding | Spotify content inset; settings column |
 | Controls | 32 px fields/chips/segmented, 36 px buttons | Fluent/Primer/Carbon default field height; Spotify pill button |
-| Table rows | 45 px role pitch, 49 px detail pitch, header 32 px, About 44 px | Desktop data-table density (44-48 px rows) |
+| Table rows | 45 px role pitch, 49 px detail pitch, header pitch 33, About 44 px | Desktop data-table density (44-48 px rows) |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch, 50% icon/dot | Fluent radius ramp; Spotify pill buttons, 8 px cards |
-| Slider | 80 px end labels, 88 px value, shared track | Longest value "60 segundos" measures 85.6 px at 600 14px, longest end label 75.2 px at 12px; both round up to the 4 px grid with font slack; tracks align |
+| Slider | 80 px end labels, 100 px value, shared track | Longest value is fractional "10,5 segundos" at 97.5 px (600 14px), longest end label 75.2 px at 12px; both ceil4 with font slack; tracks align |
 | Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Its own composition bar; `assets/memory-sentry-mark.svg` |
-| Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px | Each follows the content that stops fitting; tabs scroll, never wrap |
+| Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px, summary stacks ≤400 px | Each follows the content that stops fitting; tabs scroll, never wrap |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | Fixed Spotify dark palette (`#121212` page, white text, `#b3b3b3` muted, `#1ed760` accent) | Dark theme only; no light-theme variant, host themes do not restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
@@ -204,9 +204,9 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   83.8 + 2*12 padding + 2 border) = 112 each, group 3*112 + 2*8 = 352,
   wrapping 2+1 below 352 + 32 page padding instead of squeezing (320 px,
   height stays 32). Settings row pitch 79 EN; pt hints wrap in the 240
-  label column and the row is 95 - same axis, taller block. Slider
-  track = 656 - 80 - 80 - 88 - 3*8 = 384; narrow track = content - 88
-  - 8 (352 at 480, 192 at 320).
+  label column and slider rows are 95 - same axis, taller block.
+  Slider track = 656 - 80 - 80 - 100 - 3*8 = 372; narrow track =
+  content - 100 - 8 (340 at 480, 180 at 320).
 - Switch 40x24, knob 18, inset 3: travel = 40 - 18 - 2*3 = 16.
 - About rows are 44 with the hairline as the top border of the next row
   (pitch 44); content at most 32, padding 4, so 32 + 8 + 1 = 41 < 44 and
@@ -225,14 +225,17 @@ ramp 4/8/12/16/20/24/32); type 12/16, 14/20, 20/28, 24/32, 28/36.
   menu text column: 1 + 4 + 12 = 17. Choice pitch 40, item pitch 32.
 - Update notes viewport 244 = 16 top padding + 9*24 lines + half the
   tenth line showing as the scroll affordance. Dialog 440 max, 24
-  padding, 1 border each side, content 390; checkbox 18 centred on the 20 line by (20-18)/2 = 1 margin.
+  padding, 1 border each side, content 390 (16 padding, content 254 at
+  320); checkbox 18 centred on the 20 line by (20-18)/2 = 1 margin,
+  inside its 32 tall label.
 - Breakpoints follow the content that stops fitting, measured on the
   mock: About stacks at 767, the role grid goes two-line at 725 (name
   would fall under ~300 beside the fixed 388 of resident/limit/chevron/
   gaps), settings stack at 699 (control column under ~400 starves the
   slider track), compact header at 560 (pt-BR tab strip wider than the
-  content column at full padding), mode switch margin drops at 400
-  (summary wraps: mode 184 + label block + 24 gap no longer fits).
+  content column at full padding), summary stacks at 400 (pt needs
+  126 + 24 + 217 = 367 of content side by side, EN 328; one breakpoint
+  for both languages, stacked height 180, mode margin drops only then).
   Diagnostics table drops CPU/Faults columns at 767 so the remaining
   four fit 288 with wrapping headers. Hairlines are 1 px borders inside
   the pitches above (role 45 = 44 + 1, detail 49 = 48 + 1, settings
