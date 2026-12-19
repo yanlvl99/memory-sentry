@@ -204,6 +204,15 @@ jobs:
           if ((Get-Content $statusPath -Raw) -cne $payload) {
             throw 'Invalid settings changed the saved snapshot.'
           }
+      - name: Pilot session script parses and dry-runs
+        shell: powershell
+        run: |
+          $tokens = $null; $parseErrors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'scripts\pilot-renderer-session1.ps1'),
+            [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count -gt 0) { throw $parseErrors[0].Message }
+          & .\scripts\pilot-renderer-session1.ps1 -DryRun
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build server for Windows x64
