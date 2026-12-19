@@ -30,8 +30,7 @@ machine-readable `errorCode` next to the human `error` message, and the UI
 shows its own localized text per code instead of the raw server string.
 `app/src/contract.ts` decodes payloads by hand at the trust boundary: a
 different contract version or an unknown enum value (role, window state,
-pressure, event level, `helper.architecture` — `x64` or `arm64`, reported by
-the server so the update screen can offer the matching MSI) is an
+pressure, event level) is an
 *incompatible* state with its own screen; malformed or out-of-range fields
 fail closed with the field path (ranges mirror the server clamps: delay
 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy range);
@@ -42,7 +41,10 @@ TypeScript decoder tests, so both sides read the same wire shape.
 
 Per-tag manual limits and manual trim actions are typed in the decoder; a
 mismatched app/server pair lands on the incompatible screen, never a
-half-working dashboard.
+half-working dashboard. `helper.architecture` (`x64`/`arm64`, reported by
+the server so the update screen can offer the matching MSI) is the one
+exception: an unrecognised value decodes as `unknown` and the download
+button falls back to the release page instead of killing the status.
 
 ## Layout and accessibility decisions
 

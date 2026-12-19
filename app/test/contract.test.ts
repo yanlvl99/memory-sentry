@@ -47,6 +47,14 @@ test("a partial manual-cap shape fails closed", () => {
   assert.throws(() => decodeStatus(outOfRange), (err: unknown) => err instanceof ApiError);
 });
 
+test("an unknown architecture decodes instead of killing status", () => {
+  const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
+    helper: Record<string, unknown>;
+  };
+  payload.helper["architecture"] = "unsupported (0x0200)";
+  assert.equal(decodeStatus(payload).helper.architecture, "unknown");
+});
+
 test("config fixture decodes", () => {
   const config = decodeConfigResponse(fixture("config.json"));
   assert.equal(config.enabled, true);

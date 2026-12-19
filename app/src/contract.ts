@@ -15,7 +15,7 @@ export type WindowState =
   | "not-detected";
 export type Pressure = "scarce" | "normal" | "plentiful";
 export type EventLevel = "info" | "warn" | "error";
-export type Architecture = "x64" | "arm64";
+export type Architecture = "x64" | "arm64" | "unknown";
 export type ErrorCode =
   | "bad_request"
   | "unknown_action"
@@ -266,7 +266,13 @@ export function decodeStatus(payload: unknown): Status {
     helper: {
       version,
       startedAt: str(helper["startedAt"], "startedAt"),
-      architecture: oneOf(helper["architecture"], ["x64", "arm64"] as const, "architecture"),
+      // An unrecognised architecture only loses the matching-MSI shortcut
+      // (update falls back to the release page); it must not kill status.
+      architecture: (["x64", "arm64"] as const).includes(
+        str(helper["architecture"], "architecture") as "x64" | "arm64",
+      )
+        ? (helper["architecture"] as Architecture)
+        : "unknown",
     },
     spotify: {
       rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "rootPid", 1, 4294967295),
