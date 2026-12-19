@@ -17,7 +17,7 @@ import {
 import { strings } from "../src/i18n";
 import { issueUrl, versionsText } from "../src/versions";
 import { notify } from "../src/react";
-import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
+import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, updateKey, validCachedUpdate } from "../src/update";
 
 type Obj = Record<string, unknown>;
 
@@ -71,6 +71,7 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.memory.targets[2]?.roleManualCapMB, null);
   assert.equal(status.spotify.windowState, "minimized");
   assert.equal(status.helper.architecture, "x64");
+  assert.equal(status.helper.commit, "0123456789abcdef0123456789abcdef01234567");
 });
 
 test("a partial manual-cap shape fails closed", () => {
@@ -80,6 +81,17 @@ test("a partial manual-cap shape fails closed", () => {
   const outOfRange = statusFixture();
   outOfRange.memory.targets[2]!["roleManualCapMB"] = 3;
   throwsKind(() => decodeStatus(outOfRange), "decode");
+});
+
+test("a missing or malformed helper commit decodes as unknown", () => {
+  const old = statusFixture();
+  delete old.helper["commit"];
+  assert.equal(decodeStatus(old).helper.commit, "");
+  for (const commit of ["", "main", "0123", 42, null]) {
+    const payload = statusFixture();
+    payload.helper["commit"] = commit;
+    assert.equal(decodeStatus(payload).helper.commit, "", String(commit));
+  }
 });
 
 test("an unknown architecture decodes instead of killing status", () => {
@@ -179,11 +191,12 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
     }),
     "1.0.0-rc.11",
     "x64",
+    "",
   );
   assert.equal(update?.version, "1.0.0-rc.12");
   assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
   assert.match(update?.downloadUrl ?? "", /app-x64\.msi$/);
-  const arm = decodeRelease(release("v1.0.0-rc.12", ["app-x64.msi", "app-arm64.msi"]), "1.0.0-rc.11", "arm64");
+  const arm = decodeRelease(release("v1.0.0-rc.12", ["app-x64.msi", "app-arm64.msi"]), "1.0.0-rc.11", "arm64", "");
   assert.match(arm?.downloadUrl ?? "", /app-arm64\.msi$/);
   const long = decodeRelease(
     release("v1.0.0-rc.12", [], {
@@ -191,23 +204,26 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
     }),
     "1.0.0-rc.11",
     "x64",
+    "",
   );
   assert.equal(long?.notes.length, 18);
-  assert.equal(decodeRelease({ tag_name: "v1.0.0-rc.12", html_url: "https://evil.example/x" }, "1.0.0-rc.11", "x64"), null);
+  assert.equal(decodeRelease({ tag_name: "v1.0.0-rc.12", html_url: "https://evil.example/x" }, "1.0.0-rc.11", "x64", ""), null);
 });
 
 test("a draft release is ignored, and notes are capped", () => {
-  assert.equal(decodeRelease(release("v1.0.0-rc.12", [], { draft: true }), "1.0.0-rc.11", "x64"), null);
+  assert.equal(decodeRelease(release("v1.0.0-rc.12", [], { draft: true }), "1.0.0-rc.11", "x64", ""), null);
   const many = decodeRelease(
     release("v1.0.0-rc.12", [], { body: Array.from({ length: 60 }, (_, i) => `- Change ${i}`).join("\n") }),
     "1.0.0-rc.11",
     "x64",
+    "",
   );
   assert.equal(many?.notes.length, 50);
   const longLine = decodeRelease(
     release("v1.0.0-rc.12", [], { body: `- ${"x".repeat(2100)}` }),
     "1.0.0-rc.11",
     "x64",
+    "",
   );
   assert.equal(longLine?.notes[0]?.length, 2000);
 });
@@ -234,6 +250,7 @@ test("release notes are the changelog bullets, not the folded pull requests", ()
     }),
     "1.0.0-rc.11",
     "x64",
+    "",
   );
   assert.deepEqual(update?.notes, [
     "Installer does a thing (PR #119).",
@@ -250,50 +267,50 @@ test("cached updates are revalidated before use", () => {
     downloadUrl: `${REPO}/releases/download/v1.0.0/app-x64.msi`,
     publishedAt: "2026-12-20T00:00:00Z",
   };
-  assert.equal(validCachedUpdate(good, "0.9.0", "x64")?.version, "1.0.0");
-  assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0", "x64"), null);
-  assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0", "x64"), null);
-  assert.equal(validCachedUpdate(good, "1.0.0", "x64"), null);
-  assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0", "x64"), null);
-  assert.equal(validCachedUpdate({ ...good, architecture: "unknown" }, "0.9.0", "x64"), null);
-  assert.equal(validCachedUpdate({ ...good, url: `${REPO}/../../evil` }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate(good, "0.9.0", "x64", "")?.version, "1.0.0");
+  assert.equal(validCachedUpdate({ ...good, downloadUrl: "https://evil.example/app.msi" }, "0.9.0", "x64", ""), null);
+  assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0", "x64", ""), null);
+  assert.equal(validCachedUpdate(good, "1.0.0", "x64", ""), null);
+  assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0", "x64", ""), null);
+  assert.equal(validCachedUpdate({ ...good, architecture: "unknown" }, "0.9.0", "x64", ""), null);
+  assert.equal(validCachedUpdate({ ...good, url: `${REPO}/../../evil` }, "0.9.0", "x64", ""), null);
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/%2e%2e/%2e%2e/evil-x64.msi` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/%2e%2e/%2e%2e/evil-x64.msi` }, "0.9.0", "x64", ""),
     null,
   );
   // Links must name the cached version and the installed architecture.
-  assert.equal(validCachedUpdate(good, "0.9.0", "arm64"), null);
+  assert.equal(validCachedUpdate(good, "0.9.0", "arm64", ""), null);
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v9.9.9/app-x64.msi` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v9.9.9/app-x64.msi` }, "0.9.0", "x64", ""),
     null,
   );
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app-arm64.msi` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app-arm64.msi` }, "0.9.0", "x64", ""),
     null,
   );
   assert.equal(
-    validCachedUpdate({ ...good, url: `${REPO}/releases/tag/v9.9.9` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, url: `${REPO}/releases/tag/v9.9.9` }, "0.9.0", "x64", ""),
     null,
   );
   assert.equal(
-    validCachedUpdate({ ...good, url: "https://user@github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0" }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, url: "https://user@github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0" }, "0.9.0", "x64", ""),
     null,
   );
   // Release-page fallback, including an unknown installed architecture.
-  assert.equal(validCachedUpdate({ ...good, downloadUrl: good.url }, "0.9.0", "x64")?.downloadUrl, good.url);
+  assert.equal(validCachedUpdate({ ...good, downloadUrl: good.url }, "0.9.0", "x64", "")?.downloadUrl, good.url);
   const unknown = { ...good, architecture: "unknown", downloadUrl: good.url };
-  assert.equal(validCachedUpdate(unknown, "0.9.0", "unknown")?.version, "1.0.0");
-  assert.equal(validCachedUpdate({ ...unknown, downloadUrl: good.downloadUrl }, "0.9.0", "unknown"), null);
-  assert.equal(validCachedUpdate({ ...good, publishedAt: "not a date" }, "0.9.0", "x64"), null);
-  assert.equal(validCachedUpdate({ ...good, publishedAt: "" }, "0.9.0", "x64"), null);
+  assert.equal(validCachedUpdate(unknown, "0.9.0", "unknown", "")?.version, "1.0.0");
+  assert.equal(validCachedUpdate({ ...unknown, downloadUrl: good.downloadUrl }, "0.9.0", "unknown", ""), null);
+  assert.equal(validCachedUpdate({ ...good, publishedAt: "not a date" }, "0.9.0", "x64", ""), null);
+  assert.equal(validCachedUpdate({ ...good, publishedAt: "" }, "0.9.0", "x64", ""), null);
   // Tag form must match between the page and the download.
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/1.0.0/app-x64.msi` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/1.0.0/app-x64.msi` }, "0.9.0", "x64", ""),
     null,
   );
   // No percent-encoding in the installer filename.
   assert.equal(
-    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app%20-x64.msi` }, "0.9.0", "x64"),
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app%20-x64.msi` }, "0.9.0", "x64", ""),
     null,
   );
 });
@@ -301,7 +318,7 @@ test("cached updates are revalidated before use", () => {
 test("update URLs cannot traverse out of the repository", () => {
   for (const escape of ["../../evil", "%2e%2e/%2e%2e/evil"]) {
     assert.equal(
-      decodeRelease({ tag_name: "v1.0.0", html_url: `${REPO}/${escape}` }, "0.9.0", "x64"),
+      decodeRelease({ tag_name: "v1.0.0", html_url: `${REPO}/${escape}` }, "0.9.0", "x64", ""),
       null,
     );
     const update = decodeRelease(
@@ -310,6 +327,7 @@ test("update URLs cannot traverse out of the repository", () => {
       }),
       "0.9.0",
       "x64",
+      "",
     );
     assert.equal(update?.downloadUrl, update?.url);
   }
@@ -321,8 +339,121 @@ test("prerelease installs see prereleases, stable installs do not", () => {
     release("v1.0.0-rc.11", [], { prerelease: true }),
     release("v0.9.0", [], { prerelease: false }),
   ];
-  assert.equal(decodeReleases(list, "1.0.0-rc.11", "x64")?.version, "1.0.0-rc.12");
-  assert.equal(decodeReleases(list, "0.9.0", "x64"), null);
+  assert.equal(decodeReleases(list, "1.0.0-rc.11", "x64", "")?.version, "1.0.0-rc.12");
+  assert.equal(decodeReleases(list, "0.9.0", "x64", ""), null);
+});
+
+test("the same version with a different commit is an update, unknown commits never are", () => {
+  const installed = "a".repeat(40);
+  const target = "b".repeat(40);
+  const same = (extra: Obj, currentCommit = installed) =>
+    decodeRelease(
+      release("v1.0.0-rc.12", [], { prerelease: true, ...extra }),
+      "1.0.0-rc.12",
+      "x64",
+      currentCommit,
+    );
+  assert.equal(same({ target_commitish: target })?.commit, target);
+  assert.equal(updateKey(same({ target_commitish: target })!), `1.0.0-rc.12@${target}`);
+  assert.equal(same({ target_commitish: installed }), null);
+  assert.equal(same({ target_commitish: installed.toUpperCase() }), null);
+  // A branch target, a short hash or no target names no build.
+  for (const targetCommitish of ["main", "", "b".repeat(39), undefined]) {
+    assert.equal(same({ target_commitish: targetCommitish }), null, String(targetCommitish));
+  }
+  // Without a known installed commit there is nothing to differ from.
+  for (const currentCommit of ["", "main", "a".repeat(39)]) {
+    assert.equal(same({ target_commitish: target }, currentCommit), null, currentCommit);
+  }
+  // A lower version never counts, whatever its commit.
+  assert.equal(
+    decodeRelease(release("v1.0.0-rc.11", [], { target_commitish: target }), "1.0.0-rc.12", "x64", installed),
+    null,
+  );
+  // A newer version still counts with no commit on either side.
+  const newer = decodeRelease(release("v1.0.0", [], { target_commitish: "main" }), "0.9.0", "x64", "");
+  assert.equal(newer?.version, "1.0.0");
+  assert.equal(newer?.commit, "");
+  assert.equal(updateKey(newer!), "1.0.0");
+  // The prerelease list finds a same-version re-release too.
+  const list = [release("v1.0.0-rc.12", [], { prerelease: true, target_commitish: target })];
+  assert.equal(decodeReleases(list, "1.0.0-rc.12", "x64", installed)?.commit, target);
+  assert.equal(decodeReleases(list, "1.0.0-rc.12", "x64", target), null);
+});
+
+test("the release body marker wins over the stale target commit", () => {
+  const installed = "a".repeat(40);
+  const target = "b".repeat(40);
+  const body = (marker: string) =>
+    `## What's changed\n\n- A change.\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n- No pull requests.\n\n</details>\n\n<!-- memory-sentry-build: ${marker} -->\n`;
+  const decode = (extra: Obj) =>
+    decodeRelease(
+      release("v1.0.0-rc.12", [], { prerelease: true, ...extra }),
+      "1.0.0-rc.12",
+      "x64",
+      installed,
+    );
+  // Re-release: the tag target still names the installed build, the
+  // rewritten body names the new one.
+  const update = decode({ target_commitish: installed, body: body(target) });
+  assert.equal(update?.commit, target);
+  assert.deepEqual(update?.notes, ["A change."]);
+  // Marker equal to the installed build: no update, even if the target
+  // commit differs (no fallback once a marker is present).
+  assert.equal(decode({ target_commitish: target, body: body(installed) }), null);
+  // A malformed marker names no build; a branch target does not either.
+  for (const bad of ["main", "b".repeat(39), ""]) {
+    assert.equal(decode({ target_commitish: "main", body: body(bad) }), null, bad);
+    assert.equal(decode({ target_commitish: target, body: body(bad) }), null, bad);
+  }
+  // Without the folded pull-request block the marker still stays hidden.
+  const plain = decode({
+    target_commitish: "main",
+    body: `- A change.\n\n<!-- memory-sentry-build: ${target} -->\n`,
+  });
+  assert.equal(plain?.commit, target);
+  assert.deepEqual(plain?.notes, ["A change."]);
+});
+
+test("the update cache is bound to the installed commit", () => {
+  const now = 1_800_000_000_000;
+  const installed = "a".repeat(40);
+  const target = "b".repeat(40);
+  const update = {
+    version: "1.0.0",
+    commit: target,
+    architecture: "x64",
+    notes: ["a"],
+    url: `${REPO}/releases/tag/v1.0.0`,
+    downloadUrl: `${REPO}/releases/download/v1.0.0/app-x64.msi`,
+    publishedAt: "2026-12-20T00:00:00Z",
+  };
+  const cache = { at: now, installed: "1.0.0", commit: installed, update };
+  assert.equal(decodeUpdateCache(cache, "1.0.0", "x64", now, installed)?.update?.commit, target);
+  // Same version, another installed build: the cache no longer applies.
+  assert.equal(decodeUpdateCache(cache, "1.0.0", "x64", now, target), null);
+  assert.equal(decodeUpdateCache(cache, "1.0.0", "x64", now, ""), null);
+  // An old envelope without a commit cannot resurrect a same-version update.
+  const { commit: _dropped, ...oldCache } = cache;
+  assert.equal(decodeUpdateCache(oldCache, "1.0.0", "x64", now, installed), null);
+  // Nor can an old cached update that carries no release commit.
+  const { commit: _releaseCommit, ...oldUpdate } = update;
+  assert.equal(
+    decodeUpdateCache({ ...cache, update: oldUpdate }, "1.0.0", "x64", now, installed),
+    null,
+  );
+  // A cached "no update" from another build does not suppress the check.
+  assert.equal(
+    decodeUpdateCache({ at: now, installed: "1.0.0", commit: target, update: null }, "1.0.0", "x64", now, installed),
+    null,
+  );
+  assert.deepEqual(
+    decodeUpdateCache({ at: now, installed: "1.0.0", commit: installed, update: null }, "1.0.0", "x64", now, installed),
+    { update: null, fresh: true },
+  );
+  // With no known installed commit, an old cache still serves a newer version.
+  const oldNewer = { at: now, installed: "0.9.0", update: oldUpdate };
+  assert.equal(decodeUpdateCache(oldNewer, "0.9.0", "x64", now, "")?.update?.version, "1.0.0");
 });
 
 test("action bodies carry scope exactly", async () => {
@@ -409,7 +540,7 @@ test("the fetch timeout covers a stalled body, local and GitHub", async () => {
       err instanceof ApiError && err.kind === "network");
     mock.timers.tick(5000);
     await local;
-    const github = assert.rejects(fetchLatestUpdate("1.0.0", "x64"), /aborted/);
+    const github = assert.rejects(fetchLatestUpdate("1.0.0", "x64", ""), /aborted/);
     mock.timers.tick(5000);
     await github;
   } finally {
@@ -425,17 +556,17 @@ test("a fresh release is bound like a cached one", () => {
     `${REPO}/issues/1`,
     `${REPO}/releases/tag/v1.0.0?x=1`,
   ]) {
-    assert.equal(decodeRelease({ ...release("v1.0.0"), html_url }, "0.9.0", "x64"), null);
+    assert.equal(decodeRelease({ ...release("v1.0.0"), html_url }, "0.9.0", "x64", ""), null);
   }
   // published_at must be a real date.
   for (const published_at of ["", "not a date", "2026-13-40T00:00:00Z", undefined]) {
-    assert.equal(decodeRelease({ ...release("v1.0.0"), published_at }, "0.9.0", "x64"), null);
+    assert.equal(decodeRelease({ ...release("v1.0.0"), published_at }, "0.9.0", "x64", ""), null);
   }
   // Assets outside this tag/architecture fall back to the release page.
   const fallback = (assets: string[], architecture = "x64") =>
     decodeRelease(release("v1.0.0", [], {
       assets: assets.map((browser_download_url) => ({ browser_download_url })),
-    }), "0.9.0", architecture);
+    }), "0.9.0", architecture, "");
   for (const asset of [
     `${REPO}/releases/download/v9.9.9/app-x64.msi`,
     `${REPO}/releases/download/1.0.0/app-x64.msi`,
@@ -458,20 +589,20 @@ test("a future or infinite cache timestamp is rejected, not fresh forever", () =
   const now = 1_800_000_000_000;
   const cache = (at: unknown) => ({ at, installed: "0.9.0", update: null });
   for (const at of [now + 1, Infinity, -Infinity, NaN, 0, -1, "now", undefined]) {
-    assert.equal(decodeUpdateCache(cache(at), "0.9.0", "x64", now), null, String(at));
+    assert.equal(decodeUpdateCache(cache(at), "0.9.0", "x64", now, ""), null, String(at));
   }
   // JSON.parse turns 1e999 into Infinity; that path is rejected too.
   assert.equal(
-    decodeUpdateCache(JSON.parse('{"at":1e999,"installed":"0.9.0","update":null}'), "0.9.0", "x64", now),
+    decodeUpdateCache(JSON.parse('{"at":1e999,"installed":"0.9.0","update":null}'), "0.9.0", "x64", now, ""),
     null,
   );
-  assert.deepEqual(decodeUpdateCache(cache(now), "0.9.0", "x64", now), { update: null, fresh: true });
+  assert.deepEqual(decodeUpdateCache(cache(now), "0.9.0", "x64", now, ""), { update: null, fresh: true });
   assert.deepEqual(
-    decodeUpdateCache(cache(now - 86400000), "0.9.0", "x64", now),
+    decodeUpdateCache(cache(now - 86400000), "0.9.0", "x64", now, ""),
     { update: null, fresh: false },
   );
-  assert.equal(decodeUpdateCache(cache(now), "1.0.0", "x64", now), null);
-  assert.equal(decodeUpdateCache(null, "0.9.0", "x64", now), null);
+  assert.equal(decodeUpdateCache(cache(now), "1.0.0", "x64", now, ""), null);
+  assert.equal(decodeUpdateCache(null, "0.9.0", "x64", now, ""), null);
 });
 
 test("a scope aggregates its distinct automatic defaults", () => {
@@ -497,9 +628,9 @@ test("offline paths keep their backslashes in both languages", () => {
 });
 
 test("versions text and prefilled issue url carry no host data beyond versions", () => {
-  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123");
-  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
-  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe").includes("Spotify: unknown"));
+  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123", "0123456789abcdef0123456789abcdef01234567");
+  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12 (0123456)\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
+  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe", "main").startsWith("Memory Sentry: 1.0.0-rc.12\nSpotify: unknown"));
   const url = issueUrl(versions, "{\"ok\":true}");
   assert.ok(url?.startsWith("https://github.com/yanlvl99/memory-sentry/issues/new?template=plugin-bug.yml&"));
   assert.ok(url?.includes(encodeURIComponent("Spotify: 1.3.9.123").replace(/%20/g, "+")));

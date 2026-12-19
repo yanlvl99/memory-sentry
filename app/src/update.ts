@@ -2,11 +2,20 @@ import { fetchWithTimeout, REPO_URL } from "./api";
 
 export interface UpdateInfo {
   version: string;
+  // Build commit named by the release body marker, else its target
+  // commit ("" when neither names a full hash).
+  commit: string;
   architecture: string;
   notes: string[];
   url: string;
   downloadUrl: string;
   publishedAt: string;
+}
+
+// Dismissal is per build: a re-released version with a new commit shows
+// again, while a commitless update keeps the plain version key.
+export function updateKey(update: UpdateInfo): string {
+  return update.commit ? `${update.version}@${update.commit}` : update.version;
 }
 
 const RELEASES = `https://api.github.com/repos/${REPO_URL.split("github.com/")[1]}/releases`;
@@ -60,6 +69,38 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+// Only a full hash names a build; a branch name or anything shorter is
+// unknown, so it can never read as a different build.
+function commit(value: unknown): string {
+  const raw = text(value).trim().toLowerCase();
+  return /^[0-9a-f]{40}$/.test(raw) ? raw : "";
+}
+
+function sameVersion(a: string, b: string): boolean {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  return !!left && !!right &&
+    left.core.every((part, i) => part === right.core[i]) &&
+    left.pre.length === right.pre.length &&
+    left.pre.every((part, i) => part === right.pre[i]);
+}
+
+// A newer version is an update as before. The same version is one only
+// when both commits are known and differ (a re-release under the same
+// tag); a lower version never is.
+function isUpdate(
+  version: string,
+  currentVersion: string,
+  releaseCommit: string,
+  currentCommit: string,
+): boolean {
+  if (isNewerVersion(version, currentVersion)) return true;
+  const release = commit(releaseCommit);
+  const installed = commit(currentCommit);
+  return release !== "" && installed !== "" && release !== installed &&
+    sameVersion(version, currentVersion);
+}
+
 // Parsed, not prefix-matched: ../../ and %2e%2e normalize out of the repo path.
 function repoUrl(value: string): string | null {
   try {
@@ -76,7 +117,19 @@ function repoUrl(value: string): string | null {
   }
 }
 
+// The body marker is the build commit of record: re-releasing under an
+// existing tag rewrites the body, but the tag's target commit stays at
+// the first release. The target is only a fallback for releases with no
+// marker; a present but malformed marker names no build.
+function releaseCommitOf(release: Record<string, unknown>): string {
+  const markers = [...text(release["body"]).matchAll(/<!--\s*memory-sentry-build:([^>]*)-->/g)];
+  const marker = markers[markers.length - 1];
+  return marker ? commit(marker[1]) : commit(release["target_commitish"]);
+}
+
 function noteLines(body: string): string[] {
+  // The build marker is metadata, never a displayed note.
+  body = body.replace(/<!--\s*memory-sentry-build:[^>]*-->/g, "");
   // New release bodies fold the pull-request list into a <details> block at
   // the end; the notes are the changelog bullets before it, not the intro.
   const folded = body.search(/^\s*<details\b/im);
@@ -124,6 +177,7 @@ export function decodeRelease(
   payload: unknown,
   currentVersion: string,
   architecture: string,
+  currentCommit: string,
 ): UpdateInfo | null {
   const release = record(payload);
   if (!release || release["draft"] === true) return null;
@@ -131,7 +185,8 @@ export function decodeRelease(
   const url = repoUrl(text(release["html_url"]));
   const publishedAt = text(release["published_at"]);
   if (!version || !url || !validPublishedAt(publishedAt)) return null;
-  if (!isNewerVersion(version, currentVersion)) return null;
+  const releaseCommit = releaseCommitOf(release);
+  if (!isUpdate(version, currentVersion, releaseCommit, currentCommit)) return null;
   if (!boundUrls(version, architecture, url, url)) return null;
   const assets = Array.isArray(release["assets"]) ? release["assets"] : [];
   // Matching architecture only; otherwise fall back to the release page.
@@ -145,6 +200,7 @@ export function decodeRelease(
     );
   return {
     version,
+    commit: releaseCommit,
     architecture,
     notes: noteLines(text(release["body"])),
     url,
@@ -158,6 +214,7 @@ export function decodeReleases(
   payload: unknown,
   currentVersion: string,
   architecture: string,
+  currentCommit: string,
 ): UpdateInfo | null {
   if (!Array.isArray(payload)) return null;
   let best: UpdateInfo | null = null;
@@ -165,7 +222,7 @@ export function decodeReleases(
     const release = record(item);
     if (!release || release["draft"] === true) continue;
     if (release["prerelease"] === true && !isPrerelease(currentVersion)) continue;
-    const candidate = decodeRelease(release, currentVersion, architecture);
+    const candidate = decodeRelease(release, currentVersion, architecture, currentCommit);
     if (candidate && (!best || isNewerVersion(candidate.version, best.version))) best = candidate;
   }
   return best;
@@ -176,13 +233,15 @@ export function validCachedUpdate(
   value: unknown,
   currentVersion: string,
   architecture: string,
+  currentCommit: string,
 ): UpdateInfo | null {
   const update = record(value);
   if (!update) return null;
   const version = text(update["version"]);
   const url = repoUrl(text(update["url"]));
   const downloadUrl = repoUrl(text(update["downloadUrl"]));
-  if (!version || !isNewerVersion(version, currentVersion)) return null;
+  const releaseCommit = commit(update["commit"]);
+  if (!version || !isUpdate(version, currentVersion, releaseCommit, currentCommit)) return null;
   if (text(update["architecture"]) !== architecture) return null;
   if (!url || !downloadUrl) return null;
   if (!boundUrls(version, architecture, url, downloadUrl)) return null;
@@ -191,6 +250,7 @@ export function validCachedUpdate(
     return null;
   return {
     version,
+    commit: releaseCommit,
     architecture,
     notes: (update["notes"] as string[]).slice(0, 50).map((n) => n.slice(0, 2000)),
     url,
@@ -206,14 +266,19 @@ export function decodeUpdateCache(
   installed: string,
   architecture: string,
   now: number,
+  currentCommit: string,
 ): { update: UpdateInfo | null; fresh: boolean } | null {
   const cache = record(value);
   const at = cache?.["at"];
   if (!cache || cache["installed"] !== installed) return null;
+  // Bound to the installed commit too: a cache from another build of the
+  // same version (or an old cache with no commit, when this build has
+  // one) must neither resurrect nor suppress a same-version update.
+  if (commit(cache["commit"]) !== commit(currentCommit)) return null;
   if (typeof at !== "number" || !Number.isFinite(at) || at <= 0 || at > now) return null;
   const fresh = now - at < 86400000;
   if (!cache["update"]) return { update: null, fresh };
-  const update = validCachedUpdate(cache["update"], installed, architecture);
+  const update = validCachedUpdate(cache["update"], installed, architecture, currentCommit);
   return update ? { update, fresh } : null;
 }
 
@@ -231,6 +296,7 @@ async function fetchJson(url: string): Promise<unknown> {
 export async function fetchLatestUpdate(
   currentVersion: string,
   architecture: string,
+  currentCommit: string,
 ): Promise<UpdateInfo | null> {
   // /releases/latest never returns a prerelease.
   if (isPrerelease(currentVersion)) {
@@ -239,9 +305,10 @@ export async function fetchLatestUpdate(
         await fetchJson(`${RELEASES}?per_page=20`),
         currentVersion,
         architecture,
+        currentCommit,
       );
     } catch {
     }
   }
-  return decodeRelease(await fetchJson(LATEST_RELEASE), currentVersion, architecture);
+  return decodeRelease(await fetchJson(LATEST_RELEASE), currentVersion, architecture, currentCommit);
 }

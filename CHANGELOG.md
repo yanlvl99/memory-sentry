@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Update check compares the build commit too: a release under the same version built from a
+  different commit now shows as an update, and dismissing it no longer hides a later re-release.
+  Copy versions shows the short build commit when known.
+
 ## 1.0.0-rc.12
 
 - Installer: progress text for long steps (including `spicetify apply`), Memory Sentry artwork and colored product icon, Cancel hidden while deferred steps run, and time-bounded Spicetify commands logged to `logs\setup.log`. MSI checksums are no longer generated or uploaded.

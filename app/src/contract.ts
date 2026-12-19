@@ -50,7 +50,7 @@ export interface Target {
 }
 
 export interface Status {
-  helper: { version: string; startedAt: string; architecture: Architecture; windowsVersion: string };
+  helper: { version: string; commit: string; startedAt: string; architecture: Architecture; windowsVersion: string };
   spotify: {
     version: string;
     windowState: WindowState;
@@ -222,6 +222,11 @@ export function decodeStatus(payload: unknown): Status {
   return {
     helper: {
       version,
+      // Absent on an older server in a mixed pair; anything that is not a
+      // full commit hash reads as unknown, never as a different build.
+      commit: typeof helper["commit"] === "string" && /^[0-9a-f]{40}$/i.test(helper["commit"])
+        ? helper["commit"].toLowerCase()
+        : "",
       startedAt: str(helper, "startedAt", "helper"),
       architecture: arch === "x64" || arch === "arm64" ? arch : "unknown",
       windowsVersion: typeof helper["windowsVersion"] === "string" && helper["windowsVersion"] ? helper["windowsVersion"] : "unknown",
