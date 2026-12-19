@@ -194,7 +194,7 @@ pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<String, u32> {
         .filter_map(|entry| {
             let (role, raw) = entry.rsplit_once(':')?;
             let cap = raw.parse::<u32>().ok()?;
-            (ProcessRole::is_known_label(role) && (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
+            (ProcessRole::from_label(role).is_some() && (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
                 .then(|| (role.to_string(), cap))
         })
         .collect()
@@ -263,19 +263,17 @@ fn parse_settings(raw: &str, token: String) -> Settings {
     }
 }
 
-fn join_identity_map(map: &BTreeMap<String, u32>) -> String {
-    map.iter()
-        .map(|(identity, value)| json_quote(&format!("{identity}:{value}")))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let temp = path.with_extension("json.tmp");
-    let manual_role_caps = join_identity_map(&settings.manual_role_caps);
+    let manual_role_caps = settings
+        .manual_role_caps
+        .iter()
+        .map(|(role, value)| json_quote(&format!("{role}:{value}")))
+        .collect::<Vec<_>>()
+        .join(", ");
     let contents = format!(
         "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
         settings.port, json_quote(&settings.token), settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, CURRENT_SCHEMA_VERSION, VERSION

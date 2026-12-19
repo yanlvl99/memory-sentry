@@ -50,13 +50,17 @@ impl ProcessRole {
         }
     }
 
-    /// Whether a string is one of the known role labels. Used to validate
-    /// manual-limit keys read back from settings.
-    pub fn is_known_label(name: &str) -> bool {
-        matches!(
-            name,
-            "Main" | "GPU" | "Renderer" | "Utility" | "Crashpad" | "Helper" | "Audio"
-        )
+    pub fn from_label(name: &str) -> Option<Self> {
+        match name {
+            "Main" => Some(Self::Main),
+            "GPU" => Some(Self::Gpu),
+            "Renderer" => Some(Self::Renderer),
+            "Utility" => Some(Self::Utility),
+            "Crashpad" => Some(Self::Crashpad),
+            "Helper" => Some(Self::Helper),
+            "Audio" => Some(Self::Audio),
+            _ => None,
+        }
     }
 }
 
@@ -143,9 +147,9 @@ mod tests {
             ProcessRole::Helper,
             ProcessRole::Audio,
         ] {
-            assert!(ProcessRole::is_known_label(role.label()));
+            assert_eq!(ProcessRole::from_label(role.label()), Some(role));
         }
-        assert!(!ProcessRole::is_known_label("Browser"));
-        assert!(!ProcessRole::is_known_label(""));
+        assert_eq!(ProcessRole::from_label("Browser"), None);
+        assert_eq!(ProcessRole::from_label(""), None);
     }
 }

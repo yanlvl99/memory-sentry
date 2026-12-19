@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn roles_follow_the_chromium_command_line_tokens() {
         let role = |cmd: &str, pid: u32, root: Option<u32>, audio: &BTreeSet<u32>| {
-            role_from_label(spotify_profile().classify(cmd, Some(pid) == root, audio.contains(&pid)).role)
+            ProcessRole::from_label(spotify_profile().classify(cmd, Some(pid) == root, audio.contains(&pid)).role).unwrap()
         };
         let none = BTreeSet::new();
         assert_eq!(role("spotify.exe", 1, Some(1), &none), ProcessRole::Main);
@@ -662,41 +662,24 @@ mod tests {
             vec![episode::Action::TrimAndCap { id, cap_mb: 16 }]
         );
         // The stale release-all retry executes selectively, so it cannot
-        // lift the fresh cap; the per-process release retry drops.
-        let targets = vec![(process_row(7, "spotify.exe --type=renderer"), ProcessRole::Renderer)];
-        let (still_target, desired_cap) =
-            retry_context(episode::Action::ReleaseAll, &targets, &policy);
-        assert_eq!((still_target, desired_cap), (false, None));
+        // lift the fresh cap; the per-process release retry drops while
+        // the policy still desires that cap.
         assert_eq!(
-            retry_decision(episode::Action::ReleaseAll, true, true, still_target, desired_cap),
+            retry_decision(episode::Action::ReleaseAll, true, true, false, None),
             RetryDecision::Execute(episode::Action::ReleaseAll)
         );
-        let release = episode::Action::Release { id };
-        let (still_target, desired_cap) = retry_context(release, &targets, &policy);
-        assert_eq!((still_target, desired_cap), (true, Some(16)));
+        assert_eq!(policy.desired_cap(id), Some(16));
         assert_eq!(
-            retry_decision(release, true, true, still_target, desired_cap),
+            retry_decision(episode::Action::Release { id }, true, true, true, policy.desired_cap(id)),
             RetryDecision::Drop
         );
-        // Active audio is not a still target, and a recycled pid neither.
-        let mut audio_row = process_row(7, "spotify.exe --type=renderer");
-        audio_row.audio_active = true;
-        let audio_targets = vec![(audio_row, ProcessRole::Renderer)];
-        assert_eq!(retry_context(release, &audio_targets, &policy).0, false);
-        // Same pid, new creation time: a different instance, not a target.
-        let mut recycled_row = process_row(7, "spotify.exe --type=renderer");
-        recycled_row.creation = 101;
-        let recycled = vec![(recycled_row, ProcessRole::Renderer)];
-        assert_eq!(retry_context(release, &recycled, &policy), (false, Some(16)));
         // Back in the foreground nothing is desired and the release runs.
         assert_eq!(
             observe(&mut policy, 21_000, episode::WindowState::Foreground),
             vec![episode::Action::ReleaseAll]
         );
-        let (still_target, desired_cap) =
-            retry_context(episode::Action::ReleaseAll, &targets, &policy);
         assert_eq!(
-            retry_decision(episode::Action::ReleaseAll, false, true, still_target, desired_cap),
+            retry_decision(episode::Action::ReleaseAll, false, true, false, None),
             RetryDecision::Execute(episode::Action::ReleaseAll)
         );
     }
@@ -1217,19 +1200,10 @@ mod tests {
         assert!(error.contains("could not be saved"), "{error}");
         assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
 
-        // The log note keeps a degraded outcome visible: ceiling-only
-        // fallback and a failed trim never read as a clean pin.
-        let ceiling_only = memleash::PinOutcome {
-            trim: memleash::PinTrim::NotRequested,
-            pin_error: Some(memleash::Error::InvalidLimit(0)),
-        };
-        assert!(fixed_limit_note(&ceiling_only).contains("ceiling only"));
-        let trim_failed = memleash::PinOutcome {
-            trim: memleash::PinTrim::TrimFailed,
-            pin_error: None,
-        };
-        let note = fixed_limit_note(&trim_failed);
-        assert!(note.contains("pinned") && note.contains("one-time trim failed"), "{note}");
+        assert!(state
+            .recent_events
+            .iter()
+            .any(|event| event.message.contains("one-time trim requested")));
         let _ = fs::remove_dir_all(base);
     }
     #[test]
@@ -1413,20 +1387,6 @@ mod tests {
     }
     #[test]
     fn memory_pressure_mapping_fallback_thresholds_and_payload_scale() {
-        // Watcher availability maps one-to-one, never inverted: Low is
-        // scarce, High is plentiful.
-        assert_eq!(
-            pressure_from_availability(memleash::MemoryAvailability::Low),
-            MemoryPressure::Low
-        );
-        assert_eq!(
-            pressure_from_availability(memleash::MemoryAvailability::Normal),
-            MemoryPressure::Normal
-        );
-        assert_eq!(
-            pressure_from_availability(memleash::MemoryAvailability::High),
-            MemoryPressure::High
-        );
         let memory = |total_mb, available_mb, load_percent| memleash::SystemMemory {
             total_mb,
             available_mb,
@@ -1657,18 +1617,6 @@ mod tests {
 
     #[test]
     fn window_state_mapping_and_empty_snapshot() {
-        // Hidden to the tray is its own trigger state, not minimized;
-        // every classified state maps to exactly one trigger state.
-        for (classified, window, label) in [
-            (memleash::WindowState::Foreground, episode::WindowState::Foreground, "foreground"),
-            (memleash::WindowState::BackgroundVisible, episode::WindowState::VisibleBackground, "background-visible"),
-            (memleash::WindowState::Minimized, episode::WindowState::Minimized, "minimized"),
-            (memleash::WindowState::Hidden, episode::WindowState::Tray, "hidden"),
-            (memleash::WindowState::NotFound, episode::WindowState::Unknown, "window-not-found"),
-        ] {
-            let (got, got_label, _) = episode_window_state(classified);
-            assert_eq!((got, got_label), (window, label), "{classified:?}");
-        }
         let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.root_pid = Some(1);

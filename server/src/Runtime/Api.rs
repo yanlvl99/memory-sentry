@@ -383,7 +383,7 @@ fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<String,
     // silently widened to the whole role.
     let role = parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
-        .filter(|value| ProcessRole::is_known_label(value))
+        .filter(|value| ProcessRole::from_label(value).is_some())
         .ok_or_else(|| "A valid process role is required.".to_string())?;
     Ok(role)
 }

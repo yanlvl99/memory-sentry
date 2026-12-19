@@ -26,18 +26,6 @@ pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
 }
 
-pub(crate) fn role_from_label(label: &str) -> ProcessRole {
-    match label {
-        "Main" => ProcessRole::Main,
-        "GPU" => ProcessRole::Gpu,
-        "Renderer" => ProcessRole::Renderer,
-        "Utility" => ProcessRole::Utility,
-        "Crashpad" => ProcessRole::Crashpad,
-        "Audio" => ProcessRole::Audio,
-        _ => ProcessRole::Helper,
-    }
-}
-
 /// One scanned process as a dashboard/monitor row. Role, identity, sub-label and the
 /// principal marker come from the scan's classification.
 pub(crate) fn row_from_scanned(process: memleash::ScannedProcess) -> windows::ProcessRow {
@@ -391,7 +379,7 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, Process
         .processes
         .iter()
         .filter(|p| ids.contains(&p.pid))
-        .map(|p| (p.clone(), role_from_label(&p.role)))
+        .filter_map(|p| ProcessRole::from_label(&p.role).map(|role| (p.clone(), role)))
         .collect()
 }
 
@@ -413,22 +401,6 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
             );
             false
         }
-    }
-}
-
-// Log suffix describing how a fixed limit landed: pinned, ceiling-only
-// fallback after a Win32 pin error, and what the trim step did. Keeping the
-// three apart is what makes the fallback visible in the log instead of
-// looking like a pin.
-pub(crate) fn fixed_limit_note(outcome: &memleash::PinOutcome) -> String {
-    let trim = match outcome.trim {
-        memleash::PinTrim::Trimmed => ", one-time trim requested",
-        memleash::PinTrim::TrimFailed => ", one-time trim failed",
-        memleash::PinTrim::NotRequested => "",
-    };
-    match &outcome.pin_error {
-        None => format!(" pinned{trim}"),
-        Some(error) => format!(" ceiling only, pin failed with a Win32 error ({error}){trim}"),
     }
 }
 
@@ -474,14 +446,20 @@ pub(crate) fn apply_episode_cap(
         .map_err(|error| error.to_string())
     {
         Ok(outcome) => {
+            let trim = match outcome.trim {
+                memleash::PinTrim::Trimmed => ", one-time trim requested",
+                memleash::PinTrim::TrimFailed => ", one-time trim failed",
+                memleash::PinTrim::NotRequested => "",
+            };
+            let note = match &outcome.pin_error {
+                None => format!(" pinned{trim}"),
+                Some(error) => {
+                    format!(" ceiling only, pin failed with a Win32 error ({error}){trim}")
+                }
+            };
             log_event(
                 state,
-                format!(
-                    "Applied {} limit to PID {} at {cap_mb} MB{}.",
-                    role.label(),
-                    id.pid,
-                    fixed_limit_note(&outcome)
-                ),
+                format!("Applied {} limit to PID {} at {cap_mb} MB{note}.", role.label(), id.pid),
                 "info",
             );
             Ok(())
@@ -624,16 +602,6 @@ fn restore_records(
 /// Coarse system memory pressure for the episode policy. The primary signal is the OS memory
 /// resource notification, the same Low/High condition Windows uses to ask applications to shrink
 /// or grow; the available/total ratio is only a fallback when the notification cannot be read.
-pub(crate) fn pressure_from_availability(
-    availability: memleash::MemoryAvailability,
-) -> MemoryPressure {
-    match availability {
-        memleash::MemoryAvailability::Low => MemoryPressure::Low,
-        memleash::MemoryAvailability::High => MemoryPressure::High,
-        memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
-    }
-}
-
 pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> MemoryPressure {
     let available_pct = if memory.total_mb > 0 {
         memory
@@ -660,7 +628,11 @@ pub(crate) fn memory_pressure() -> MemoryPressure {
     // at the monitor cadence.
     if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
         if let Ok(availability) = watcher.availability() {
-            return pressure_from_availability(availability);
+            return match availability {
+                memleash::MemoryAvailability::Low => MemoryPressure::Low,
+                memleash::MemoryAvailability::High => MemoryPressure::High,
+                memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
+            };
         }
     }
     match memleash::system_memory() {
@@ -693,11 +665,9 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
         (settings.hidden_delay_seconds * 1000.0) as u64,
     );
     for (label, cap_mb) in &settings.manual_role_caps {
-        if !ProcessRole::is_known_label(label) {
-            continue;
+        if let Some(role) = ProcessRole::from_label(label) {
+            config = config.with_manual_cap(role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
         }
-        let role = role_from_label(label);
-        config = config.with_manual_cap(role, Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)));
     }
     config
 }
@@ -799,29 +769,6 @@ pub(crate) enum RetryDecision {
     /// The policy no longer wants this; reconciliation already emitted
     /// whatever replaced it.
     Drop,
-}
-
-/// Assemble what `retry_decision` judges from this pass's targets and the
-/// policy's current desire. Pure seam so the assembly is testable: a target
-/// is the same instance (pid and creation) and not playing audio.
-pub(crate) fn retry_context(
-    action: episode::Action,
-    targets: &[(windows::ProcessRow, ProcessRole)],
-    policy: &episode::Policy,
-) -> (bool, Option<u32>) {
-    let id = match action {
-        episode::Action::Trim { id }
-        | episode::Action::TrimAndCap { id, .. }
-        | episode::Action::Cap { id, .. }
-        | episode::Action::Release { id } => Some(id),
-        episode::Action::ReleaseAll => None,
-    };
-    let still_target = id.is_some_and(|id| {
-        targets.iter().any(|(process, _)| {
-            process.pid == id.pid && process.creation == id.creation_time && !process.audio_active
-        })
-    });
-    (still_target, id.and_then(|id| policy.desired_cap(id)))
 }
 
 pub(crate) fn retry_decision(
@@ -938,7 +885,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
                     pid: process.pid,
                     creation_time: process.creation,
                 },
-                role: role_from_label(&process.role),
+                role: ProcessRole::from_label(&process.role).unwrap_or(ProcessRole::Helper),
                 audio_active: true,
             })
             .collect();
@@ -981,7 +928,21 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     }
     let due = take_due_retries(state, now);
     for action in due {
-        let (still_target, desired_cap) = retry_context(action, &targets, &state.policy);
+        let id = match action {
+            episode::Action::Trim { id }
+            | episode::Action::TrimAndCap { id, .. }
+            | episode::Action::Cap { id, .. }
+            | episode::Action::Release { id } => Some(id),
+            episode::Action::ReleaseAll => None,
+        };
+        let still_target = id.is_some_and(|id| {
+            targets.iter().any(|(process, _)| {
+                process.pid == id.pid
+                    && process.creation == id.creation_time
+                    && !process.audio_active
+            })
+        });
+        let desired_cap = id.and_then(|id| state.policy.desired_cap(id));
         match retry_decision(
             action,
             triggered,
@@ -1004,33 +965,6 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
         for failure in failures.iter().take(6) {
             log_event(state, failure.clone(), "warn");
         }
-    }
-}
-
-/// The classified window as an episode trigger state. Hidden to the
-/// tray is its own trigger state, not minimized. The string label lives
-/// only at the API/log edge.
-pub(crate) fn episode_window_state(
-    classified: memleash::WindowState,
-) -> (episode::WindowState, &'static str, &'static str) {
-    match classified {
-        memleash::WindowState::Foreground => {
-            (episode::WindowState::Foreground, "foreground", "foreground-window")
-        }
-        memleash::WindowState::BackgroundVisible => (
-            episode::WindowState::VisibleBackground,
-            "background-visible",
-            "visible-window",
-        ),
-        memleash::WindowState::Minimized => {
-            (episode::WindowState::Minimized, "minimized", "iconic-window")
-        }
-        memleash::WindowState::Hidden => (episode::WindowState::Tray, "hidden", "window-off-screen"),
-        memleash::WindowState::NotFound => (
-            episode::WindowState::Unknown,
-            "window-not-found",
-            "no-titled-window",
-        ),
     }
 }
 
@@ -1067,7 +1001,27 @@ pub(crate) fn observe_window_state(
         .collect();
     let (classified, chosen) =
         memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
-    let (window, label, rule) = episode_window_state(classified);
+    let (window, label, rule) = match classified {
+        memleash::WindowState::Foreground => {
+            (episode::WindowState::Foreground, "foreground", "foreground-window")
+        }
+        memleash::WindowState::BackgroundVisible => (
+            episode::WindowState::VisibleBackground,
+            "background-visible",
+            "visible-window",
+        ),
+        memleash::WindowState::Minimized => {
+            (episode::WindowState::Minimized, "minimized", "iconic-window")
+        }
+        memleash::WindowState::Hidden => {
+            (episode::WindowState::Tray, "hidden", "window-off-screen")
+        }
+        memleash::WindowState::NotFound => (
+            episode::WindowState::Unknown,
+            "window-not-found",
+            "no-titled-window",
+        ),
+    };
     let reason = match &chosen {
         Some(window) => format!(
             "{rule} pid={} onScreen={} iconic={} foreground={is_foreground}",

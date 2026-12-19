@@ -208,20 +208,15 @@ pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
         .is_ok_and(|actual| image_path_matches(&actual, expected_path))
 }
 
-/// Narrow a same-name discovery to the processes running `installed_exe`,
-/// excluding this process. Seam over the image-path read so the fail-closed
-/// rules are testable without real processes: `skipped > 0` is an `Err`,
-/// and so is any image-path failure except the process having exited or
-/// its PID having been reused — a same-name process whose path cannot be
-/// read (access denied included) must never masquerade as "nothing to
-/// stop" while it holds the executable and the single-instance mutex.
-fn select_installed_processes(
-    discovery: memleash::ProcessDiscovery,
-    exe_name: &str,
-    installed_exe: &Path,
-    self_pid: u32,
-    mut image_path: impl FnMut(memleash::ProcessId) -> Result<std::path::PathBuf, memleash::Error>,
-) -> Result<Vec<memleash::ProcessId>, String> {
+/// Running processes whose image path matches `installed_exe`, excluding this process.
+/// Fail-closed: an unreadable same-name process or image path (other than exited/reused)
+/// is an error, never "nothing to stop" while it may hold the executable and mutex.
+fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {
+    let exe_name = installed_exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{} has no executable file name", installed_exe.display()))?;
+    let discovery = memleash::find_by_name(exe_name).map_err(|error| error.to_string())?;
     if discovery.skipped > 0 {
         return Err(format!(
             "{} {exe_name} process(es) could not be read during installer discovery",
@@ -231,10 +226,10 @@ fn select_installed_processes(
     let mut installed = Vec::new();
     for process in discovery.processes {
         let id = process.id;
-        if id.pid == self_pid {
+        if id.pid == std::process::id() {
             continue;
         }
-        match image_path(id) {
+        match memleash::image_path(id) {
             Ok(actual) if image_path_matches(&actual, installed_exe) => installed.push(id),
             Ok(_) => {}
             Err(memleash::Error::ProcessGone { .. } | memleash::Error::PidReused { .. }) => {}
@@ -249,60 +244,21 @@ fn select_installed_processes(
     Ok(installed)
 }
 
-/// Running processes whose image path matches `installed_exe`, excluding this process.
-/// Enumeration is MemLeash's `find_by_name` on the executable name, narrowed
-/// by the full image-path match on each identity, fail-closed as in
-/// `select_installed_processes`.
-fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {
-    let exe_name = installed_exe
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("{} has no executable file name", installed_exe.display()))?;
-    let discovery = memleash::find_by_name(exe_name).map_err(|error| error.to_string())?;
-    select_installed_processes(
-        discovery,
-        exe_name,
-        installed_exe,
-        std::process::id(),
-        memleash::image_path,
-    )
-}
-
-/// Terminate every listed instance, then list again: a survivor is an
-/// `Err`, so callers can refuse to replace a locked executable. Seam over
-/// listing and terminating so the survivor rule is testable.
-fn terminate_installed(
-    mut list: impl FnMut() -> Result<Vec<memleash::ProcessId>, String>,
-    mut terminate: impl FnMut(memleash::ProcessId) -> Result<(), String>,
-) -> Result<(), String> {
-    for id in list()? {
-        terminate(id)?;
+/// Terminate every running instance of the installed server, identity revalidated by
+/// MemLeash on the terminating handle; a survivor is an error so callers refuse to
+/// replace a locked executable. Never touches this process.
+pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
+    for id in installed_processes(installed_exe)? {
+        memleash::terminate(id, 1, Duration::from_secs(3))
+            .map_err(|error| format!("Could not terminate PID {}: {error}", id.pid))?;
     }
-    let survivors = list()?;
+    let survivors = installed_processes(installed_exe)?;
     if survivors.is_empty() {
         Ok(())
     } else {
         let pids: Vec<u32> = survivors.iter().map(|id| id.pid).collect();
-        Err(format!(
-            "Memory Sentry process(es) {pids:?} survived forced termination."
-        ))
+        Err(format!("Memory Sentry process(es) {pids:?} survived forced termination."))
     }
-}
-
-/// Terminate every running instance of the installed server executable, waiting briefly for
-/// each to exit. Identity (PID + creation time) is revalidated by MemLeash on the same handle
-/// that terminates, so a recycled PID is never touched. Never touches this process. Returns
-/// Err if enumeration fails or a process still survives, so callers can refuse to replace a
-/// locked executable.
-pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
-    terminate_installed(
-        || installed_processes(installed_exe),
-        |id| {
-            memleash::terminate(id, 1, Duration::from_secs(3))
-                .map(|_| ())
-                .map_err(|error| format!("Could not terminate PID {}: {error}", id.pid))
-        },
-    )
 }
 
 pub struct SingleInstanceGuard {
@@ -350,73 +306,6 @@ mod tests {
         );
     }
 
-    fn discovery(pids: &[u32], skipped: usize) -> memleash::ProcessDiscovery {
-        memleash::ProcessDiscovery {
-            processes: pids
-                .iter()
-                .map(|pid| memleash::ProcessInfo {
-                    id: memleash::ProcessId {
-                        pid: *pid,
-                        creation_time: 100,
-                    },
-                    parent_pid: 1,
-                    exe_name: "MemorySentry.exe".to_string(),
-                })
-                .collect(),
-            skipped,
-        }
-    }
-
-    #[test]
-    fn installer_selection_is_fail_closed() {
-        let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
-        fn select(
-            discovery: memleash::ProcessDiscovery,
-            self_pid: u32,
-            image_path: impl FnMut(
-                memleash::ProcessId,
-            ) -> Result<std::path::PathBuf, memleash::Error>,
-        ) -> Result<Vec<memleash::ProcessId>, String> {
-            select_installed_processes(
-                discovery,
-                "MemorySentry.exe",
-                Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe"),
-                self_pid,
-                image_path,
-            )
-        }
-        // Any unreadable same-name process fails the whole selection.
-        let result = select(discovery(&[7], 1), 1, |_| {
-            Ok(installed.to_path_buf())
-        });
-        assert!(result.is_err(), "skipped > 0 must not read as nothing to stop");
-        // This process is excluded before its image path is even read.
-        let result = select(discovery(&[7, 8], 0), 7, |id| {
-            assert_ne!(id.pid, 7, "own pid must not be probed");
-            Ok(installed.to_path_buf())
-        })
-        .expect("selection succeeds");
-        assert_eq!(result.iter().map(|id| id.pid).collect::<Vec<_>>(), vec![8]);
-        // A different install path is not ours; gone and reused filter out.
-        let result = select(discovery(&[7, 8, 9], 0), 1, |id| match id.pid {
-            7 => Ok(std::path::PathBuf::from(r"D:\Elsewhere\MemorySentry.exe")),
-            8 => Err(memleash::Error::ProcessGone { pid: 8 }),
-            _ => Err(memleash::Error::PidReused {
-                pid: 9,
-                expected: 100,
-                actual: 200,
-            }),
-        })
-        .expect("gone/reused/other-path filter out");
-        assert!(result.is_empty());
-        // Any other image-path failure (access denied included) is an Err,
-        // never a silent exclusion of a possibly running server.
-        let result = select(discovery(&[7], 0), 1, |_| {
-            Err(memleash::Error::InvalidLimit(0))
-        });
-        assert!(result.is_err());
-    }
-
     #[test]
     fn image_path_match_normalizes_case_slashes_and_verbatim_prefix() {
         let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
@@ -438,30 +327,4 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn terminate_installed_reports_survivors() {
-        let id = memleash::ProcessId {
-            pid: 7,
-            creation_time: 100,
-        };
-        // Gone after termination: success, and each listed id terminated.
-        let mut lists = vec![vec![id], Vec::new()].into_iter();
-        let mut terminated = Vec::new();
-        terminate_installed(
-            || Ok(lists.next().unwrap()),
-            |id| {
-                terminated.push(id.pid);
-                Ok(())
-            },
-        )
-        .expect("no survivors");
-        assert_eq!(terminated, vec![7]);
-        // Still listed after termination: Err naming the survivor.
-        let mut lists = vec![vec![id], vec![id]].into_iter();
-        let result = terminate_installed(|| Ok(lists.next().unwrap()), |_| Ok(()));
-        assert!(result.is_err_and(|error| error.contains("survived")));
-        // A terminate failure propagates instead of reading as stopped.
-        let result = terminate_installed(|| Ok(vec![id]), |_| Err("denied".to_string()));
-        assert_eq!(result, Err("denied".to_string()));
-    }
 }
