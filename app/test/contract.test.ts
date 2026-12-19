@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
-import { clearManualCap, saveConfig, setManualCap, trimProcess, trimRole } from "../src/api";
+import test, { mock } from "node:test";
+import { clearManualCap, fetchStatus, saveConfig, setManualCap, trimProcess, trimRole } from "../src/api";
 import {
   ApiError,
   API_VERSION,
@@ -14,7 +14,7 @@ import {
   decodeStatus,
 } from "../src/contract";
 import { notify } from "../src/react";
-import { decodeRelease, decodeReleases, isNewerVersion, validCachedUpdate } from "../src/update";
+import { decodeRelease, decodeReleases, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
 
 type Obj = Record<string, unknown>;
 
@@ -337,5 +337,33 @@ test("notify falls back when the host is missing, incomplete or throws", () => {
   } finally {
     if (original === undefined) delete host.Spicetify;
     else host.Spicetify = original;
+  }
+});
+
+test("the fetch timeout covers a stalled body, local and GitHub", async () => {
+  const original = globalThis.fetch;
+  // Headers arrive at once; the body only settles when the signal aborts.
+  globalThis.fetch = ((_url: unknown, init?: { signal: AbortSignal }) =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_resolve, reject) => {
+          if (init?.signal.aborted) reject(new Error("aborted"));
+          else init?.signal.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    })) as typeof fetch;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const local = assert.rejects(fetchStatus(), (err: unknown) =>
+      err instanceof ApiError && err.kind === "network");
+    mock.timers.tick(5000);
+    await local;
+    const github = assert.rejects(fetchLatestUpdate("1.0.0", "x64"), /aborted/);
+    mock.timers.tick(5000);
+    await github;
+  } finally {
+    mock.timers.reset();
+    globalThis.fetch = original;
   }
 });

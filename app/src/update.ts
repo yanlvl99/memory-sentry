@@ -185,13 +185,14 @@ export function validCachedUpdate(
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetchWithTimeout(url, {
+  return fetchWithTimeout(url, {
     cache: "no-store",
     credentials: "omit",
     headers: { Accept: "application/vnd.github+json" },
+  }, (response) => {
+    if (!response.ok) throw new Error(`GitHub ${response.status}`);
+    return response.json();
   });
-  if (!response.ok) throw new Error(`GitHub ${response.status}`);
-  return await response.json();
 }
 
 export async function fetchLatestUpdate(

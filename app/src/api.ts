@@ -23,20 +23,25 @@ export function tokenInstalled(): boolean {
   return typeof MSS_TOKEN === "string" && !MSS_TOKEN.startsWith("__MSS");
 }
 
-export async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+// The timer stays armed while `read` consumes the body: headers arriving
+// fast must not let a stalled body hang past the timeout.
+export async function fetchWithTimeout<T>(
+  url: string,
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await read(await fetch(url, { ...init, signal: controller.signal }));
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function request(path: string, body?: unknown): Promise<unknown> {
-  let response: Response;
   try {
-    response = await fetchWithTimeout(`${API}${path}`, {
+    return await fetchWithTimeout(`${API}${path}`, {
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
       mode: "cors",
@@ -46,18 +51,21 @@ async function request(path: string, body?: unknown): Promise<unknown> {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }, async (response) => {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch (err) {
+        // A malformed body is a null payload; an abort is a network error.
+        if (!(err instanceof SyntaxError)) throw err;
+      }
+      if (!response.ok) throw decodeError(payload, response.status);
+      return payload;
     });
   } catch (err) {
+    if (err instanceof ApiError) throw err;
     throw new ApiError("network", err instanceof Error ? err.message : String(err));
   }
-  let payload: unknown = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-  if (!response.ok) throw decodeError(payload, response.status);
-  return payload;
 }
 
 export async function fetchStatus(): Promise<Status> {
