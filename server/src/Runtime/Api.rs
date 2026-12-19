@@ -38,10 +38,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let record = state.active_caps.get(&episode_id(p.info.id));
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
-        let role_manual_cap = state.settings.manual_role_caps.get(&(*role, None)).copied();
-        let tag_manual_cap = p.sub_label.as_ref().and_then(|tag| {
-            state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
-        });
+        let (role_manual_cap, tag_manual_cap) =
+            state.settings.manual_caps(*role, p.sub_label.as_deref());
         let sample = state
             .samples
             .get(&episode_id(p.info.id))

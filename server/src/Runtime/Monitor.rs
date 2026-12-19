@@ -365,10 +365,8 @@ pub(crate) fn apply_episode_cap(
             );
         }
     }
-    let manual = tag
-        .and_then(|tag| state.settings.manual_role_caps.get(&(role, Some(tag.to_owned()))))
-        .or_else(|| state.settings.manual_role_caps.get(&(role, None)))
-        .is_some();
+    let (role_cap, tag_cap) = state.settings.manual_caps(role, tag);
+    let manual = tag_cap.or(role_cap).is_some();
     state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());

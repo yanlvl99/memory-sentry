@@ -63,6 +63,17 @@ pub(crate) struct Settings {
     manual_role_caps: BTreeMap<(ProcessRole, Option<String>), u32>,
 }
 
+impl Settings {
+    /// (role cap, tag cap) for one process; the tag cap wins where a
+    /// single effective limit is needed.
+    fn manual_caps(&self, role: ProcessRole, tag: Option<&str>) -> (Option<u32>, Option<u32>) {
+        (
+            self.manual_role_caps.get(&(role, None)).copied(),
+            tag.and_then(|tag| self.manual_role_caps.get(&(role, Some(tag.to_owned()))).copied()),
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BackupRecord {
     applied_maximum_mb: Option<u32>,
