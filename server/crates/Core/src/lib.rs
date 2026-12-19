@@ -2,7 +2,7 @@
 pub mod episode;
 
 pub const MIN_CAP_MB: u32 = 4;
-pub const MAX_CAP_MB: u32 = 64;
+pub const MAX_CAP_MB: u32 = 256;
 
 /// Memory availability: `High` is plentiful, `Low` is scarce; ordering tightens.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
