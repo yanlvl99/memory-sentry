@@ -88,7 +88,7 @@ Memory Sentry is designed to run locally.
 - When the dashboard opens, it checks GitHub Releases for a newer version. That automatic check can be turned off in Settings > About, and nothing downloads or installs by itself.
 - The server API binds to `127.0.0.1` and requires an internal per-install token.
 - Settings, recovery data, and diagnostic logs stay on the PC.
-- Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not intentionally read or stored.
+- Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not read or stored.
 - The installer runs per-user and does not require administrator privileges.
 
 See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for more details.
