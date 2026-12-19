@@ -188,7 +188,25 @@ export function App(): ReactElement {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [menu !== null]);
+  useEffect(() => {
+    if (!limitMenu) return;
+    if(!limitMenu.custom)document.querySelector<HTMLElement>(".mss-menu-choice")?.focus();
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") closeLimitMenu();
+      if (event.key === "Tab") {
+        const items = [...document.querySelectorAll<HTMLElement>(".mss-limit-menu button,.mss-limit-menu input")];
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        event.preventDefault();
+        items[(at + (event.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [limitMenu !== null, limitMenu?.custom]);
   const lastSignature = useRef("");
+  useEffect(() => {
+    if (expandedRole) document.getElementById("mss-detail-back")?.focus();
+  }, [expandedRole]);
 
   const config: Config | null = status?.config ?? null;
 
@@ -520,7 +538,6 @@ export function App(): ReactElement {
     status,
     role: entry.role,
     processes: entry.processes,
-    expanded: expandedRole === entry.role,
     editable,
     menuPid: menu?.target?.pid ?? null,
     busy,
@@ -529,7 +546,7 @@ export function App(): ReactElement {
     onMenu: (x: number, y: number, target: Target | null) => {
       menuTrigger.current = document.activeElement;
       setMenu({
-        x: Math.max(8, Math.min(x, window.innerWidth - 224)),
+        x: Math.max(8, Math.min(x, window.innerWidth - 280)),
         y: Math.max(8, Math.min(y, window.innerHeight - 176)),
         target,
         role: entry.role,
@@ -601,6 +618,10 @@ export function App(): ReactElement {
           onLimitMenu: (x: number, y: number, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
             const pinned = tag ? target.tagManualCapMB : target.roleManualCapMB;
+            const inherited = tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB;
+            origins.current.delete(scopeKey(detailEntry.role, tag));
+            setManualInputs((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: String(pinned ?? inherited) }));
+            setManualInvalid((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: false }));
             setLimitMenu({
               x: Math.max(8, Math.min(x, window.innerWidth - 280)),
               y: Math.max(8, Math.min(y, window.innerHeight - 248)),
@@ -773,10 +794,14 @@ export function App(): ReactElement {
           const pinned = tag ? target.tagManualCapMB : target.roleManualCapMB;
           const inherited = tag ? target.roleManualCapMB ?? target.defaultCapMB : target.defaultCapMB;
           const inheritedLabel = tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
-          const scope = tag ?? fmt(t.allRoleProcesses, { role: roleLabel(limitMenu.role) });
+          const scope = tag ?? t.allRoleProcesses;
           const invalid = manualInvalid[key] ?? false;
           const value = manualInputs[key] ?? (pinned !== null ? String(pinned) : String(inherited));
           const apply = (): void => {
+            if (!value.trim()) {
+              setManualInvalid((prev) => ({ ...prev, [key]: true }));
+              return;
+            }
             if (commitManual(target, value, tag)) closeLimitMenu();
           };
           return h(
@@ -804,7 +829,7 @@ export function App(): ReactElement {
                 {
                   type: "button",
                   className: "mss-menu-item mss-menu-choice",
-                  "aria-pressed": pinned === null,
+                  role: "radio", "aria-checked": pinned === null,
                   onClick: () => {
                     if (pinned !== null) void clearManual(limitMenu.role, tag);
                     closeLimitMenu();
@@ -819,13 +844,11 @@ export function App(): ReactElement {
                 {
                   type: "button",
                   className: "mss-menu-item mss-menu-choice",
-                  "aria-pressed": pinned !== null,
-                  "aria-expanded": limitMenu.custom,
+                  role: "radio", "aria-checked": pinned !== null,
                   onClick: () => setLimitMenu({ ...limitMenu, custom: true }),
                 },
                 h("span", { className: "mss-menu-check" }, pinned !== null ? h(Icon, { name: "check" }) : null),
                 h("span", null, t.customLimit),
-                pinned !== null ? h("span", { className: "mss-num mss-muted" }, `${pinned} MB`) : null,
               ),
               limitMenu.custom
                 ? h(
@@ -944,7 +967,7 @@ const ICON_PATHS: Record<string, string[]> = {
   "download": ["M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z", "M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"],
   "link-external": ["M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"],
 };
-function Icon(props: { name: string }): ReactElement {
+function Icon(props: { name: keyof typeof ICON_PATHS }): ReactElement {
   return h(
     "svg",
     { className: "mss-icon", width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": "true", focusable: "false" },
@@ -1441,7 +1464,6 @@ interface RoleRowProps {
   status: Status;
   role: Role;
   processes: Target[];
-  expanded: boolean;
   editable: boolean;
   busy: boolean;
   debug: boolean;
@@ -1560,7 +1582,7 @@ function RoleDetail(props: RoleRowProps & {
       { className: "mss-breadcrumb", "aria-label": t.rolesTitle },
       h(
         "button",
-        { type: "button", className: "mss-back-btn", onClick: props.onBack },
+        { type: "button", id: "mss-detail-back", className: "mss-back-btn", onClick: props.onBack },
         h(Icon, { name: "arrow-left" }),
         t.backToRoles,
       ),
@@ -1576,7 +1598,7 @@ function RoleDetail(props: RoleRowProps & {
       ),
       h("span", { className: "mss-detail-total mss-num" },
         `${formatMB(total)} MB${state.tone === "on" ? "" : ` · ${state.text}`}`),
-      h(
+      props.status.legacyServer ? null : h(
         "button",
         {
           type: "button",
@@ -1585,20 +1607,19 @@ function RoleDetail(props: RoleRowProps & {
           "aria-haspopup": "menu",
           onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            props.onMenu(rect.right - 208, rect.bottom, null);
+            props.onMenu(rect.right - 264, rect.bottom, null);
           },
         },
         h(Icon, { name: "kebab-horizontal" }),
       ),
     ),
-    h("h3", { className: "mss-detail-section" }, t.limitColumn),
     h(
       "div",
       { className: "mss-detail-list" },
       h(
         "div",
         { className: "mss-detail-row mss-detail-scope", onContextMenu: openMenu(null) },
-        h("span", { className: "mss-detail-name" }, fmt(t.allRoleProcesses, { role: roleLabel(props.role) })),
+        h("span", { className: "mss-detail-name" }, t.allRoleProcesses),
         h("span", null),
         h("span", { className: "mss-process-limit" }, limitButton(first)),
         h("span", null),
@@ -1636,7 +1657,7 @@ function RoleDetail(props: RoleRowProps & {
               "aria-expanded": props.menuPid === process.pid,
               onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
                 const rect = event.currentTarget.getBoundingClientRect();
-                props.onMenu(rect.right - 208, rect.bottom, process);
+                props.onMenu(rect.right - 264, rect.bottom, process);
               },
             },
             h(Icon, { name: "kebab-horizontal" }),
@@ -1700,7 +1721,7 @@ function Settings(props: {
                 if (!locked) props.onTrigger(trigger.key, !on);
               },
             },
-            on ? `✓ ${trigger.label}` : trigger.label,
+            h("span", { className: "mss-chip-check", "aria-hidden": "true" }, on ? "✓" : ""), trigger.label,
           );
         }),
       ),
