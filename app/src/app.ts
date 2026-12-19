@@ -575,8 +575,10 @@ export function App(): ReactElement {
     if (!config || busy || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
     setMessage(null);
-    if (await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating))
-      announce(enabled ? t.activated : t.disabled);
+    // Deactivation is not announced: the Disabled pill and the switch
+    // already show it.
+    if ((await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating)) && enabled)
+      announce(t.activated);
   }
 
   function setTrigger(key: TriggerKey, value: boolean): void {
