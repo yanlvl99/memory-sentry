@@ -14,8 +14,8 @@ missing. `scripts/build-package.ps1` puts only `index.js`, `manifest.json` and `
 ## Local API
 
 The dashboard talks to the server over loopback HTTP. Every response carries a version number and an
-`ok` flag; errors also carry a machine-readable `errorCode`, and the UI shows its own text for each code
-instead of the server's message. `app/src/contract.ts` checks every field the UI reads: a version the
+`ok` flag; errors also carry a machine-readable `errorCode`, and the UI shows its own text for the codes
+it distinguishes instead of the server's message; any other code reads as a generic server error. `app/src/contract.ts` checks every field the UI reads: a version the
 dashboard does not understand, or an unknown role/window state/pressure/event level, shows the
 "versions do not match" screen instead. Malformed or out-of-range values
 are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy

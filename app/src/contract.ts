@@ -14,15 +14,12 @@ export type WindowState =
 type Pressure = "scarce" | "normal" | "plentiful";
 export type EventLevel = "info" | "warn" | "error";
 type Architecture = "x64" | "arm64" | "unknown";
+// Only the codes the UI distinguishes; any other code decodes as unknown.
 type ErrorCode =
   | "bad_request"
   | "unknown_action"
   | "restore_incomplete"
-  | "host_not_allowed"
-  | "origin_not_allowed"
   | "state_unavailable"
-  | "invalid_token"
-  | "not_found"
   | "unknown";
 
 export interface Config {
@@ -152,11 +149,7 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "bad_request",
   "unknown_action",
   "restore_incomplete",
-  "host_not_allowed",
-  "origin_not_allowed",
   "state_unavailable",
-  "invalid_token",
-  "not_found",
   "unknown",
 ];
 
