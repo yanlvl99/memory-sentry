@@ -4,19 +4,20 @@
    Measures and their origins are documented in docs/FRONTEND.md. */
 
 .mss-page {
-  --mss-border: color-mix(in srgb, var(--spice-text, #ffffff) 14%, transparent);
-  /* Mixed toward the host text colour so muted/warn/danger keep contrast on
-     both dark and light host themes. */
-  --mss-muted: color-mix(in srgb, var(--spice-subtext, #b3b3b3) 72%, var(--spice-text, #ffffff));
-  --mss-accent: var(--spice-button, #1ed760);
-  --mss-danger: color-mix(in srgb, var(--spice-notification-error, #ff6b6b) 72%, var(--spice-text, #ffffff));
-  --mss-warn: color-mix(in srgb, #e6b45c 58%, var(--spice-text, #ffffff));
+  /* Spotify's dark theme only; no light-theme variant. */
+  color-scheme: dark;
+  --mss-border: color-mix(in srgb, #ffffff 14%, transparent);
+  --mss-muted: #b3b3b3;
+  --mss-accent: #1ed760;
+  --mss-danger: #ff6b6b;
+  --mss-warn: #e6b45c;
   box-sizing: border-box;
   /* 920 px content column + 24 px inline padding on each side. */
   max-width: 968px;
   margin: 0 auto;
   padding: 0 24px 40px;
-  color: var(--spice-text, #f5f5f5);
+  background: #121212;
+  color: #ffffff;
   font-family: var(--font-family, "SpotifyMixUI", "Segoe UI", system-ui, sans-serif);
   font-size: 14px;
   line-height: 20px;
@@ -29,7 +30,7 @@
 .mss-page button,
 .mss-page input { font: inherit; color: inherit; }
 .mss-page :focus-visible {
-  outline: 2px solid var(--spice-text, #ffffff);
+  outline: 2px solid #ffffff;
   outline-offset: 2px;
 }
 .mss-num { font-variant-numeric: tabular-nums; }
@@ -73,8 +74,8 @@
   text-decoration: none;
 }
 .mss-icon-btn:hover {
-  color: var(--spice-text, #ffffff);
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
+  color: #ffffff;
+  background: color-mix(in srgb, #ffffff 10%, transparent);
 }
 .mss-title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em; }
 .mss-subtitle { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
@@ -109,7 +110,7 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.mss-link-btn:hover { color: var(--spice-text, #ffffff); text-decoration-color: currentColor; }
+.mss-link-btn:hover { color: #ffffff; text-decoration-color: currentColor; }
 .mss-header-actions .mss-link-btn { padding: 0 4px; }
 
 /* Tabs never wrap: the strip scrolls sideways instead. */
@@ -140,11 +141,11 @@
   cursor: pointer;
 }
 .mss-tab:focus-visible { outline-offset: -2px; }
-.mss-tab:hover { color: var(--spice-text, #ffffff); }
+.mss-tab:hover { color: #ffffff; }
 .mss-tab-on {
-  color: var(--spice-text, #ffffff);
+  color: #ffffff;
   font-weight: 700;
-  border-bottom-color: var(--spice-text, #ffffff);
+  border-bottom-color: #ffffff;
 }
 .mss-tab-dot {
   width: 8px;
@@ -231,7 +232,7 @@
   gap: 2px;
   padding: 2px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
+  background: color-mix(in srgb, #ffffff 10%, transparent);
 }
 .mss-seg-btn {
   min-height: 32px;
@@ -245,8 +246,8 @@
   cursor: pointer;
 }
 .mss-seg-btn.mss-on {
-  background: var(--spice-text, #ffffff);
-  color: var(--spice-main, #121212);
+  background: #ffffff;
+  color: #121212;
   font-weight: 700;
 }
 .mss-mode-sm .mss-seg-btn { padding: 4px 12px; font-size: 12px; line-height: 16px; }
@@ -280,7 +281,7 @@
 .mss-seg:last-child { border-radius: 2px 4px 4px 2px; }
 .mss-seg:hover, .mss-seg-active {
   opacity: 1;
-  box-shadow: inset 0 0 0 2px var(--spice-text, #ffffff);
+  box-shadow: inset 0 0 0 2px #ffffff;
 }
 .mss-seg:focus-visible { z-index: 1; outline-offset: 1px; }
 
@@ -332,7 +333,7 @@
   text-align: left;
   cursor: pointer;
 }
-.mss-role-row:hover { background: color-mix(in srgb, var(--spice-text, #ffffff) 5%, transparent); }
+.mss-role-row:hover { background: color-mix(in srgb, #ffffff 5%, transparent); }
 .mss-role-name {
   grid-area: name;
   display: inline-flex;
@@ -357,14 +358,14 @@
   line-height: 16px;
   transition: transform 160ms ease;
 }
-.mss-role-row:hover .mss-chevron { color: var(--spice-text, #ffffff); }
+.mss-role-row:hover .mss-chevron { color: #ffffff; }
 .mss-role-row[aria-expanded="true"] .mss-chevron { transform: rotate(90deg); }
 .mss-role-limit-text { grid-area: limit; white-space: nowrap; }
 .mss-role-detail {
   margin: 0 -16px 16px;
   padding: 16px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 3%, transparent);
+  background: color-mix(in srgb, #ffffff 3%, transparent);
 }
 .mss-limit-controls {
   display: flex;
@@ -381,7 +382,7 @@
   padding: 4px 8px;
   border: 1px solid var(--mss-border);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
+  background: color-mix(in srgb, #ffffff 10%, transparent);
   font-size: 14px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
@@ -389,7 +390,7 @@
 .mss-input[aria-disabled="true"] { opacity: 0.55; }
 .mss-input-invalid { border-color: var(--mss-danger); }
 .mss-tag { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
-.mss-tag-on { color: color-mix(in srgb, var(--spice-text, #ffffff) 82%, transparent); }
+.mss-tag-on { color: color-mix(in srgb, #ffffff 82%, transparent); }
 .mss-tag-over { color: var(--mss-danger); }
 .mss-tag-warn { color: var(--mss-warn); }
 .mss-process { min-height: 36px; padding: 2px 0; font-size: 14px; line-height: 20px; }
@@ -456,15 +457,15 @@
   flex: none;
 }
 .mss-page .mss-chip-on {
-  color: var(--spice-main, #121212);
+  color: #121212;
   border-color: transparent;
-  background: var(--spice-text, #ffffff);
+  background: #ffffff;
   font-weight: 600;
 }
 .mss-chip-on .mss-chip-dot {
-  background: var(--spice-main, #121212);
-  border-color: var(--spice-main, #121212);
-  color: var(--spice-text, #ffffff);
+  background: #121212;
+  border-color: #121212;
+  color: #ffffff;
 }
 .mss-chip-on .mss-chip-dot::after { content: "✓"; }
 /* Fixed 76 px end/value columns so both slider tracks start and end aligned
@@ -492,7 +493,7 @@
   margin-top: 16px;
   padding: 12px 16px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 7%, transparent);
+  background: color-mix(in srgb, #ffffff 7%, transparent);
   font-size: 14px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -521,7 +522,7 @@
   padding: 12px;
   border: 1px solid var(--mss-border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 6%, transparent);
+  background: color-mix(in srgb, #ffffff 6%, transparent);
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   line-height: 16px;
@@ -547,7 +548,7 @@
 .mss-btn-primary {
   border-color: transparent;
   background: var(--mss-accent);
-  color: var(--spice-button-text, #000000);
+  color: #000000;
 }
 .mss-btn-danger { border-color: transparent; background: #d92d20; color: #ffffff; }
 .mss-spinner {
@@ -571,7 +572,7 @@
   height: 24px;
   padding: 3px;
   border: 0;
-  background: color-mix(in srgb, var(--spice-text, #ffffff) 25%, transparent);
+  background: color-mix(in srgb, #ffffff 25%, transparent);
   border-radius: 999px;
   cursor: pointer;
   flex: none;
@@ -580,7 +581,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--spice-text, #ffffff);
+  background: #ffffff;
   transition: transform 160ms ease;
 }
 .mss-switch[aria-checked="true"] { background: var(--mss-accent); }
@@ -601,10 +602,10 @@
   overflow-x: auto;
   margin-top: 8px;
   background:
-    linear-gradient(to right, var(--spice-main, #121212) 30%, transparent) left / 32px 100% no-repeat local,
-    linear-gradient(to left, var(--spice-main, #121212) 30%, transparent) right / 32px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--spice-text, #ffffff) 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--spice-text, #ffffff) 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
+    linear-gradient(to right, #121212 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, #121212 30%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
 }
 .mss-table-wrap:focus-visible { outline-offset: -2px; }
 .mss-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 12px; line-height: 16px; }
@@ -656,7 +657,7 @@
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
-  color: var(--spice-text, #ffffff);
+  color: #ffffff;
   cursor: pointer;
 }
 .mss-fineprint p { margin: 8px 0 0; max-width: 80ch; line-height: 20px; }
@@ -677,8 +678,8 @@
   padding: 24px;
   border: 1px solid var(--mss-border);
   border-radius: 8px;
-  background: var(--spice-main, #121212);
-  color: var(--spice-text, #f5f5f5);
+  background: #121212;
+  color: #ffffff;
   font-family: var(--font-family, "Segoe UI", system-ui, sans-serif);
   font-size: 14px;
   line-height: 20px;
