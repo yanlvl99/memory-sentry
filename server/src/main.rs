@@ -93,22 +93,22 @@ fn run_self_test() -> Result<(), String> {
             processes,
         })
     };
-    if !observe(&mut policy, 0, episode::WindowState::Minimized, &[renderer.clone()]).is_empty() {
+    if !observe(&mut policy, 0, episode::WindowState::Minimized, std::slice::from_ref(&renderer)).is_empty() {
         return Err("episode acted before the background delay".to_string());
     }
-    let actions = observe(&mut policy, 10_000, episode::WindowState::Minimized, &[renderer.clone()]);
+    let actions = observe(&mut policy, 10_000, episode::WindowState::Minimized, std::slice::from_ref(&renderer));
     if !matches!(actions.as_slice(), [episode::Action::TrimAndCap { .. }]) {
         return Err(format!("episode minimized action wrong: {actions:?}"));
     }
-    let actions = observe(&mut policy, 11_000, episode::WindowState::Foreground, &[renderer.clone()]);
+    let actions = observe(&mut policy, 11_000, episode::WindowState::Foreground, std::slice::from_ref(&renderer));
     if actions != [episode::Action::ReleaseAll] {
         return Err(format!("episode foreground release wrong: {actions:?}"));
     }
     let audio = episode::Process { audio_active: true, ..renderer };
-    if !observe(&mut policy, 20_000, episode::WindowState::Minimized, &[audio.clone()]).is_empty() {
+    if !observe(&mut policy, 20_000, episode::WindowState::Minimized, std::slice::from_ref(&audio)).is_empty() {
         return Err("episode acted before the background delay".to_string());
     }
-    let actions = observe(&mut policy, 30_000, episode::WindowState::Minimized, &[audio.clone()]);
+    let actions = observe(&mut policy, 30_000, episode::WindowState::Minimized, std::slice::from_ref(&audio));
     if actions != [episode::Action::TrimAndCap { id: audio.id, cap_mb: 46 }] {
         return Err(format!("episode active audio action wrong: {actions:?}"));
     }

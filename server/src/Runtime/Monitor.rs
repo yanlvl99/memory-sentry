@@ -552,14 +552,12 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
 
 /// User-requested trim: frees resident pages only, never applies a cap and
 /// needs no trigger. Identity is revalidated by MemLeash on the same handle.
-pub(crate) fn trim_manual(
-    state: &mut AppState,
-    role: Option<ProcessRole>,
-    id: Option<episode::ProcessId>,
-) -> Result<usize, String> {
-    if role.is_none() && id.is_none() {
-        return Err("A process or role is required.".to_string());
-    }
+pub(crate) enum TrimTarget {
+    Process(episode::ProcessId),
+    Role(ProcessRole),
+}
+
+pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<usize, String> {
     if !state.settings.enabled || state.shutdown_requested {
         return Err("Memory Sentry is off.".to_string());
     }
@@ -576,9 +574,9 @@ pub(crate) fn trim_manual(
     }
     let targets: Vec<episode::ProcessId> = descendants(state)
         .iter()
-        .filter(|(process, process_role)| {
-            role.is_none_or(|role| *process_role == role)
-                && id.is_none_or(|id| episode_id(process.info.id) == id)
+        .filter(|(process, process_role)| match target {
+            TrimTarget::Role(role) => *process_role == role,
+            TrimTarget::Process(id) => episode_id(process.info.id) == id,
         })
         .map(|(process, _)| episode_id(process.info.id))
         .collect();

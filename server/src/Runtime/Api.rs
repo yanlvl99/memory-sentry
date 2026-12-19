@@ -42,6 +42,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let tag_manual_cap = p.sub_label.as_ref().and_then(|tag| {
             state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
         });
+        // manualCapMB below is role-only: legacy apps edit it as the role cap.
 
         let sample = state
             .samples
@@ -64,7 +65,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            tag_manual_cap.or(role_manual_cap).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             episode::provisional_floor_mb(*role),
@@ -353,7 +354,12 @@ fn manual_cap_key(
     }
     // The substring parser cannot see escaped or duplicated keys; the real
     // client never sends them, and scope must never widen in silence.
-    if body.contains("\\u") || body.matches("\"tag\"").count() > 1 || body.matches("\"role\"").count() > 1 {
+    if body.contains("\\u")
+        || ["action", "role", "identity", "tag", "capMB", "pid", "creation"]
+            .iter()
+            .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
+        || (body.contains("\"role\"") && body.contains("\"identity\""))
+    {
         return Err("A valid process role is required.".to_string());
     }
     let role = parse_json_string(body, "role")
@@ -482,7 +488,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             let creation = parse_json_string(body, "creation").and_then(|v| v.parse::<u64>().ok());
             match (pid, creation) {
                 (Some(pid), Some(creation_time)) => {
-                    trim_manual(state, None, Some(episode::ProcessId { pid, creation_time })).map(|_| ())
+                    trim_manual(state, TrimTarget::Process(episode::ProcessId { pid, creation_time })).map(|_| ())
                 }
                 _ => Err("A process identity is required.".to_string()),
             }
@@ -490,7 +496,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "trimRole" => match parse_json_string(body, "role")
             .and_then(|value| ProcessRole::from_label(&value))
         {
-            Some(role) => trim_manual(state, Some(role), None).map(|_| ()),
+            Some(role) => trim_manual(state, TrimTarget::Role(role)).map(|_| ()),
             None => Err("A valid process role is required.".to_string()),
         },
         "shutdown" => {

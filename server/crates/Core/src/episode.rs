@@ -500,11 +500,11 @@ mod tests {
     #[test]
     fn audio_start_raises_cap() {
         let mut root = process(1, ProcessRole::Main);
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root.clone()]);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&root));
         root.role = ProcessRole::Audio;
         root.audio_active = true;
         assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root.clone()]),
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, std::slice::from_ref(&root)),
             vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
         assert_eq!(
@@ -822,16 +822,16 @@ mod tests {
     fn audio_stop_keeps_cap() {
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
-        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &[audio.clone()]);
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&audio));
         assert_eq!(actions, vec![Action::TrimAndCap { id: id(1), cap_mb: 46 }]);
         audio.audio_active = false;
         assert!(observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[audio]).is_empty());
 
         let mut root = process(1, ProcessRole::Main);
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root.clone()]);
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&root));
         root.audio_active = true;
         assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root.clone()]),
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, std::slice::from_ref(&root)),
             vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
         root.audio_active = false;
