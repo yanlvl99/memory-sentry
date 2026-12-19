@@ -494,8 +494,8 @@ function MSSServerOffline(props) {
       h('button', { className: 'mss-btn mss-btn-primary', onClick: onRetry, disabled: reconnecting },
         reconnecting ? h('span', { className: 'mss-spinner', 'aria-hidden': 'true' }) : null,
         tx(reconnecting ? 'retryWorking' : 'retryButton')),
-      h('button', { className: 'mss-btn mss-btn-secondary', onClick: MSSOpenGitHub }, tx('helperButton')),
-      h('button', { className: 'mss-btn mss-btn-secondary', onClick: MSSOpenInstallGuide }, tx('installGuideButton'))
+      h('button', { className: 'mss-btn mss-btn-secondary', onClick: () => window.open(MSS_RELEASES_URL, '_blank', 'noopener,noreferrer') }, tx('helperButton')),
+      h('button', { className: 'mss-btn mss-btn-secondary', onClick: () => window.open(MSS_INSTALL_GUIDE_URL, '_blank', 'noopener,noreferrer') }, tx('installGuideButton'))
     )
   );
 }

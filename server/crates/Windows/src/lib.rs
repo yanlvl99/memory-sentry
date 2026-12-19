@@ -137,7 +137,7 @@ pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
     }
 }
 
-fn image_path_matches(actual: &Path, expected_path: &Path) -> bool {
+pub fn image_path_matches(actual: &Path, expected_path: &Path) -> bool {
     let expected = expected_path
         .canonicalize()
         .unwrap_or_else(|_| expected_path.to_path_buf());
@@ -148,12 +148,6 @@ fn image_path_matches(actual: &Path, expected_path: &Path) -> bool {
             .to_ascii_lowercase()
     };
     normalize(&actual.to_string_lossy()) == normalize(&expected.to_string_lossy())
-}
-
-pub fn process_matches_executable(pid: u32, expected_path: &Path) -> bool {
-    memleash::ProcessId::from_pid(pid)
-        .and_then(memleash::image_path)
-        .is_ok_and(|actual| image_path_matches(&actual, expected_path))
 }
 
 fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>, String> {

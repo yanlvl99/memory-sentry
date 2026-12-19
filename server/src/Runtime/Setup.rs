@@ -98,11 +98,6 @@ fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
     folders
 }
 
-fn check_candidate(candidate: PathBuf, checked: &mut Vec<PathBuf>) -> Option<PathBuf> {
-    checked.push(candidate.clone());
-    candidate.is_file().then_some(candidate)
-}
-
 /// Checked locations feed the setup error message.
 fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -186,8 +181,9 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
 
     let mut checked = Vec::new();
     for candidate in candidates {
-        if let Some(found) = check_candidate(candidate, &mut checked) {
-            return (Some(found), checked);
+        checked.push(candidate.clone());
+        if candidate.is_file() {
+            return (Some(candidate), checked);
         }
     }
     (None, checked)
@@ -557,7 +553,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok());
         if active_pid
-            .map(|pid| windows::process_matches_executable(pid, &installed_exe))
+            .map(|pid| memleash::ProcessId::from_pid(pid).and_then(memleash::image_path).is_ok_and(|actual| windows::image_path_matches(&actual, &installed_exe)))
             .unwrap_or(false)
         {
             thread::sleep(Duration::from_millis(100));

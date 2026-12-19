@@ -29,13 +29,6 @@ function MSSRoleLabel(role) {
   if (!MSS_PT) return role;
   return ({ Main: 'Principal', GPU: 'GPU', Renderer: 'Renderização', Utility: 'Utilitário', Crashpad: 'Relatório de falhas', Helper: 'Auxiliar', Audio: 'Áudio' })[role] || role;
 }
-function MSSOpenGitHub() {
-  window.open(MSS_RELEASES_URL, '_blank', 'noopener,noreferrer');
-}
-
-function MSSOpenInstallGuide() {
-  window.open(MSS_INSTALL_GUIDE_URL, '_blank', 'noopener,noreferrer');
-}
 function MSSDate(value) {
   return value ? new Date(value).toLocaleTimeString(MSS_LOCALE) : '—';
 }
