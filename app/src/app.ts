@@ -651,7 +651,6 @@ export function App(): ReactElement {
             { className: "mss-role-head", "aria-hidden": "true" },
             h("span", null, ""),
             h("span", { className: "mss-num" }, t.memoryColumn),
-            h("span", null, t.stateColumn),
             h("span", null, t.limitColumn),
             h("span", null, ""),
           ),
@@ -1448,8 +1447,8 @@ function RoleRow(props: RoleRowProps): ReactElement {
         tags.map((tag) => h("span", { className: "mss-subtag", key: tag }, tag)),
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.tone === "on" ? "" : state.text),
-      h("span", { className: "mss-num mss-role-limit-text" }, limitText),
+      h("span", { className: "mss-num mss-role-limit-text" },
+        state.tone === "on" ? limitText : `${state.text} · ${limitText}`),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
     props.expanded
@@ -1496,7 +1495,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                   : null,
               ),
               h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.tone === "on" ? "" : processState.text),
+              processState.tone === "on" ? null : h("span", { className: "mss-sr-only" }, processState.text),
               process.subLabel
                 ? h(
                     "span",
@@ -1524,9 +1523,9 @@ function RoleRow(props: RoleRowProps): ReactElement {
                   "aria-label": `${t.processActions} · ${roleLabel(props.role)}${process.subLabel ? ` ${process.subLabel}` : ""}`,
                   "aria-haspopup": "menu",
                   "aria-expanded": props.menuPid === process.pid,
-                  onClick: (event: { currentTarget: { getBoundingClientRect: () => { left: number; bottom: number } } }) => {
+                  onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
                     const rect = event.currentTarget.getBoundingClientRect();
-                    props.onMenu(rect.left, rect.bottom, process);
+                    props.onMenu(rect.right - 208, rect.bottom, process);
                   },
                 },
                 "⋯",
@@ -1557,11 +1556,7 @@ function Settings(props: {
     h(
       "div",
       { className: "mss-section-head" },
-      h(
-        "div",
-        null,
-        h("h2", { id: "mss-settings-title", className: "mss-h2" }, t.settingsTitle),
-      ),
+      h("h2", { id: "mss-settings-title", className: "mss-sr-only" }, t.settingsTitle),
       h(
         "span",
         { className: "mss-muted", role: "status", "aria-live": "polite" },
@@ -1595,7 +1590,7 @@ function Settings(props: {
                 if (!locked) props.onTrigger(trigger.key, !on);
               },
             },
-            trigger.label,
+            on ? `✓ ${trigger.label}` : trigger.label,
           );
         }),
       ),
@@ -1735,7 +1730,7 @@ function Diagnostics(props: {
       h(
         "div",
         null,
-        h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
+        h("h2", { id: "mss-debug-title", className: "mss-setting-label" }, t.debugMode),
       ),
       h(Switch, {
         label: t.debugMode,
@@ -1769,19 +1764,17 @@ function Diagnostics(props: {
             "div",
             { className: "mss-fields" },
             field(t.started, time(status.helper.startedAt)),
-            field(t.rootPid, status.spotify.rootPid?.toLocaleString(locale) ?? "—"),
             field(t.windowState, windowLabel(status.spotify.windowState)),
             field(t.hiddenFor, `${status.spotify.hiddenSeconds.toLocaleString(locale)} s`),
             field(
               t.clientFocus,
               status.spotify.clientStateAgeSeconds === null
                 ? "—"
-                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds.toLocaleString(locale)}s`,
+                : `${status.spotify.clientForeground ? t.on : t.off} · ${status.spotify.clientStateAgeSeconds.toLocaleString(locale)} s`,
             ),
-            field(t.lastRestore, time(telemetry.lastRestoreAt)),
             field(
               t.systemRam,
-              `${formatMB(status.memory.systemAvailableMB)} / ${formatMB(status.memory.systemTotalMB)} MB`,
+              `${Math.round(status.memory.systemAvailableMB).toLocaleString(locale)} / ${Math.round(status.memory.systemTotalMB).toLocaleString(locale)} MB`,
             ),
             field(t.pressure, pressure),
           ),
@@ -1828,7 +1821,6 @@ function Diagnostics(props: {
                       h("th", { scope: "col", className: "mss-num" }, "PID"),
                       h("th", { scope: "col", className: "mss-num" }, t.memoryColumn),
                       h("th", { scope: "col", className: "mss-num" }, t.limitColumn),
-                      h("th", { scope: "col" }, t.stateColumn),
                       h("th", { scope: "col", className: "mss-num" }, t.cpu),
                       h("th", { scope: "col", className: "mss-num" }, t.faultsPerSec),
                     ),
@@ -1843,8 +1835,8 @@ function Diagnostics(props: {
                         h("td", null, `${roleLabel(target.role)}${target.subLabel ? ` ${target.subLabel}` : ""}`),
                         h("td", { className: "mss-num" }, String(target.pid)),
                         h("td", { className: "mss-num" }, `${formatMB(residentMB(status, target))} MB`),
-                        h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${formatMB(target.limitMB)} MB` : "—"),
-                        h("td", null, target.capped ? "" : stateFor(target).text),
+                        h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${target.limitMB} MB` : "—"),
+                        target.capped ? null : h("td", { className: "mss-sr-only" }, stateFor(target).text),
                         h(
                           "td",
                           { className: "mss-num" },

@@ -197,7 +197,9 @@
   min-height: 32px;
   color: inherit;
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
 }
 .mss-about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mss-about-link .mss-icon { width: 16px; height: 16px; }
@@ -282,8 +284,8 @@
 .mss-role-row,
 .mss-process {
   display: grid;
-  grid-template-columns: minmax(144px, 1fr) 88px 96px 248px 32px;
-  grid-template-areas: "name resident state limit chevron";
+  grid-template-columns: minmax(144px, 1fr) 88px 248px 32px;
+  grid-template-areas: "name resident limit chevron";
   align-items: center;
   gap: 8px 16px;
 }
@@ -299,11 +301,10 @@
 .mss-role-head > .mss-num,
 .mss-role-row > .mss-num,
 .mss-process > .mss-num,
-.mss-role-head > span:nth-child(4) { text-align: right; }
+.mss-role-head > span:nth-child(3) { text-align: right; }
 .mss-role-head > span:nth-child(1) { grid-area: name; }
 .mss-role-head > span:nth-child(2) { grid-area: resident; }
-.mss-role-head > span:nth-child(3) { grid-area: state; }
-.mss-role-head > span:nth-child(4) { grid-area: limit; }
+.mss-role-head > span:nth-child(3) { grid-area: limit; }
 /* The whole row is the expand control. Negative inline margin lets the
    hover surface breathe without shifting the grid columns. */
 .mss-role-row {
@@ -331,7 +332,6 @@
   font-weight: 600;
 }
 .mss-role-resident { grid-area: resident; }
-.mss-role-state { grid-area: state; }
 .mss-role-dot { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .mss-chevron {
   grid-area: chevron;
@@ -702,8 +702,8 @@
   /* Diagnostics table fits instead of scrolling: CPU/Faults are the least
      useful columns and go first. */
   .mss-table { min-width: 0; }
-  .mss-table th:nth-child(6), .mss-table td:nth-child(6),
-  .mss-table th:nth-child(7), .mss-table td:nth-child(7) { display: none; }
+  .mss-table th:nth-child(5), .mss-table td:nth-child(5),
+  .mss-table th:nth-child(6), .mss-table td:nth-child(6) { display: none; }
 }
 @media (max-width: 725px) {
   .mss-role-head { display: none; }
@@ -711,7 +711,7 @@
     grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
     grid-template-areas:
       "name resident chevron"
-      "state limit limit";
+      "limit limit limit";
   }
   .mss-process { min-height: 44px; }
   .mss-process-limit { justify-content: flex-start; }
@@ -730,3 +730,5 @@
 }
 
 .mss-about-head { display: flex; align-items: center; gap: 12px; }
+
+.mss-limit-editor > .mss-muted { min-width: 76px; text-align: right; }
