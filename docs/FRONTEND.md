@@ -66,32 +66,34 @@ screen (hints under headings, permanent "saved automatically", a summary
 of the sections below) is deleted, not shrunk. State columns speak only for
 the exception: a capped process shows no state text. Tags are static mono
 data without a pill border; pills are controls.
-Limits are set per role or per tag: the Overview table shows each role's
-resident total next to its limit, the expanded panel edits the role limit
-and, on each tagged process row (`#7`, `network`), that tag's own limit,
-which wins over the role limit. There is no Automatic/Manual mode picker:
-a manual limit is an override value, so each editor is one number field
-with the inherited limit as its placeholder (the automatic floor for a
-role; for a tag, the role limit, or the floor when the role is automatic)
-plus a fixed origin slot naming that source ("Automatic", "from role").
-Typing a value and committing pins the override for that scope; empty
-reverts, Escape cancels, and only the origin slot's reset button
-("↺ Automatic", "↺ from role") clears a pinned limit back to inherited.
-A segmented control repeated per row was removed: segmented is for
-switching views/modes that apply at once, not for a value that is either
-an override or absent, and at 134 px+ it overflowed the 248 px limit
-column next to the field. Processes are identified by tag, not PID;
-the PID, copy, trim-this-process and trim-all-of-role actions live in the
-right-click / ⋯ menu. A manual trim frees resident pages only, applies no
-cap and needs no trigger. Navigation is underlined tabs rendered inside the page — the
+Limits are set per role or per tag through drill-in, not inline editors.
+The Overview role list is navigation: each row (and each composition-bar
+segment) opens that role's detail page, with a back row to the list, the
+role total once in the detail header, and one list whose first row is the
+role scope ("All Renderer processes") followed by its processes by tag.
+Each limit is a value button naming its provenance ("Automatic",
+"from role" or "Manual" plus the MB) with a chevron; clicking opens the
+limit submenu for that scope: the inherited source and "Custom limit…"
+as checked choices, the custom choice revealing the number field and
+Apply inside the same menu. Provenance is shown, never picked as a mode
+first - the VS Code settings pattern (modified marker plus gear-menu
+reset) and Primer's action-menu submenu, where arrows move between menu
+and submenu and a check marks the current selection. Tag limits win over
+the role limit. Processes are identified by tag, not PID; the PID, copy,
+trim-this-process and trim-all-of-role actions live in the right-click /
+⋯ menu. A manual trim frees resident pages only, applies no cap and
+needs no trigger. Navigation is underlined tabs rendered inside the page — the
 pattern Spicetify's Marketplace and Stats use, and the one Marketplace
 moved to after Spotify 1.3.3 removed the topbar wrapper its tabs used to
 portal into. No second sidebar (Spotify already has one), no segmented
 pill as navigation (that is a mode switch), and switching tabs never
-refetches: state stays mounted. The header carries the connection state, Copy diagnostics and the official
-Octicons mark-github glyph (20 px in a circular 32 px target, the host's
-icon button shape at Primer's control size) linking to GitHub issues; tabs
-carry no decorative icons. There is no footer.
+refetches: state stays mounted. Icons are Octicons 16 and only where the
+glyph does work - chevron for drill-in, arrow for back, kebab for the
+process menu, check for the current limit source, copy/download/external
+on those actions, the official mark-github in the header. Tabs, section
+labels and settings rows stay text-only: Primer's underline-nav rule is
+all items with icons or none, and a gear beside "Settings" only repeats
+the label. There is no footer.
 
 When GitHub Releases has a newer version than the installed server, an
 update bar appears under the navigation on every screen and an Update tab
@@ -145,7 +147,8 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | Fixed Spotify dark palette (`#121212` page, white text, `#b3b3b3` muted, `#1ed760` accent) | Dark theme only; no light-theme variant, host themes do not restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
-| Limit editor | 220 px track: 76 px field, 24 px unit, 104 px origin slot, 8 px gaps, 32 px tall | Field/unit from the existing input; origin slot fits "↺ Automático" at 12/16 with 4/8 padding on the 8 px grid; inside the 248 px limit column with no state shift |
+| Limit value / submenu | 220x36 px value button in the 248 px limit column; 264 px menu, 40 px choices, 16 px check slot, 76 px field | Primer action-menu geometry (16 px leading visual, check for selection); field width from the existing input; menu fits "Limite personalizado…" plus value at 14/20 |
+| Detail rows | 48 px rows, breadcrumb 32 px, title 24/32 | Carbon list density (32 px nav rows, 16 px icons) raised one step for two-line-capable rows; Fluent title ramp |
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Spotify topbar icon shape; Octicons mark-github |
 | Update bar | 48 px min-height, 8/16 px padding, 8 px radius, 8 px dot | WinUI InfoBar geometry; Spotify panel radius; update dot as in Spotify/VS Code/PowerToys |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
@@ -238,6 +241,18 @@ no trailing cell padding.
   <https://code.visualstudio.com/docs/editing/getting-started/editor-tutorial>
 - Unity prefab overrides (override marked, revert per property):
   <https://docs.unity.com/en-us/engine/6000.0/manual/working-with-gameobjects/prefabs/override/prefab-instance-overrides>
+- Primer ActionMenu/ActionList (submenu arrows, check for selection, icons
+  all-or-none per menu, trailing chevron for more options):
+  <https://primer.style/product/components/action-menu/>
+- Microsoft app settings (SettingsExpander one level, About last, single
+  column) and list/details drill-in:
+  <https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings>
+- Apple HIG menus/disclosure (submenus sparingly, one level; menu icons
+  few and earning their place; context menu mirrors row actions):
+  <https://developer.apple.com/design/human-interface-guidelines/menus>
+- Carbon overflow menu (16 px icon, 32 px items, 16 px padding):
+  <https://v10.carbondesignsystem.com/components/overflow-menu/style/>
+- Octicons 16 glyphs (MIT): <https://primer.style/foundations/icons>
 
 Role rows carry each process tag (`subLabel` from the classification:
 Renderer `#<client-id>` or `ext`, Utility the utility sub-type head such
