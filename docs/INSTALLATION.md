@@ -23,7 +23,7 @@ The official per-user MSI is also the supported upgrade route. Before replacing 
 
 Use Windows Settings → Apps → Installed apps → Memory Sentry → Uninstall. The pre-uninstall command releases the working-set caps it applied, returning Spotify to the Windows default limits, then removes the current-user startup entry and deregisters the plugin before the files are removed. Spotify does not need to be closed manually; `spicetify apply` may refresh/restart it. If recovery fails, uninstall stops and preserves program/recovery data.
 
-Settings and logs remain at `%LOCALAPPDATA%\MemorySentryForSpicetify` after uninstall, so reinstalling keeps the current configuration.
+Logs remain at `%LOCALAPPDATA%\MemorySentryForSpicetify` after uninstall, and so do parseable settings, so reinstalling keeps the current configuration. The internal access token is erased on uninstall, along with the settings copies that can hold it; a settings file that cannot be parsed is deleted instead of kept. A reinstall generates a new token.
 
 ## Security and unsupported systems
 
