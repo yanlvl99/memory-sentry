@@ -16,7 +16,7 @@ import {
   trimRole,
 } from "./api";
 import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
-import { errorText, fmt, levelLabel, locale, localizeEvent, reasonLabel, roleLabel, t, windowLabel } from "./i18n";
+import { errorText, fmt, levelLabel, locale, localizeEvent, roleLabel, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement } from "./react";
 import { fetchLatestUpdate, type UpdateInfo } from "./update";
 
@@ -279,6 +279,7 @@ export function App(): ReactElement {
     };
   }, []);
 
+  const focusTab = (screen: Screen): void => { window.setTimeout(() => document.getElementById(`mss-tab-${screen}`)?.focus(), 0); };
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
     const ok = await copyText(text);
     setNotice({ text: ok ? success : t.copyFailed, error: !ok });
@@ -292,6 +293,7 @@ export function App(): ReactElement {
         update?: UpdateInfo | null;
       };
       if (raw.installed !== installed || typeof raw.at !== "number") return null;
+      if (raw.update && !Array.isArray(raw.update.notes)) return null;
       return { update: raw.update ?? null, fresh: Date.now() - raw.at < 86400000 };
     } catch {
       return null;
@@ -581,7 +583,7 @@ export function App(): ReactElement {
               store("mss.dismissedUpdate", update.version);
               setDismissedUpdate(update.version);
               setScreen("overview");
-              window.setTimeout(() => document.getElementById("mss-tab-overview")?.focus(), 0);
+              focusTab("overview");
             },
           }),
         )
@@ -674,6 +676,7 @@ export function App(): ReactElement {
                   type: "button",
                   key: `${target.pid}:${target.creation}`,
                   className: "mss-seg",
+                  tabIndex: -1,
                   style: {
                     width: `${Math.max(1.5, (mb / totalMB) * 100)}%`,
                     background: ROLE_COLORS[target.role],
@@ -749,7 +752,7 @@ export function App(): ReactElement {
       checking: checkingUpdate,
       message: updateMessage,
       onCheck: () => void checkUpdate(true),
-      onOpenUpdate: () => setScreen("update"),
+      onOpenUpdate: () => { setScreen("update"); focusTab("update"); },
       onCopy: copyDiag,
       autoCheck: autoUpdateCheck,
       onAutoCheck: (next: boolean) => {
@@ -1696,7 +1699,7 @@ function Settings(props: {
     ),
     h(
       SettingRow,
-      { id: "optimize", label: t.optimizeWhen },
+      { id: "optimize", label: t.optimizeWhen, description: t.optimizeWhenDesc },
       h(
         "div",
         {

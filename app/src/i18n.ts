@@ -76,6 +76,7 @@ const en = {
   saving: "Saving…",
   saveFailed: "Could not save.",
   optimizeWhen: "Optimize when",
+  optimizeWhenDesc: "One always stays on.",
   whenBackground: "Out of focus",
   whenMinimized: "Minimized",
   whenHidden: "System tray",
@@ -236,6 +237,7 @@ const pt: Strings = {
   saving: "Salvando…",
   saveFailed: "Não foi possível salvar.",
   optimizeWhen: "Otimizar quando",
+  optimizeWhenDesc: "Um sempre fica ligado.",
   whenBackground: "Fora de foco",
   whenMinimized: "Minimizado",
   whenHidden: "Bandeja",
@@ -374,21 +376,6 @@ export function errorText(err: unknown): string {
     if (err.code === "state_unavailable") return t.errorUnavailable;
   }
   return t.serverError;
-}
-
-export function reasonLabel(reason: string): string {
-  if (locale !== "pt-BR") return reason.charAt(0).toUpperCase() + reason.slice(1);
-  const translated = reason
-    .replace("no-processes", "sem processos")
-    .replace("foreground-window", "janela em primeiro plano")
-    .replace("visible-window", "janela visível")
-    .replace("iconic-window", "janela minimizada")
-    .replace("window-off-screen", "janela fora da tela")
-    .replace("no-titled-window", "sem janela com título")
-    .replace(/onScreen=/g, "naTela=")
-    .replace(/iconic=/g, "minimizada=")
-    .replace(/foreground=/g, "primeiroPlano=");
-  return translated.charAt(0).toUpperCase() + translated.slice(1);
 }
 
 /** Rewrite the message shapes the server emits in English. */

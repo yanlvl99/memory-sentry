@@ -74,7 +74,7 @@ function noteLines(body: string): string[] {
         .replace(/^#{1,6}\s+/, "")
         .replace(/^[-*]\s+/, "")
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-        .replace(/[*_`]/g, "")
+        .replace(/[*`]/g, "")
         .trim(),
     )
     .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line));
