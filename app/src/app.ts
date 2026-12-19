@@ -15,7 +15,7 @@ import {
 import { ApiError, limitScope, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, notify, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
-import { decodeUpdateCache, fetchLatestUpdate, type UpdateInfo } from "./update";
+import { decodeUpdateCache, fetchLatestUpdate, updateKey, type UpdateInfo } from "./update";
 import { issueUrl, versionsText } from "./versions";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
@@ -276,7 +276,7 @@ function redactedDiagnostic(status: Status | null): string {
   return JSON.stringify(
     {
       app: "Memory Sentry",
-      versions: versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version),
+      versions: versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit),
       windowState: status.spotify.windowState,
       config: status.config,
       pressureLevel: status.memory.pressureLevel,
@@ -524,9 +524,9 @@ export function App(): ReactElement {
     announce(ok ? success : t.copyFailed, !ok);
   }
 
-  function cachedUpdate(installed: string, architecture: string) {
+  function cachedUpdate(installed: string, architecture: string, commit: string) {
     try {
-      return decodeUpdateCache(JSON.parse(stored("mss.updateCache")), installed, architecture, Date.now());
+      return decodeUpdateCache(JSON.parse(stored("mss.updateCache")), installed, architecture, Date.now(), commit);
     } catch {
       return null;
     }
@@ -536,16 +536,17 @@ export function App(): ReactElement {
     if (!status || checkingUpdate) return;
     if (!manual && !autoUpdateCheck) return;
     const installed = status.helper.version;
-    const cached = cachedUpdate(installed, status.helper.architecture);
+    const commit = status.helper.commit;
+    const cached = cachedUpdate(installed, status.helper.architecture, commit);
     if (!manual && cached?.fresh) {
       setUpdate(cached.update);
       return;
     }
     setCheckingUpdate(true);
     try {
-      const found = await fetchLatestUpdate(installed, status.helper.architecture);
+      const found = await fetchLatestUpdate(installed, status.helper.architecture, commit);
       setUpdate(found);
-      store("mss.updateCache", JSON.stringify({ at: Date.now(), installed, update: found }));
+      store("mss.updateCache", JSON.stringify({ at: Date.now(), installed, commit, update: found }));
       if (manual) announce(found ? `${t.updateTitle}: v${found.version}.` : fmt(t.upToDate, { version: installed }));
     } catch {
       if (cached) setUpdate(cached.update);
@@ -556,9 +557,10 @@ export function App(): ReactElement {
   }
 
   const installedVersion = status?.helper.version;
+  const installedCommit = status?.helper.commit;
   useEffect(() => {
     if (installedVersion) void checkUpdate(false);
-  }, [installedVersion, autoUpdateCheck]);
+  }, [installedVersion, installedCommit, autoUpdateCheck]);
 
   async function persist(next: Config, label = t.saving): Promise<boolean> {
     if (!status || busy) return false;
@@ -683,11 +685,11 @@ export function App(): ReactElement {
 
   const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
   const copyVersions = (): void => {
-    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version), t.versionsCopied);
+    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit), t.versionsCopied);
   };
   const reportIssue = (): void => {
     if (!status) return;
-    const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version);
+    const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit);
     const url = issueUrl(versions, redactedDiagnostic(status));
     if (url) window.open(url, "_blank", "noopener");
     else {
@@ -695,7 +697,7 @@ export function App(): ReactElement {
       window.open(`${ISSUES_URL}/new?template=plugin-bug.yml`, "_blank", "noopener");
     }
   };
-  const visibleUpdate = update && dismissedUpdate !== update.version ? update : null;
+  const visibleUpdate = update && dismissedUpdate !== updateKey(update) ? update : null;
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
     connection,
@@ -794,8 +796,8 @@ export function App(): ReactElement {
             update,
             current: status.helper.version,
             onLater: () => {
-              store("mss.dismissedUpdate", update.version);
-              setDismissedUpdate(update.version);
+              store("mss.dismissedUpdate", updateKey(update));
+              setDismissedUpdate(updateKey(update));
               setScreen("overview");
               focusSoon("mss-tab-overview");
             },

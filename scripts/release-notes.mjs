@@ -54,7 +54,7 @@ function escapeTitle(title) {
     .replaceAll("[", "\\[").replaceAll("]", "\\]");
 }
 
-export function renderReleaseNotes(version, changelog, pullRequests) {
+export function renderReleaseNotes(version, changelog, pullRequests, buildCommit = "") {
   const prerelease = version.includes("-") || version.startsWith("0.");
   const intro = prerelease
     ? "**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. The official per-user MSI from GitHub Releases is the sole supported installation method."
@@ -62,7 +62,13 @@ export function renderReleaseNotes(version, changelog, pullRequests) {
   const prs = pullRequests.length
     ? pullRequests.map((pr) => `- [#${pr.number}](${pr.url}) — ${escapeTitle(pr.title)} by @${pr.author}`).join("\n")
     : "- No pull requests.";
-  return `${intro}\n\n## What's changed\n\n${changelogSection(changelog, version)}\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n${prs}\n\n</details>\n`;
+  // The dashboard reads this marker to tell two builds of one version
+  // apart: re-releasing under an existing tag rewrites the body, but not
+  // the tag or its target commit. No valid commit, no marker.
+  const marker = /^[0-9a-f]{40}$/i.test(buildCommit)
+    ? `\n<!-- memory-sentry-build: ${buildCommit.toLowerCase()} -->\n`
+    : "";
+  return `${intro}\n\n## What's changed\n\n${changelogSection(changelog, version)}\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n${prs}\n\n</details>\n${marker}`;
 }
 
 function run(command, args) {
@@ -83,7 +89,12 @@ function main() {
     return { ...pr, author: pr.author.login };
   });
   process.stdout.write(
-    renderReleaseNotes(version, readFileSync("CHANGELOG.md", "utf8"), pullRequests),
+    renderReleaseNotes(
+      version,
+      readFileSync("CHANGELOG.md", "utf8"),
+      pullRequests,
+      process.env.GITHUB_SHA ?? "",
+    ),
   );
 }
 

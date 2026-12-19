@@ -27,6 +27,8 @@ pub(crate) use Monitor::*;
 
 // Mirrors server/Cargo.toml at compile time.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+// CI build commit from build.rs; empty on a local build.
+const COMMIT: &str = env!("MSS_BUILD_COMMIT");
 const DEFAULT_PORT: u16 = 38472;
 const DEFAULT_HIDDEN_DELAY_SECONDS: f64 = 2.0;
 const MIN_HIDDEN_DELAY_SECONDS: f64 = 0.5;
@@ -1732,6 +1734,12 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.processes[1].sub_label = Some("#7".to_owned());
         state.settings.manual_role_caps.insert((ProcessRole::Renderer, Some("#7".to_owned())), 80);
         let payload = status_payload(&state);
+        assert!(
+            payload.contains(&format!(r#""commit":"{COMMIT}""#))
+                && (COMMIT.is_empty()
+                    || (COMMIT.len() == 40 && COMMIT.bytes().all(|b| b.is_ascii_hexdigit()))),
+            "helper commit: {payload}"
+        );
         assert!(
             payload.contains(r##""subLabel":"#7""##)
                 && payload.contains(r#""roleManualCapMB":40,"tagManualCapMB":80"#),

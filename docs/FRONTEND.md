@@ -22,7 +22,8 @@ are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual l
 range). Unknown fields are ignored. Requests, including reading the response body, time out after 5 s. The sample payloads in
 `contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognized
 `helper.architecture` decodes as `unknown`, and the update download falls back to the release page
-instead of offering a wrong-architecture installer.
+instead of offering a wrong-architecture installer. A missing or malformed `helper.commit` (an
+older server in a mixed pair) decodes as empty: the build commit is unknown, not different.
 
 ## Screens
 
@@ -60,17 +61,24 @@ does not. Trim items are disabled while Memory Sentry is off, busy or offline; c
 stays available. "Not applied" is a warning only when the selected background state should be
 capped right now.
 
-When GitHub Releases has a newer version, an Update tab with a dot appears; nothing switches
-screens or moves focus by itself. The update screen shows the installed and new versions, the
-release notes as plain text (first 50 lines), Download installer (matching `helper.architecture`,
-or the release page when that asset is missing or the architecture is unknown), View release, and
-Later, which dismisses that version. Settings > About shows the installed version, a manual check
-and the automatic-check switch. A prerelease install reads the `/releases` list and falls back to
-`/releases/latest`; a stable install reads `/releases/latest` only. Results are cached in
-`localStorage` for 24 h per installed version. Fresh and cached results pass the same check
-before use: the release page names that version, the download is that page or the
-matching-architecture MSI under the same tag (the page when the architecture is unknown), and
-the published date is a real date, and a cache timestamp in the future is discarded. Nothing downloads or installs by itself.
+When GitHub Releases has a newer version — or the same version built from a different commit —
+an Update tab with a dot appears; nothing switches screens or moves focus by itself. The
+same-version case needs both commits known: the server reports its build commit as
+`helper.commit` (empty on a local build), and the release body carries a build-commit marker
+the release workflow rewrites on every publish — re-releasing under an existing tag does not
+move the tag's target commit, so that target is only a fallback for releases without a marker,
+and a branch target names no build. A lower version never counts either. The update screen
+shows the installed and new versions, the release notes as plain text (first 50 lines), Download
+installer (matching `helper.architecture`, or the release page when that asset is missing or the
+architecture is unknown), View release, and Later, which dismisses that build, so a re-release
+under the same version shows again. Settings > About shows the installed version, a manual check
+and the automatic-check switch; Copy versions includes the short build commit when known. A
+prerelease install reads the `/releases` list and falls back to `/releases/latest`; a stable
+install reads `/releases/latest` only. Results are cached in `localStorage` for 24 h per
+installed version and commit. Fresh and cached results pass the same check before use: the
+release page names that version, the download is that page or the matching-architecture MSI
+under the same tag (the page when the architecture is unknown), and the published date is a real
+date, and a cache timestamp in the future is discarded. Nothing downloads or installs by itself.
 
 ## Measured scale
 
