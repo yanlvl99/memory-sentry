@@ -190,6 +190,7 @@
         <File Id="DocServer" Source="..\..\dist\stage\docs\SERVER.md" />
         <File Id="DocReleaseChecklist" Source="..\..\dist\stage\docs\RELEASE_CHECKLIST.md" />
         <File Id="DocDevelopment" Source="..\..\dist\stage\docs\DEVELOPMENT.md" />
+        <File Id="DocFrontend" Source="..\..\dist\stage\docs\FRONTEND.md" />
       </Component>
     </ComponentGroup>
 
