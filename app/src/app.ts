@@ -133,7 +133,6 @@ function redactedDiagnostic(status: Status | null): string {
 interface Warning {
   role: Role;
   tag?: string | undefined;
-  key: string;
   capMB: number;
   defaultMB: number;
   previousValue: string;
@@ -164,6 +163,27 @@ export function App(): ReactElement {
   const everConnected = useRef(false);
   const origins = useRef(new Map<string, string>());
   const [menu, setMenu] = useState<{ x: number; y: number; target: Target | null; role: Role } | null>(null);
+  const menuTrigger = useRef<Element | null>(null);
+  const closeMenu = (): void => {
+    setMenu(null);
+    (menuTrigger.current as HTMLElement | null)?.focus?.();
+  };
+  useEffect(() => {
+    if (!menu) return;
+    document.querySelector<HTMLElement>(".mss-menu-item")?.focus();
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") closeMenu();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = [...document.querySelectorAll<HTMLElement>(".mss-menu-item")];
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu !== null]);
   const lastSignature = useRef("");
 
   const config: Config | null = status?.config ?? null;
@@ -389,7 +409,7 @@ export function App(): ReactElement {
     setMessage(null);
     if (capMB === currentCap) return;
     if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
-      setWarning({ role, tag, key, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
+      setWarning({ role, tag, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
       return;
     }
     void applyManual(role, capMB, tag);
@@ -676,13 +696,15 @@ export function App(): ReactElement {
               },
               onCommit: (target: Target, value: string, tag?: string) =>
                 commitManual(target, value, tag),
-              onMenu: (x: number, y: number, target: Target | null) =>
+              onMenu: (x: number, y: number, target: Target | null) => {
+                menuTrigger.current = document.activeElement;
                 setMenu({
                   x: Math.max(8, Math.min(x, window.innerWidth - 224)),
                   y: Math.max(8, Math.min(y, window.innerHeight - 176)),
                   target,
                   role: entry.role,
-                }),
+                });
+              },
               onPin: (target: Target, tag?: string) =>
                 void applyManual(entry.role, target.defaultCapMB, tag),
               onClear: (target: Target, tag?: string) =>
@@ -756,22 +778,20 @@ export function App(): ReactElement {
           "div",
           {
             className: "mss-menu-backdrop",
-            onClick: () => setMenu(null),
+            onClick: closeMenu,
             onContextMenu: (event: { preventDefault: () => void }) => {
               event.preventDefault();
-              setMenu(null);
+              closeMenu();
             },
           },
           h(
             "div",
             {
               className: "mss-menu",
+              "aria-label": t.processActions,
               role: "menu",
               style: { left: `${menu.x}px`, top: `${menu.y}px` },
               onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
-              onKeyDown: (event: { key: string }) => {
-                if (event.key === "Escape") setMenu(null);
-              },
             },
             menu.target
               ? h("div", { className: "mss-menu-head mss-num" }, `PID ${menu.target.pid}`)
@@ -800,7 +820,7 @@ export function App(): ReactElement {
                   className: "mss-menu-item",
                   onClick: () => {
                     item.run();
-                    setMenu(null);
+                    closeMenu();
                   },
                 },
                 item.label,
@@ -813,7 +833,7 @@ export function App(): ReactElement {
       ? h(WarningDialog, {
           warning,
           onCancel: () => {
-            setManualInputs((prev) => ({ ...prev, [warning.key]: warning.previousValue }));
+            setManualInputs((prev) => ({ ...prev, [warning.tag ? `${warning.role}:${warning.tag}` : warning.role]: warning.previousValue }));
             setWarning(null);
           },
           onConfirm: (remember: boolean) => {
@@ -897,6 +917,7 @@ function BrandMark(): ReactElement {
 
 function Segmented(props: {
   label: string;
+  idKey?: string;
   value: string;
   disabled: boolean;
   small?: boolean;
@@ -910,7 +931,7 @@ function Segmented(props: {
     props.onChange(next.value);
     window.setTimeout(() => {
       document
-        .getElementById(`mss-seg-${props.label}-${next.value}`)
+        .getElementById(`mss-seg-${props.idKey ?? props.label}-${next.value}`)
         ?.focus();
     }, 0);
   };
@@ -932,7 +953,7 @@ function Segmented(props: {
           "aria-checked": props.value === option.value,
           "aria-disabled": props.disabled || undefined,
           tabIndex: props.value === option.value ? 0 : -1,
-          id: `mss-seg-${props.label}-${option.value}`,
+          id: `mss-seg-${props.idKey ?? props.label}-${option.value}`,
           className: `mss-seg-btn${props.value === option.value ? " mss-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
           onClick: () => {
             if (!props.disabled) props.onChange(option.value);
@@ -1390,13 +1411,14 @@ function LimitEditor(props: {
   const key = tag ? `${target.role}:${tag}` : target.role;
   const pinnedCap = tag ? target.tagManualCapMB : target.roleManualCapMB;
   const pinned = pinnedCap !== null;
-  const inputId = `mss-limit-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const inputId = `mss-limit-${key.replace(/[^A-Za-z0-9_-]/g, "-")}-${target.pid}`;
   const invalid = props.manualInvalid[key] ?? false;
   return h(
     "span",
     { className: "mss-limit-editor" },
     h(Segmented, {
       label: props.label,
+      idKey: inputId,
       value: pinned ? "manual" : "automatic",
       disabled: props.disabled,
       small: true,
@@ -1455,7 +1477,7 @@ function LimitEditor(props: {
       : h(
           "span",
           { className: "mss-muted mss-num" },
-          `${target.limitMB ?? target.manualCapMB ?? target.defaultCapMB} MB`,
+          `${target.limitMB ?? target.tagManualCapMB ?? target.roleManualCapMB ?? target.defaultCapMB} MB`,
         ),
   );
 }
@@ -1468,8 +1490,8 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
   const controlsDisabled = !props.editable || props.busy;
   // The limit column shows caps actually in force; tags can differ.
-  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.manualCapMB))];
-  const anyManual = props.processes.some((p) => p.manualCapMB !== null);
+  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB))];
+  const anyManual = props.processes.some((p) => p.tagManualCapMB !== null || p.roleManualCapMB !== null);
   const limitText =
     shown.length === 1 && shown[0] === null
       ? "—"
@@ -1598,7 +1620,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                 {
                   type: "button",
                   className: "mss-menu-btn",
-                  "aria-label": t.processActions,
+                  "aria-label": `${t.processActions} · ${roleLabel(props.role)}${process.subLabel ? ` ${process.subLabel}` : ""}`,
                   "aria-haspopup": "menu",
                   onClick: (event: { currentTarget: { getBoundingClientRect: () => { left: number; bottom: number } } }) => {
                     const rect = event.currentTarget.getBoundingClientRect();

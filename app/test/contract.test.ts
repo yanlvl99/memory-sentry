@@ -24,6 +24,9 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.memory.targets[1]?.role, "Audio");
   assert.equal(status.memory.targets[1]?.limitMB, 46);
   assert.equal(status.memory.targets[0]?.defaultCapMB, 32);
+  assert.equal(status.memory.targets[2]?.subLabel, "#7");
+  assert.equal(status.memory.targets[2]?.tagManualCapMB, 40);
+  assert.equal(status.memory.targets[2]?.roleManualCapMB, null);
   assert.equal(status.spotify.windowState, "minimized");
   assert.equal(status.helper.architecture, "x64");
 });

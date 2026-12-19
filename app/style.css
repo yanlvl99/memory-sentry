@@ -298,7 +298,7 @@
 .mss-process-head,
 .mss-process {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) 104px 112px 288px 28px;
+  grid-template-columns: minmax(144px, 1fr) 88px 96px 248px 28px;
   grid-template-areas: "name resident state limit chevron";
   align-items: center;
   gap: 8px 16px;

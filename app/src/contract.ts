@@ -50,10 +50,8 @@ export interface Target {
   capped: boolean;
   manual: boolean;
   limitMB: number | null;
-  manualCapMB: number | null;
   roleManualCapMB: number | null;
   tagManualCapMB: number | null;
-  manualScope: "role" | "tag" | null;
   defaultCapMB: number;
 }
 
@@ -216,6 +214,10 @@ export function decodeConfig(value: unknown, path = "config"): Config {
   return config;
 }
 
+function capOrNull(value: unknown, path: string, policy: Config["policy"]): number | null {
+  return value === null || value === undefined ? null : intIn(value, path, policy.minMB, policy.maxMB);
+}
+
 function decodeTarget(value: unknown, path: string, policy: Config["policy"]): Target {
   const t = obj(value, path);
   return {
@@ -231,10 +233,9 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     capped: bool(t["capped"], `${path}.capped`),
     manual: bool(t["manual"], `${path}.manual`),
     limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
-    manualCapMB: t["manualCapMB"] === null ? null : intIn(t["manualCapMB"], `${path}.manualCapMB`, policy.minMB, policy.maxMB),
-    roleManualCapMB: t["roleManualCapMB"] === null ? null : intIn(t["roleManualCapMB"], `${path}.roleManualCapMB`, policy.minMB, policy.maxMB),
-    tagManualCapMB: t["tagManualCapMB"] === null ? null : intIn(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy.minMB, policy.maxMB),
-    manualScope: t["manualScope"] === null ? null : oneOf(t["manualScope"], ["role", "tag"] as const, `${path}.manualScope`),
+    // Older v1 servers send only manualCapMB, which meant the role cap.
+    roleManualCapMB: capOrNull(t["roleManualCapMB"] ?? t["manualCapMB"], `${path}.roleManualCapMB`, policy),
+    tagManualCapMB: capOrNull(t["tagManualCapMB"] ?? null, `${path}.tagManualCapMB`, policy),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }
