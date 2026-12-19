@@ -31,7 +31,7 @@ EVENTS = ("", "trim", "cap", "trim-and-cap", "release", "residual-cap",
 COLUMNS = [
     "run_id", "session", "timestamp_ms", "tick", "arm", "scenario",
     "cache", "block", "sequence", "phase", "pid", "creation_time",
-    "process_name", "role", "tag", "sweep_role", "sweep_level_mb",
+    "process_name", "role", "tag", "sweep_role", "sweep_level_mb", "pressure",
     "private_ws_mb", "working_set_mb", "commit_mb", "cpu_seconds",
     "page_faults", "capped", "cap_mb", "available_mb",
     "pages_input_per_sec", "page_reads_per_sec", "event",
@@ -57,8 +57,9 @@ def plan(blocks, seed, scenarios, caches):
     cells = [(s, c) for s in scenarios for c in caches]
     rows = []
     for block in range(1, blocks + 1):
-        for scenario, cache in cells:
-            order = orders[(block - 1) % len(orders)]
+        rotated = cells[block % len(cells):] + cells[:block % len(cells)]
+        for cell_index, (scenario, cache) in enumerate(rotated):
+            order = orders[(block - 1 + cell_index) % len(orders)]
             for sequence, arm in enumerate(order, 1):
                 rows.append({
                     "scenario": scenario, "cache": cache, "block": block,
@@ -75,7 +76,15 @@ def read_rows(path):
             raise ValueError(f"header must be exactly: {','.join(COLUMNS)}")
         rows = list(reader)
     run_meta = {}
+    seen_samples = set()
     for number, row in enumerate(rows, 2):
+        if None in row or row.get(None):
+            raise ValueError(f"line {number}: extra fields")
+        sample_key = (row["run_id"], row["tick"], row["pid"],
+                      row["creation_time"], row["phase"], row["event"])
+        if row["pid"] and sample_key in seen_samples:
+            raise ValueError(f"line {number}: duplicate sample {sample_key}")
+        seen_samples.add(sample_key)
         def fail(message):
             raise ValueError(f"line {number}: {message}")
         if row["arm"] not in ARMS:
@@ -92,6 +101,18 @@ def read_rows(path):
             fail("capped must be 0, 1 or empty (unknown)")
         if row["arm"] == "A" and row["capped"] == "1":
             fail("arm A sample is capped; baseline is not a baseline")
+        if row["phase"] == "baseline" and row["capped"] == "1":
+            fail("baseline sample is capped")
+        if row["pressure"] not in ("", "normal", "scarce"):
+            fail("pressure must be normal, scarce or empty")
+        if bool(row["sweep_role"]) != bool(row["sweep_level_mb"]):
+            fail("sweep_role and sweep_level_mb come together")
+        if row["phase"] == "episode" and row["process_name"] == "Spotify" \
+                and row["capped"] not in ("0", "1"):
+            fail("Spotify episode sample needs known capped state; "
+                 "join the server status payload first")
+        if row["event"] == "release" and not row["event_value_ms"]:
+            fail("release event needs event_value_ms")
         if row["excluded"] not in ("0", "1"):
             fail("excluded must be 0 or 1")
         if row["excluded"] == "1" and not row["exclusion_reason"]:
@@ -145,31 +166,26 @@ def summarize(values, seed=0):
     return result
 
 
-def _delta_rate(rows, column):
-    """Per-minute delta of a cumulative counter, first to last sample.
-    None when any process lacks two samples: partial totals are not
-    comparable to complete ones."""
+def _delta_rate(rows, column, window_minutes):
+    """Counter delta over the common episode window, per minute.
+    None when any process lacks two samples or a counter resets."""
     by_process = defaultdict(list)
     for row in rows:
         if row[column] != "":
             by_process[(row["pid"], row["creation_time"])].append(row)
-    if not by_process:
+    if not by_process or window_minutes <= 0:
         return None
     total = 0.0
     for process_rows in by_process.values():
         process_rows.sort(key=lambda r: float(r["timestamp_ms"]))
         if len(process_rows) < 2:
             return None
-        first, last = process_rows[0], process_rows[-1]
-        minutes = (float(last["timestamp_ms"])
-                   - float(first["timestamp_ms"])) / 60000
-        if minutes <= 0:
+        delta = (float(process_rows[-1][column])
+                 - float(process_rows[0][column]))
+        if delta < 0:
             return None
-        delta = float(last[column]) - float(first[column])
-        if delta < 0:  # counter reset or wrap: not a measurement
-            return None
-        total += delta / minutes
-    return total
+        total += delta
+    return total / window_minutes
 
 
 def run_metrics(rows):
@@ -180,7 +196,7 @@ def run_metrics(rows):
             "scenario": row["scenario"], "cache": row["cache"],
             "block": int(float(row["block"])),
             "sweep_role": row["sweep_role"],
-            "sweep_level_mb": row["sweep_level_mb"],
+            "sweep_level_mb": row["sweep_level_mb"], "pressure": row["pressure"],
             "excluded": row["excluded"] == "1",
             "exclusion_reason": row["exclusion_reason"],
             "release_latency_ms": [], "residual_caps": 0, "returns": 0,
@@ -215,29 +231,52 @@ def run_metrics(rows):
         compression = [r for r in samples
                        if r["process_name"] == "Memory Compression"]
         by_tick = defaultdict(float)
-        ticks_seen = defaultdict(set)
+        tick_pids = defaultdict(set)
         for row in spotify:
+            tick_pids[row["tick"]].add((row["pid"], row["creation_time"]))
             if row["private_ws_mb"]:
                 by_tick[row["tick"]] += float(row["private_ws_mb"])
-                ticks_seen[row["tick"]].add(row["pid"])
+        pid_sets = list(tick_pids.values())
+        complete_ticks = bool(pid_sets) and all(
+            pids == pid_sets[0] for pids in pid_sets) and all(
+            row["private_ws_mb"] for row in spotify)
         run["private_ws_mb"] = (statistics.median(by_tick.values())
-                                if by_tick else None)
-        run["tree_cpu_s_per_min"] = _delta_rate(spotify, "cpu_seconds")
-        run["server_cpu_s_per_min"] = _delta_rate(server, "cpu_seconds")
-        run["compression_cpu_s_per_min"] = _delta_rate(
-            compression, "cpu_seconds")
-        parts = [run["tree_cpu_s_per_min"], run["server_cpu_s_per_min"],
-                 run["compression_cpu_s_per_min"]]
-        # Arm A has no server/compression witness requirement: absent
-        # witness counts as zero only when the arm cannot have one.
-        # No Memory Compression process means compression is off: zero.
-        # A missing server in B/C stays missing; in A it cannot exist.
-        parts[2] = parts[2] or 0.0
-        if run["arm"] == "A":
-            parts[1] = parts[1] or 0.0
+                                if complete_ticks else None)
+        role_ticks = defaultdict(float)
+        for row in spotify:
+            if run["sweep_role"] and row["role"] == run["sweep_role"] \
+                    and row["private_ws_mb"]:
+                role_ticks[row["tick"]] += float(row["private_ws_mb"])
+        run["sweep_role_ws_mb"] = (statistics.median(role_ticks.values())
+                                   if role_ticks and complete_ticks else None)
+        stamps = [float(r["timestamp_ms"]) for r in samples
+                  if r["timestamp_ms"]]
+        window = (max(stamps) - min(stamps)) / 60000 if len(stamps) >= 2 else 0
+        run["episode_minutes"] = window or None
+        def rate(group, column):
+            return _delta_rate(group, column, window) if group else None
+        run["tree_cpu_s_per_min"] = rate(spotify, "cpu_seconds")
+        run["server_cpu_s_per_min"] = rate(server, "cpu_seconds")
+        run["compression_cpu_s_per_min"] = rate(compression, "cpu_seconds")
+        # Absent witness = zero only when it cannot exist: no server in
+        # arm A, no compression process means compression is off.
+        # Present but unmeasured stays missing.
+        server_cpu = run["server_cpu_s_per_min"]
+        if not server and run["arm"] == "A":
+            server_cpu = 0.0
+        compression_cpu = run["compression_cpu_s_per_min"]
+        if not compression:
+            compression_cpu = 0.0
+        parts = [run["tree_cpu_s_per_min"], server_cpu, compression_cpu]
         run["induced_cpu_s_per_min"] = (sum(parts)
                                         if None not in parts else None)
-        run["page_faults_per_min"] = _delta_rate(spotify, "page_faults")
+        fault_parts = [rate(spotify, "page_faults"),
+                       rate(server, "page_faults") if server else
+                       (0.0 if run["arm"] == "A" else None),
+                       rate(compression, "page_faults")
+                       if compression else 0.0]
+        run["page_faults_per_min"] = (sum(fault_parts)
+                                      if None not in fault_parts else None)
         server_ticks = defaultdict(float)
         for row in server:
             if row["private_ws_mb"]:
@@ -260,10 +299,16 @@ def analyze(rows, synthetic=False):
     live = {k: v for k, v in runs.items() if not v["excluded"]}
 
     cells = defaultdict(dict)
+    duplicate_cells = []
     for run in live.values():
-        if run["scenario"] == "floor-sweep":
+        if run["sweep_role"]:
             continue
-        cells[(run["scenario"], run["cache"], run["block"])][run["arm"]] = run
+        cell = cells[(run["scenario"], run["cache"], run["block"])]
+        if run["arm"] in cell:
+            duplicate_cells.append({
+                "scenario": run["scenario"], "cache": run["cache"],
+                "block": run["block"], "duplicate_arm": run["arm"]})
+        cell[run["arm"]] = run
 
     paired = defaultdict(lambda: defaultdict(list))
     incomplete = []
@@ -287,16 +332,28 @@ def analyze(rows, synthetic=False):
                     paired[(scenario, cache, metric)][f"{left}-{right}"].append(a - b)
 
     sweep = defaultdict(lambda: defaultdict(list))
+    sweep_counts = defaultdict(int)
     for run in live.values():
-        if run["scenario"] != "floor-sweep":
+        if not run["sweep_role"]:
             continue
-        key = (run["sweep_role"], run["sweep_level_mb"], run["cache"])
-        for metric in METRICS + ("release_latency_ms",):
+        key = (run["scenario"], run["pressure"], run["sweep_role"],
+               run["sweep_level_mb"], run["cache"])
+        sweep_counts[key] += 1
+        for metric in METRICS + ("release_latency_ms", "sweep_role_ws_mb"):
             if run[metric] is not None:
                 sweep[key][metric].append(run[metric])
         sweep[key]["residual_caps"].append(run["residual_caps"])
         sweep[key]["audio_glitches"].append(run["audio_glitches"])
+    sweep_incomplete = [
+        {"sweep": "|".join(key), "repetitions": count, "required": 3}
+        for key, count in sorted(sweep_counts.items()) if count < 3]
 
+    for run in live.values():
+        if run["arm"] in ("B", "C") and not run["sweep_role"] \
+                and run["returns"] == 0:
+            incomplete.append({"scenario": run["scenario"],
+                               "cache": run["cache"], "block": run["block"],
+                               "missing_returns": run["arm"]})
     guardrails = {}
     for arm in ARMS:
         arm_runs = [r for r in live.values() if r["arm"] == arm]
@@ -319,7 +376,7 @@ def analyze(rows, synthetic=False):
         "synthetic": synthetic,
         "runs": len(live),
         "excluded_runs": excluded,
-        "incomplete": incomplete,
+        "incomplete": incomplete + duplicate_cells + sweep_incomplete,
         "paired_deltas": {
             f"{scenario}|{cache}|{metric}": {
                 name: summarize(values)
@@ -327,10 +384,10 @@ def analyze(rows, synthetic=False):
             for (scenario, cache, metric), contrasts in sorted(paired.items())
         },
         "floor_sweep": {
-            f"{role}|{level}|{cache}": {
+            "|".join(key): {
                 metric: summarize(values)
                 for metric, values in sorted(metrics.items())}
-            for (role, level, cache), metrics in sorted(sweep.items())
+            for key, metrics in sorted(sweep.items())
         },
         "guardrails_by_arm": guardrails,
         "note": "Descriptive only. Thresholds freeze after the pilot, "
@@ -346,6 +403,11 @@ def main(argv=None):
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--scenario", action="append", choices=SCENARIOS)
     p.add_argument("--cache", action="append", choices=CACHES)
+    p = sub.add_parser("join-status",
+                       help="fill role/tag/capped from a saved status payload")
+    p.add_argument("csv")
+    p.add_argument("status_json")
+    p.add_argument("--run-id", required=True)
     for name in ("validate", "analyze"):
         p = sub.add_parser(name)
         p.add_argument("csv")
@@ -361,9 +423,36 @@ def main(argv=None):
                 parser.error("--blocks must be at least 1")
             rows = plan(args.blocks, args.seed,
                         args.scenario or [s for s in SCENARIOS
-                                          if s != "floor-sweep"],
+                                          ],
                         args.cache or list(CACHES))
             writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            return 0
+        if args.command == "join-status":
+            # Raw read: episode rows are invalid until capped is known.
+            with open(args.csv, newline="", encoding="utf-8-sig") as handle:
+                reader = csv.DictReader(handle)
+                if reader.fieldnames != COLUMNS:
+                    raise ValueError("header must match the benchmark schema")
+                rows = list(reader)
+            status = json.loads(Path(args.status_json).read_text("utf-8"))
+            targets = {str(t["pid"]): t
+                       for t in status["memory"]["targets"]}
+            pressure = status["memory"]["pressureLevel"]
+            for row in rows:
+                if row["run_id"] != args.run_id:
+                    continue
+                row["pressure"] = ("scarce" if pressure == "scarce"
+                                   else "normal")
+                target = targets.get(row["pid"])
+                if target and row["process_name"] == "Spotify":
+                    row["role"] = target["role"]
+                    row["tag"] = target.get("subLabel") or ""
+                    row["capped"] = "1" if target["capped"] else "0"
+                    row["cap_mb"] = ("" if target.get("limitMB") is None
+                                     else str(target["limitMB"]))
+            writer = csv.DictWriter(sys.stdout, fieldnames=COLUMNS)
             writer.writeheader()
             writer.writerows(rows)
             return 0

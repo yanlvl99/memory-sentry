@@ -62,3 +62,36 @@ class BenchmarkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardrailTest(unittest.TestCase):
+    def test_guardrails_and_server_cpu_are_counted(self):
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C" and row["event"] == "release":
+                row["event"] = "residual-cap"
+                row["event_value_ms"] = ""
+        result = analyze(rows)
+        self.assertEqual(result["guardrails_by_arm"]["C"]["residual_caps"], 1)
+        self.assertEqual(result["guardrails_by_arm"]["C"]["returns"], 2)
+        cpu = result["paired_deltas"][
+            "playing-minimized|warm|induced_cpu_s_per_min"]["C-A"]
+        # Tree 2 s/min both arms; server adds 0.5 s/min in C only.
+        self.assertEqual(cpu["median"], 0.5)
+
+    def test_partial_tick_is_missing_not_savings(self):
+        rows = [r for r in read_rows(FIXTURE)
+                if not (r["run_id"] == "r1C" and r["pid"] == "11"
+                        and r["tick"] == "1")]
+        result = analyze(rows)
+        self.assertTrue(any(
+            item.get("missing_metric") == "private_ws_mb"
+            for item in result["incomplete"]))
+
+    def test_duplicate_cell_is_incomplete(self):
+        rows = read_rows(FIXTURE)
+        clone = [dict(r, run_id="r1C-copy") for r in rows
+                 if r["run_id"] == "r1C"]
+        result = analyze(rows + clone)
+        self.assertTrue(any("duplicate_arm" in item
+                            for item in result["incomplete"]))
