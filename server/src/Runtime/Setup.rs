@@ -623,9 +623,8 @@ fn cleanup_legacy_startup() {
     }
 }
 
-/// Exact helper path as a whole argument; a mention is not identity.
+/// The first non-option token is the script; a later mention is not identity.
 fn command_line_runs_helper(command_line: &str, helper: &Path) -> bool {
-    let expected = helper.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     let mut token = String::new();
     let mut quoted = false;
     let mut chars = command_line.chars().peekable();
@@ -645,9 +644,84 @@ fn command_line_runs_helper(command_line: &str, helper: &Path) -> bool {
     if !token.is_empty() {
         tokens.push(token);
     }
-    tokens
-        .iter()
-        .any(|token| token.replace('/', "\\").to_ascii_lowercase() == expected)
+    // Node options precede the script; some take the next token as their value.
+    let mut tokens = tokens.into_iter().skip(1);
+    let script = loop {
+        let Some(token) = tokens.next() else {
+            return false;
+        };
+        if token == "--" {
+            match tokens.next() {
+                Some(script) => break script,
+                None => return false,
+            }
+        }
+        if !token.starts_with('-') || token == "-" {
+            break token;
+        }
+        let (name, inline_value) = match token.split_once('=') {
+            Some((name, _)) => (name, true),
+            None => (token.as_str(), false),
+        };
+        // Eval/print/check run no script file, whatever follows.
+        if matches!(name, "-e" | "--eval" | "-p" | "--print" | "-c" | "--check") {
+            return false;
+        }
+        if !inline_value
+            && matches!(
+                name,
+                "-r" | "--require"
+                    | "--import"
+                    | "--loader"
+                    | "--experimental-loader"
+                    | "-C"
+                    | "--conditions"
+                    | "--env-file"
+                    | "--env-file-if-exists"
+                    | "--input-type"
+                    | "--max-old-space-size"
+                    | "--max-semi-space-size"
+                    | "--stack-size"
+            )
+            && tokens.next().is_none()
+        {
+            return false;
+        }
+    };
+    // Canonicalize both sides: relative, 8.3 and \\?\ spellings name one file.
+    // A relative script resolves against the helper directory, its launch cwd.
+    let script_path = Path::new(&script);
+    let script_path = if script_path.is_absolute() {
+        script_path.to_path_buf()
+    } else {
+        helper.parent().unwrap_or(Path::new("")).join(script_path)
+    };
+    if let (Ok(script), Ok(helper)) = (fs::canonicalize(&script_path), fs::canonicalize(helper)) {
+        return script == helper;
+    }
+    // Lexical fallback when either side cannot be canonicalized.
+    let normalize = |path: &Path| {
+        let text = path
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        let text = text
+            .strip_prefix(r"\\?\unc\")
+            .map(|rest| format!(r"\\{rest}"))
+            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_string());
+        let mut parts: Vec<&str> = Vec::new();
+        for part in text.split('\\') {
+            match part {
+                "" | "." if !parts.is_empty() => {}
+                ".." if parts.len() > 1 => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        parts.join("\\")
+    };
+    normalize(&script_path) == normalize(helper)
 }
 
 fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
@@ -757,20 +831,57 @@ mod tests {
     }
 
     #[test]
-    fn helper_identity_needs_the_exact_argument() {
-        let helper = Path::new(r"C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js");
-        assert!(command_line_runs_helper(
-            r#""C:\Program Files\nodejs\node.exe" "C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js""#,
-            helper
+    fn helper_identity_is_the_script_token() {
+        let base = std::env::temp_dir().join(format!(
+            "mss-legacy-helper-{}-{}",
+            std::process::id(),
+            now_ms()
         ));
-        assert!(!command_line_runs_helper(
-            r#"node.exe --eval "require('C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js')""#,
-            helper
-        ));
-        assert!(!command_line_runs_helper(
-            r#"node.exe C:\Users\yan\AppData\Local\SpicetifyMemorySentry\helper.js.bak"#,
-            helper
-        ));
+        let install = base.join("SpicetifyMemorySentryLongName");
+        fs::create_dir_all(install.join("sub")).expect("install dir");
+        let helper = install.join("helper.js");
+        fs::write(&helper, "").expect("helper file");
+        let absolute = helper.to_string_lossy().into_owned();
+        let mut cases: Vec<(String, bool)> = vec![
+            (format!(r#""C:\Program Files\nodejs\node.exe" "{absolute}""#), true),
+            (format!("node.exe --max-old-space-size=512 {absolute}"), true),
+            (format!("node.exe --max-old-space-size 512 -r preload.js {absolute}"), true),
+            (format!("node.exe -- {absolute} --eval x"), true),
+            ("node.exe helper.js".to_string(), true),
+            (r"node.exe .\helper.js".to_string(), true),
+            (r"node.exe sub\..\helper.js".to_string(), true),
+            (format!(r"node.exe \\?\{absolute}"), true),
+            (format!("node.exe {}", absolute.replace('\\', "/")), true),
+            (format!("node.exe {}", absolute.to_ascii_uppercase()), true),
+            (format!(r#"node.exe --eval "require('{absolute}')""#), false),
+            (format!("node.exe -e code {absolute}"), false),
+            (format!("node.exe other.js {absolute}"), false),
+            (format!("node.exe {absolute}.bak"), false),
+            (format!("node.exe --require {absolute} other.js"), false),
+            ("node.exe --version".to_string(), false),
+            (r"node.exe other\helper.js".to_string(), false),
+            (
+                format!(
+                    "node.exe {}",
+                    base.join("Elsewhere").join("helper.js").display()
+                ),
+                false,
+            ),
+        ];
+        // 8.3 aliases exist only where the volume generates them.
+        let short = base.join("SPICET~1").join("helper.js");
+        if fs::canonicalize(&short).is_ok() {
+            cases.push((format!("node.exe {}", short.display()), true));
+            cases.push((r"node.exe ..\SPICET~1\helper.js".to_string(), true));
+        }
+        for (command_line, expected) in cases {
+            assert_eq!(
+                command_line_runs_helper(&command_line, &helper),
+                expected,
+                "{command_line}"
+            );
+        }
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
