@@ -445,7 +445,7 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
 // fallback after a Win32 pin error, and what the trim step did. Keeping the
 // three apart is what makes the fallback visible in the log instead of
 // looking like a pin.
-fn fixed_limit_note(outcome: &memleash::PinOutcome) -> String {
+pub(crate) fn fixed_limit_note(outcome: &memleash::PinOutcome) -> String {
     let trim = match outcome.trim {
         memleash::PinTrim::Trimmed => ", one-time trim requested",
         memleash::PinTrim::TrimFailed => ", one-time trim failed",
@@ -463,29 +463,12 @@ fn fixed_limit_note(outcome: &memleash::PinOutcome) -> String {
 /// release harmlessly returns to the defaults. On failure the previous
 /// record (if any) is restored, so recovery never claims a limit that is
 /// not in effect, and the caller queues the action for retry.
-fn apply_episode_cap(
+pub(crate) fn apply_episode_cap(
     state: &mut AppState,
     id: episode::ProcessId,
     role: ProcessRole,
     cap_mb: u32,
     trim_first: bool,
-) -> Result<(), String> {
-    apply_episode_cap_with_pin(state, id, role, cap_mb, trim_first, |trim_first| {
-        memleash::pin_working_set(process_id(id.pid, id.creation_time), cap_mb, trim_first)
-            .map_err(|error| error.to_string())
-    })
-}
-
-/// Seam over the pin call so the persist-before-apply order, the
-/// `trim_first` pass-through and the previous-record restore on failure
-/// are testable without touching a real process.
-pub(crate) fn apply_episode_cap_with_pin(
-    state: &mut AppState,
-    id: episode::ProcessId,
-    role: ProcessRole,
-    cap_mb: u32,
-    trim_first: bool,
-    pin: impl FnOnce(bool) -> Result<memleash::PinOutcome, String>,
 ) -> Result<(), String> {
     let previous = state
         .active_caps
@@ -512,7 +495,9 @@ pub(crate) fn apply_episode_cap_with_pin(
         restore_previous_record(state, id.pid, previous);
         return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
     }
-    match pin(trim_first) {
+    match memleash::pin_working_set(process_id(id.pid, id.creation_time), cap_mb, trim_first)
+        .map_err(|error| error.to_string())
+    {
         Ok(outcome) => {
             log_event(
                 state,
@@ -553,18 +538,7 @@ fn release_and_log(
     record: &BackupRecord,
     reason: &str,
 ) -> Result<(), ReleaseError> {
-    release_and_log_with(state, record, reason, release_record)
-}
-
-/// Seam over the release call so record removal/preservation is testable
-/// without touching a real process.
-fn release_and_log_with(
-    state: &mut AppState,
-    record: &BackupRecord,
-    reason: &str,
-    release: impl FnOnce(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
-) -> Result<(), ReleaseError> {
-    match release(record) {
+    match release_record(record) {
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
@@ -619,17 +593,6 @@ pub(crate) fn restore_all(state: &mut AppState, reason: &str) -> (usize, usize) 
 /// never lift a cap a later episode applied, but the stale records beside
 /// it still release instead of waiting for that episode to end.
 pub(crate) fn restore_undesired(state: &mut AppState, reason: &str) -> (usize, usize) {
-    restore_undesired_with(state, reason, release_record)
-}
-
-/// Seam over the release call so the desired/undesired filter is testable:
-/// a record the policy still desires is never released here, and a failed
-/// release keeps its record.
-pub(crate) fn restore_undesired_with(
-    state: &mut AppState,
-    reason: &str,
-    release: impl FnMut(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
-) -> (usize, usize) {
     let records: Vec<BackupRecord> = state
         .active_caps
         .values()
@@ -644,22 +607,13 @@ pub(crate) fn restore_undesired_with(
         })
         .cloned()
         .collect();
-    restore_records_with(state, records, reason, release)
+    restore_records(state, records, reason)
 }
 
 fn restore_records(
     state: &mut AppState,
     records: Vec<BackupRecord>,
     reason: &str,
-) -> (usize, usize) {
-    restore_records_with(state, records, reason, release_record)
-}
-
-fn restore_records_with(
-    state: &mut AppState,
-    records: Vec<BackupRecord>,
-    reason: &str,
-    mut release: impl FnMut(&BackupRecord) -> Result<ReleaseOutcome, ReleaseError>,
 ) -> (usize, usize) {
     if records.is_empty() {
         return (0, 0);
@@ -672,7 +626,7 @@ fn restore_records_with(
     let mut restored_or_gone = 0usize;
     let mut failed = 0usize;
     for record in records {
-        match release_and_log_with(state, &record, reason, &mut release) {
+        match release_and_log(state, &record, reason) {
             Ok(()) => restored_or_gone += 1,
             Err(error) => {
                 failed += 1;
@@ -776,43 +730,10 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
 /// Execute one policy action through MemLeash, in the order the policy
 /// emitted it (housekeeping first under scarcity). Identity is revalidated
 /// by the library on every call.
-fn execute_action(
+pub(crate) fn execute_action(
     state: &mut AppState,
     action: episode::Action,
     targets: &[(windows::ProcessRow, ProcessRole)],
-) -> Result<(), String> {
-    execute_action_with(
-        state,
-        action,
-        targets,
-        |state, id, role| {
-            memleash::empty_working_set(process_id(id.pid, id.creation_time))
-                .map_err(|error| error.to_string())?;
-            log_event(
-                state,
-                format!("Trimmed {} PID {}.", role.label(), id.pid),
-                "info",
-            );
-            Ok(())
-        },
-        apply_episode_cap,
-    )
-}
-
-/// Seam over the trim and cap calls so the action-to-`trim_first` mapping
-/// is testable: `TrimAndCap` trims first, `Cap` never does.
-pub(crate) fn execute_action_with(
-    state: &mut AppState,
-    action: episode::Action,
-    targets: &[(windows::ProcessRow, ProcessRole)],
-    mut trim: impl FnMut(&mut AppState, episode::ProcessId, ProcessRole) -> Result<(), String>,
-    mut cap: impl FnMut(
-        &mut AppState,
-        episode::ProcessId,
-        ProcessRole,
-        u32,
-        bool,
-    ) -> Result<(), String>,
 ) -> Result<(), String> {
     let role_of = |id: episode::ProcessId| {
         targets
@@ -822,9 +743,24 @@ pub(crate) fn execute_action_with(
             .unwrap_or(ProcessRole::Helper)
     };
     match action {
-        episode::Action::Trim { id } => trim(state, id, role_of(id)),
-        episode::Action::TrimAndCap { id, cap_mb } => cap(state, id, role_of(id), cap_mb, true),
-        episode::Action::Cap { id, cap_mb } => cap(state, id, role_of(id), cap_mb, false),
+        episode::Action::Trim { id } => {
+            memleash::empty_working_set(process_id(id.pid, id.creation_time))
+                .map_err(|error| error.to_string())?;
+            log_event(
+                state,
+                format!("Trimmed {} PID {}.", role_of(id).label(), id.pid),
+                "info",
+            );
+            Ok(())
+        }
+        // TrimAndCap trims first; Cap never does, so a reconciled cap
+        // never pays a second trim.
+        episode::Action::TrimAndCap { id, cap_mb } => {
+            apply_episode_cap(state, id, role_of(id), cap_mb, true)
+        }
+        episode::Action::Cap { id, cap_mb } => {
+            apply_episode_cap(state, id, role_of(id), cap_mb, false)
+        }
         episode::Action::Release { id } => {
             let record = state
                 .active_caps

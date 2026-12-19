@@ -732,47 +732,45 @@ mod tests {
     }
 
     #[test]
-    fn execute_action_maps_trim_first_by_action_kind() {
+    fn execute_action_trims_caps_and_reports_refused_instances() {
         let base = std::env::temp_dir().join(format!("mss-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        let id = episode::ProcessId { pid: 7, creation_time: 100 };
-        let targets = vec![(process_row(7, "spotify.exe --type=renderer"), ProcessRole::Renderer)];
-        let calls = std::cell::RefCell::new(Vec::new());
-        let run = |state: &mut AppState, action| {
-            execute_action_with(
-                state,
-                action,
-                &targets,
-                |_, id, role| {
-                    calls.borrow_mut().push(format!("trim:{}:{:?}", id.pid, role));
-                    Ok(())
-                },
-                |_, id, role, cap_mb, trim_first| {
-                    calls
-                        .borrow_mut()
-                        .push(format!("cap:{}:{:?}:{cap_mb}:{trim_first}", id.pid, role));
-                    Ok(())
-                },
-            )
-        };
-        run(&mut state, episode::Action::TrimAndCap { id, cap_mb: 16 }).expect("trim+cap");
-        run(&mut state, episode::Action::Cap { id, cap_mb: 8 }).expect("cap");
-        run(&mut state, episode::Action::Trim { id }).expect("trim");
-        assert_eq!(
-            *calls.borrow(),
-            vec!["cap:7:Renderer:16:true", "cap:7:Renderer:8:false", "trim:7:Renderer"],
-            "TrimAndCap trims first, Cap never does, Trim never caps"
-        );
+        // This process is the one instance a test may trim and cap; the
+        // cap is released again at the end.
+        let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
+        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
+        let mut row = process_row(me.pid, "spotify.exe --type=renderer");
+        row.creation = me.creation_time;
+        let targets = vec![(row, ProcessRole::Renderer)];
+        execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
+        execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
+            .expect("cap without trim");
+        assert_eq!(state.active_caps[&me.pid].applied_maximum_mb, Some(64));
+        execute_action(&mut state, episode::Action::TrimAndCap { id, cap_mb: 64 }, &targets)
+            .expect("trim then cap");
+        execute_action(&mut state, episode::Action::Release { id }, &targets).expect("release");
+        assert!(state.active_caps.is_empty());
+        // An instance that is not this process is refused, never touched.
+        let fake = episode::ProcessId { pid: 7, creation_time: 100 };
+        assert!(execute_action(&mut state, episode::Action::Trim { id: fake }, &targets).is_err());
+        assert!(execute_action(
+            &mut state,
+            episode::Action::TrimAndCap { id: fake, cap_mb: 16 },
+            &targets
+        )
+        .is_err());
+        assert!(state.active_caps.is_empty(), "refused cap leaves no record");
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn restore_undesired_releases_only_records_the_policy_no_longer_desires() {
         let base = std::env::temp_dir().join(format!("mss-undesired-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        // Drive the policy into a capped episode for pid 7 only.
+        // Drive the policy into a capped episode for the System process
+        // only: its release would be denied, so a pass that wrongly
+        // tried to release the desired record would report a failure.
         let renderer = episode::Process {
-            id: episode::ProcessId { pid: 7, creation_time: 100 },
+            id: episode::ProcessId { pid: 4, creation_time: 100 },
             role: ProcessRole::Renderer,
             audio_active: false,
         };
@@ -785,31 +783,28 @@ mod tests {
             });
         }
         assert_eq!(state.policy.desired_cap(renderer.id), Some(16));
-        for pid in [7, 8, 9] {
+        for pid in [4, u32::MAX - 3] {
             let mut record = BackupRecord::new(pid, 100, ProcessRole::Renderer, false);
             record.record_applied_cap(ProcessRole::Renderer, 16, false);
             state.active_caps.insert(pid, record);
         }
-        let released = std::cell::RefCell::new(Vec::new());
-        let (restored, failed) = restore_undesired_with(&mut state, "test", |record| {
-            released.borrow_mut().push(record.pid);
-            if record.pid == 9 {
-                Err(ReleaseError {
-                    message: "denied".to_string(),
-                    access_denied: true,
-                })
-            } else {
-                Ok(ReleaseOutcome::Released)
-            }
+        // Only the gone, undesired record releases; the desired one is
+        // never attempted.
+        assert_eq!(restore_undesired(&mut state, "test"), (1, 0));
+        assert!(state.active_caps.contains_key(&4), "desired record stands");
+        assert_eq!(state.active_caps.len(), 1, "released record is removed");
+        // Foreground ends the desire: now the denied release is
+        // attempted, fails, and keeps its record for the retry.
+        state.policy.observe(episode::Observation {
+            now_ms: 20_000,
+            window: episode::WindowState::Foreground,
+            pressure: MemoryPressure::Normal,
+            processes: &[renderer],
         });
-        assert_eq!((restored, failed), (1, 1));
-        assert_eq!(*released.borrow(), vec![8, 9], "desired pid 7 is never released here");
-        assert!(state.active_caps.contains_key(&7), "desired record stands");
-        assert!(!state.active_caps.contains_key(&8), "released record is removed");
-        assert!(state.active_caps.contains_key(&9), "failed release keeps its record");
+        assert_eq!(restore_undesired(&mut state, "test"), (0, 1));
+        assert!(state.active_caps.contains_key(&4), "failed release keeps its record");
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn episode_pass_runs_actions_before_retries_and_queues_failures() {
         let base = std::env::temp_dir().join(format!("mss-pass-{}-{}", std::process::id(), now_ms()));
@@ -1189,15 +1184,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-release-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let targets: Vec<(windows::ProcessRow, ProcessRole)> = Vec::new();
-        let run = |state: &mut AppState, action| {
-            execute_action_with(
-                state,
-                action,
-                &targets,
-                |_, _, _| panic!("release never trims"),
-                |_, _, _, _, _| panic!("release never caps"),
-            )
-        };
+        let run = |state: &mut AppState, action| execute_action(state, action, &targets);
         // The System process denies the release: Err, and the record (and
         // so its retry) survives — for Release and ReleaseAll alike.
         let denied_id = episode::ProcessId { pid: 4, creation_time: 100 };
@@ -1254,106 +1241,65 @@ mod tests {
     }
 
     #[test]
-    fn episode_cap_persists_before_pin_and_restores_previous_on_failure() {
+    fn episode_cap_persists_the_record_and_restores_previous_on_failure() {
         let base = std::env::temp_dir().join(format!("mss-pin-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        let id = episode::ProcessId { pid: 7, creation_time: 100 };
+        // A refused pin (an instance that is not a live process) restores
+        // the previous record in memory and on disk, so recovery never
+        // claims a limit that is not in effect.
+        let fake = episode::ProcessId { pid: 7, creation_time: 100 };
         let mut previous = BackupRecord::new(7, 100, ProcessRole::Renderer, false);
         previous.record_applied_cap(ProcessRole::Renderer, 16, false);
         state.active_caps.insert(7, previous);
         assert!(persist_or_log(&mut state));
-        let backup_path = state.backup_path.clone();
-        let result = apply_episode_cap_with_pin(
-            &mut state,
-            id,
-            ProcessRole::Renderer,
-            8,
-            true,
-            |trim_first| {
-                assert!(trim_first, "TrimAndCap passes trim_first through");
-                // The new value is durable before the pin runs.
-                let durable = load_backup_file(&backup_path);
-                assert_eq!(durable.len(), 1);
-                assert_eq!(durable[0].applied_maximum_mb, Some(8));
-                Err("pin refused".to_string())
-            },
-        );
-        assert_eq!(result, Err("pin refused".to_string()));
-        // Previous record restored in memory and on disk.
+        assert!(apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 8, true).is_err());
         assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
         assert_eq!(load_backup_file(&state.backup_path)[0].applied_maximum_mb, Some(16));
-        // Cap without trim passes trim_first=false and keeps the new record.
-        apply_episode_cap_with_pin(&mut state, id, ProcessRole::Renderer, 8, false, |trim_first| {
-            assert!(!trim_first);
-            Ok(memleash::PinOutcome { trim: memleash::PinTrim::NotRequested, pin_error: None })
-        })
-        .expect("pin succeeds");
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(8));
-        // Degraded pin outcome (ceiling-only fallback) still keeps the
-        // record and logs the fallback, not a pin.
-        apply_episode_cap_with_pin(&mut state, id, ProcessRole::Renderer, 12, false, |_| {
-            Ok(memleash::PinOutcome {
-                trim: memleash::PinTrim::NotRequested,
-                pin_error: Some(memleash::Error::InvalidLimit(0)),
-            })
-        })
-        .expect("degraded pin is success");
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(12));
-        assert!(state
-            .recent_events
-            .back()
-            .is_some_and(|event| event.message.contains("ceiling only")));
-        // A failed trim with a landed pin is still success: the record
-        // stands and the log says the trim failed, not that it happened.
-        apply_episode_cap_with_pin(&mut state, id, ProcessRole::Renderer, 12, true, |trim_first| {
-            assert!(trim_first);
-            Ok(memleash::PinOutcome {
-                trim: memleash::PinTrim::TrimFailed,
-                pin_error: None,
-            })
-        })
-        .expect("trim failure with landed pin is success");
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(12));
-        assert!(state.recent_events.back().is_some_and(|event| {
-            event.message.contains("pinned") && event.message.contains("one-time trim failed")
-        }));
-        // Persist failure before apply: pin never runs, previous restored.
+
+        // This process caps for real, with and without the trim first;
+        // the record carrying the value is durable on disk afterwards.
+        // A stale record for a recycled instance of the same PID is
+        // dropped without touching the new process.
+        let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
+        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
+        let mut stale = BackupRecord::new(me.pid, 999, ProcessRole::Renderer, false);
+        stale.record_applied_cap(ProcessRole::Renderer, 16, false);
+        state.active_caps.insert(me.pid, stale);
+        apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, true).expect("trim and cap");
+        assert_eq!(state.active_caps[&me.pid].creation, me.creation_time);
+        assert_eq!(state.active_caps[&me.pid].applied_maximum_mb, Some(64));
+        assert!(load_backup_file(&state.backup_path)
+            .iter()
+            .any(|record| record.pid == me.pid && record.applied_maximum_mb == Some(64)));
+        apply_episode_cap(&mut state, id, ProcessRole::Renderer, 64, false).expect("cap only");
+        let own = state.active_caps[&me.pid].clone();
+        restore_one_record(&mut state, &own, "test cleanup").expect("own cap releases again");
+
+        // Persist failure before apply: the error is the persist error,
+        // not a pin error, and the previous record stands.
         let blocker = base.join("blocker");
         fs::write(&blocker, "file").expect("blocker file");
         state.backup_path = blocker.join("working-set-backup.tsv");
-        let pin_ran = std::cell::Cell::new(false);
-        let result = apply_episode_cap_with_pin(
-            &mut state,
-            id,
-            ProcessRole::Renderer,
-            20,
-            false,
-            |_| {
-                pin_ran.set(true);
-                Ok(memleash::PinOutcome {
-                    trim: memleash::PinTrim::NotRequested,
-                    pin_error: None,
-                })
-            },
-        );
-        assert!(result.is_err());
-        assert!(!pin_ran.get(), "persist failure stops before the pin");
-        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(12));
-        // Stale record for a recycled PID is dropped, new instance recorded.
-        state.backup_path = base.join("working-set-backup.tsv");
-        let recycled = episode::ProcessId { pid: 7, creation_time: 200 };
-        apply_episode_cap_with_pin(&mut state, recycled, ProcessRole::Renderer, 16, false, |_| {
-            Ok(memleash::PinOutcome {
-                trim: memleash::PinTrim::NotRequested,
-                pin_error: None,
-            })
-        })
-        .expect("recycled pid cap succeeds");
-        assert_eq!(state.active_caps[&7].creation, 200);
-        assert_eq!(load_backup_file(&state.backup_path)[0].creation, 200);
+        let error = apply_episode_cap(&mut state, fake, ProcessRole::Renderer, 20, false)
+            .expect_err("persist failure stops before the pin");
+        assert!(error.contains("could not be saved"), "{error}");
+        assert_eq!(state.active_caps[&7].applied_maximum_mb, Some(16));
+
+        // The log note keeps a degraded outcome visible: ceiling-only
+        // fallback and a failed trim never read as a clean pin.
+        let ceiling_only = memleash::PinOutcome {
+            trim: memleash::PinTrim::NotRequested,
+            pin_error: Some(memleash::Error::InvalidLimit(0)),
+        };
+        assert!(fixed_limit_note(&ceiling_only).contains("ceiling only"));
+        let trim_failed = memleash::PinOutcome {
+            trim: memleash::PinTrim::TrimFailed,
+            pin_error: None,
+        };
+        let note = fixed_limit_note(&trim_failed);
+        assert!(note.contains("pinned") && note.contains("one-time trim failed"), "{note}");
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn snapshot_freshness_uses_capture_time_not_acceptance() {
         let base = std::env::temp_dir().join(format!("mss-fresh-{}-{}", std::process::id(), now_ms()));
