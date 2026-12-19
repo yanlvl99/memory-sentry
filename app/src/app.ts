@@ -16,6 +16,7 @@ import { ApiError, limitScope, scopeKey, type Config, type Role, type Status, ty
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, notify, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { decodeUpdateCache, fetchLatestUpdate, type UpdateInfo } from "./update";
+import { issueUrl, versionsText } from "./versions";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type Screen = "overview" | "settings" | "diagnostics" | "update";
@@ -275,7 +276,7 @@ function redactedDiagnostic(status: Status | null): string {
   return JSON.stringify(
     {
       app: "Memory Sentry",
-      serverVersion: status.helper.version,
+      versions: versionsText(status.helper.version, status.helper.windowsVersion),
       windowState: status.spotify.windowState,
       config: status.config,
       pressureLevel: status.memory.pressureLevel,
@@ -681,6 +682,19 @@ export function App(): ReactElement {
   }
 
   const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
+  const copyVersions = (): void => {
+    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion), t.versionsCopied);
+  };
+  const reportIssue = (): void => {
+    if (!status) return;
+    const versions = versionsText(status.helper.version, status.helper.windowsVersion);
+    const url = issueUrl(versions, redactedDiagnostic(status));
+    if (url) window.open(url, "_blank", "noopener");
+    else {
+      void copyWithFeedback(`${versions}\n\n${redactedDiagnostic(status)}`, t.diagnosticCopied);
+      window.open(`${ISSUES_URL}/new?template=plugin-bug.yml`, "_blank", "noopener");
+    }
+  };
   const visibleUpdate = update && dismissedUpdate !== update.version ? update : null;
   const effectiveScreen: Screen = screen === "update" && !update ? "overview" : screen;
   const header = h(Header, {
@@ -949,6 +963,8 @@ export function App(): ReactElement {
       onCheck: () => void checkUpdate(true),
       onOpenUpdate: () => { setScreen("update"); focusSoon("mss-tab-update"); },
       onCopy: copyDiag,
+      onCopyVersions: copyVersions,
+      onReport: reportIssue,
       autoCheck: autoUpdateCheck,
       onAutoCheck: (next: boolean) => {
         setAutoUpdateCheck(next);
@@ -1439,6 +1455,8 @@ function About(props: {
   onCheck: () => void;
   onOpenUpdate: () => void;
   onCopy: () => void;
+  onCopyVersions: () => void;
+  onReport: () => void;
 }): ReactElement {
   const row = (label: string, value: ReactElement | string): ReactElement =>
     h(
@@ -1507,24 +1525,16 @@ function About(props: {
           "span",
           { className: "mss-sup" },
           copyDiagnosticButton(props.onCopy),
-          h(
-            ExtLink,
-            {
-              className: "mss-about-link",
-              href: ISSUES_URL,
-              label: `${t.contact}: ${t.issues}`,
-            },
-            icon("link-external"),
-            t.issues,
-          ),
+          copyButton(t.copyVersions, props.onCopyVersions),
+          copyButton(t.reportIssue, props.onReport, "link-external"),
         ),
       ),
     ),
   );
 }
 
-function copyButton(label: string, onCopy: () => void): ReactElement {
-  return h("button", { className: "mss-btn", onClick: onCopy }, icon("copy"), label);
+function copyButton(label: string, onCopy: () => void, iconName: IconName = "copy"): ReactElement {
+  return h("button", { className: "mss-btn", onClick: onCopy }, icon(iconName), label);
 }
 function copyDiagnosticButton(onCopy: () => void): ReactElement {
   return copyButton(t.copyDiagnostic, onCopy);
