@@ -24,9 +24,10 @@
 .mss-page *,
 .mss-page *::before,
 .mss-page *::after { box-sizing: border-box; }
-/* Family/colour only: the font shorthand would outrank control font sizes. */
+/* Controls inherit the page font; the one smaller control (.mss-mode-sm)
+   outranks this by specificity. */
 .mss-page button,
-.mss-page input { font-family: inherit; color: inherit; }
+.mss-page input { font: inherit; color: inherit; }
 .mss-page :focus-visible {
   outline: 2px solid var(--spice-text, #ffffff);
   outline-offset: 2px;
@@ -118,8 +119,9 @@
   gap: 8px;
   overflow-x: auto;
   border-bottom: 1px solid var(--mss-border);
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
+.mss-nav::-webkit-scrollbar { display: none; }
 .mss-tab {
   display: inline-flex;
   flex: none;
@@ -709,6 +711,8 @@
 @media (max-width: 560px) {
   .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
   .mss-brand { gap: 8px; }
+  .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
+  .mss-subtitle { margin-top: 0; }
   .mss-title { font-size: 20px; line-height: 28px; }
   .mss-summary { padding: 24px 0 16px; }
   .mss-backdrop { padding: 16px; }
