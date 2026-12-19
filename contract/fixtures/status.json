@@ -12,9 +12,9 @@
     "enabled": true,
     "hiddenDelaySeconds": 2,
     "refreshIntervalMs": 1000,
-    "optimizeWhenBackground": true,
+    "optimizeWhenBackground": false,
     "optimizeWhenMinimized": true,
-    "optimizeWhenHidden": false,
+    "optimizeWhenHidden": true,
     "policy": { "minMB": 4, "maxMB": 256 }
   },
   "memory": {

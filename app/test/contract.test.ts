@@ -89,7 +89,9 @@ test("an unknown architecture decodes instead of killing status", () => {
 test("config fixture decodes", () => {
   const config = decodeConfigResponse(fixture("config.json"));
   assert.equal(config.enabled, true);
-  assert.equal(config.optimizeWhenHidden, false);
+  assert.equal(config.optimizeWhenBackground, false);
+  assert.equal(config.optimizeWhenMinimized, true);
+  assert.equal(config.optimizeWhenHidden, true);
 });
 
 test("config with no trigger selected is a decode error", () => {
@@ -326,9 +328,9 @@ test("action bodies carry scope exactly", async () => {
       enabled: true,
       hiddenDelaySeconds: 2,
       refreshIntervalMs: 1000,
-      optimizeWhenBackground: true,
+      optimizeWhenBackground: false,
       optimizeWhenMinimized: true,
-      optimizeWhenHidden: false,
+      optimizeWhenHidden: true,
     },
   ]);
   assert.ok(scopeKey("Renderer", "#7") !== scopeKey("Renderer", "#3"));
