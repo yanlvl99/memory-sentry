@@ -39,8 +39,24 @@ $columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,p
 if ($RunId -notmatch '^[A-Za-z0-9._-]+$' -or $Session -notmatch '^[A-Za-z0-9._-]+$') {
   throw 'RunId and Session must be plain identifiers (no commas).'
 }
-if ($SweepRole -and $SweepLevelMb -eq 0) { throw 'Sweep needs a level.' }
-if ($SweepRole -and $Arm -ne 'C') { throw 'Floor sweep runs on arm C only.' }
+if ([bool]$SweepRole -ne [bool]$SweepLevelMb) {
+  throw 'Sweep role and level come together.'
+}
+if ($SweepRole) {
+  $sweepLevels = @{
+    Main = @(16, 24, 32, 40); GPU = @(16, 24, 32, 40)
+    Renderer = @(16, 24, 32, 40); Utility = @(4, 8, 12, 16)
+    Helper = @(4, 8, 12, 16); Crashpad = @(4, 8)
+    Audio = @(28, 36, 40, 46)
+  }
+  if ($Arm -ne 'C') { throw 'Floor sweep runs on arm C only.' }
+  if ($SweepLevelMb -notin $sweepLevels[$SweepRole]) {
+    throw 'Sweep level is not a candidate for the role.'
+  }
+  if ($Scenario -notin @('playing-minimized', 'paused-minimized',
+      'memory-pressure')) { throw 'Sweep scenario must be a sweep scenario.' }
+  if ($Cache -ne 'warm') { throw 'Sweep runs warm cache only.' }
+}
 # .NET resolves relative paths against the process directory, not the
 # PowerShell location; pin one absolute path for every check and write.
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
@@ -148,6 +164,15 @@ try {
         $creation = try { $process.StartTime.ToFileTimeUtc() }
           catch { if ($target.Entry.CreationDate) {
             $target.Entry.CreationDate.ToFileTimeUtc() } else { '' } }
+        if ($privateWs -is [string]) {
+          throw 'Target private working set is unreadable.'
+        }
+        if (-not $creation) { throw 'Target creation time is unreadable.' }
+        if ($target.Entry.CreationDate -and
+            [Math]::Abs($creation -
+              $target.Entry.CreationDate.ToFileTimeUtc()) -gt 10) {
+          continue  # PID reused between snapshots; not this process.
+        }
         $capped = if ($Arm -eq 'A' -and $target.Name -eq 'Spotify') { 0 } else { '' }
         $row = @(
           $RunId, $Session,
