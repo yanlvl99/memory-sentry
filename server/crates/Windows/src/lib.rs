@@ -184,8 +184,11 @@ fn installed_processes(installed_exe: &Path) -> Result<Vec<memleash::ProcessId>,
 /// Terminate installed instances; any survivor is an error.
 pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), String> {
     for id in installed_processes(installed_exe)? {
-        memleash::terminate(id, 1, Duration::from_secs(3))
-            .map_err(|error| format!("Could not terminate PID {}: {error}", id.pid))?;
+        if !memleash::terminate(id, 1, Duration::from_secs(3))
+            .map_err(|error| format!("Could not terminate PID {}: {error}", id.pid))?
+        {
+            return Err(format!("Memory Sentry PID {} did not exit after forced termination.", id.pid));
+        }
     }
     let survivors = installed_processes(installed_exe)?;
     if survivors.is_empty() {
