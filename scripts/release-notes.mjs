@@ -27,10 +27,10 @@ export function pullRequestNumbers(subjects) {
 }
 
 function parseVersion(raw) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(raw);
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(raw);
   return match && {
     core: match.slice(1, 4).map(Number),
-    pre: match[4]?.split(".") ?? [],
+    rc: match[4] === undefined ? Infinity : Number(match[4]),
   };
 }
 
@@ -46,18 +46,7 @@ export function previousTag(tags, version) {
 
 function compare(a, b) {
   for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
-  if (!a.pre.length || !b.pre.length) return b.pre.length - a.pre.length;
-  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
-    if (a.pre[i] === undefined) return -1;
-    if (b.pre[i] === undefined) return 1;
-    if (a.pre[i] === b.pre[i]) continue;
-    const aNumeric = /^\d+$/.test(a.pre[i]);
-    const bNumeric = /^\d+$/.test(b.pre[i]);
-    if (aNumeric && bNumeric) return Number(a.pre[i]) - Number(b.pre[i]);
-    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
-    return a.pre[i] < b.pre[i] ? -1 : 1;
-  }
-  return 0;
+  return a.rc === b.rc ? 0 : a.rc - b.rc;
 }
 
 function escapeTitle(title) {
@@ -71,7 +60,7 @@ export function renderReleaseNotes(version, changelog, pullRequests) {
     ? "**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. The official per-user MSI from GitHub Releases is the sole supported installation method."
     : "**Release.** Stable build. The complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix should be reviewed before production use. The official per-user MSI from GitHub Releases is the sole supported installation method.";
   const prs = pullRequests.length
-    ? pullRequests.map((pr) => `- [#${pr.number}](${pr.url}) — ${escapeTitle(pr.title)}`).join("\n")
+    ? pullRequests.map((pr) => `- [#${pr.number}](${pr.url}) — ${escapeTitle(pr.title)} by @${pr.author}`).join("\n")
     : "- No pull requests.";
   return `${intro}\n\n## What's changed\n\n${changelogSection(changelog, version)}\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n${prs}\n\n</details>\n`;
 }
@@ -86,9 +75,13 @@ function main() {
   const previous = previousTag(run("git", ["tag", "--merged", "HEAD"]).split("\n"), version);
   if (!previous) throw new Error(`No release tag below ${version} is reachable from HEAD.`);
   const subjects = run("git", ["log", "--format=%s", `${previous}..HEAD`]).split("\n");
-  const pullRequests = pullRequestNumbers(subjects).map((number) =>
-    JSON.parse(run("gh", ["pr", "view", String(number), "--json", "number,title,url"])),
-  );
+  const pullRequests = pullRequestNumbers(subjects).map((number) => {
+    const pr = JSON.parse(
+      run("gh", ["pr", "view", String(number), "--json", "number,title,url,author"]),
+    );
+    if (!pr.author?.login) throw new Error(`Pull request #${number} has no author.`);
+    return { ...pr, author: pr.author.login };
+  });
   process.stdout.write(
     renderReleaseNotes(version, readFileSync("CHANGELOG.md", "utf8"), pullRequests),
   );
