@@ -69,7 +69,18 @@ data without a pill border; pills are controls.
 Limits are set per role or per tag: the Overview table shows each role's
 resident total next to its limit, the expanded panel edits the role limit
 and, on each tagged process row (`#7`, `network`), that tag's own limit,
-which wins over the role limit. Processes are identified by tag, not PID;
+which wins over the role limit. There is no Automatic/Manual mode picker:
+a manual limit is an override value, so each editor is one number field
+with the inherited limit as its placeholder (the automatic floor for a
+role; for a tag, the role limit, or the floor when the role is automatic)
+plus a fixed origin slot naming that source ("Automatic", "from role").
+Typing a value and committing pins the override for that scope; empty
+reverts, Escape cancels, and only the origin slot's reset button
+("↺ Automatic", "↺ from role") clears a pinned limit back to inherited.
+A segmented control repeated per row was removed: segmented is for
+switching views/modes that apply at once, not for a value that is either
+an override or absent, and at 134 px+ it overflowed the 248 px limit
+column next to the field. Processes are identified by tag, not PID;
 the PID, copy, trim-this-process and trim-all-of-role actions live in the
 right-click / ⋯ menu. A manual trim frees resident pages only, applies no
 cap and needs no trigger. Navigation is underlined tabs rendered inside the page — the
@@ -134,6 +145,7 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
 | Colours | Fixed Spotify dark palette (`#121212` page, white text, `#b3b3b3` muted, `#1ed760` accent) | Dark theme only; no light-theme variant, host themes do not restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
+| Limit editor | 220 px track: 76 px field, 24 px unit, 104 px origin slot, 8 px gaps, 32 px tall | Field/unit from the existing input; origin slot fits "↺ Automático" at 12/16 with 4/8 padding on the 8 px grid; inside the 248 px limit column with no state shift |
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Spotify topbar icon shape; Octicons mark-github |
 | Update bar | 48 px min-height, 8/16 px padding, 8 px radius, 8 px dot | WinUI InfoBar geometry; Spotify panel radius; update dot as in Spotify/VS Code/PowerToys |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings, one shared track |
@@ -218,10 +230,16 @@ no trailing cell padding.
   <https://code.visualstudio.com/api/ux-guidelines/webviews>
 - Design slop / context leakage (copy that explains the product instead of
   showing state): <https://www.aipatternbook.com/design-slop>
+- Apple HIG, segmented controls (related choices/views, equal segments):
+  <https://developer.apple.com/design/human-interface-guidelines/segmented-controls>
+- Primer, SegmentedControl (apply at once; sort/filter/format):
+  <https://primer.style/product/components/segmented-control/guidelines/>
+- VS Code settings (modified marker, Reset Setting, overriding scopes):
+  <https://code.visualstudio.com/docs/editing/getting-started/editor-tutorial>
+- Unity prefab overrides (override marked, revert per property):
+  <https://docs.unity.com/en-us/engine/6000.0/manual/working-with-gameobjects/prefabs/override/prefab-instance-overrides>
 
 Role rows carry each process tag (`subLabel` from the classification:
 Renderer `#<client-id>` or `ext`, Utility the utility sub-type head such
-as `network`) as a pill next to the role name and again on the process
-row, so a role is never presented as an anonymous group. Tags use the
-12/16 caption size, 2/8 px padding on the spacing scale and pill radius,
-matching the other small controls.
+as `network`) as mono text next to the role name and again on the process
+row, so a role is never presented as an anonymous group.
