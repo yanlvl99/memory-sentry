@@ -41,8 +41,8 @@ $Architectures = @(
 $Stage = Join-Path $Dist "stage"
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
-$OldPortable = Join-Path $Dist "portable"
-if (Test-Path -LiteralPath $OldPortable) { Remove-Item -LiteralPath $OldPortable -Recurse -Force }
+# A failed architecture must not leave a previous run's MSI with the same name next to the new one.
+Remove-Item -Path (Join-Path $Dist "MemorySentryForSpicetify-*.msi") -Force -ErrorAction SilentlyContinue
 # Build the TypeScript Custom App first; only its bundle, manifest and stylesheet ship.
 $NpmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
 if (-not $NpmCommand) { $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue }
