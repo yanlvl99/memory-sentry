@@ -133,7 +133,7 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
 - Spicetify Custom Apps <https://spicetify.app/docs/development/spicetify-creator/create-custom-apps>;
   showNotification <https://spicetify.app/docs/development/api-wrapper/functions/show-notification>;
   Material 3 snackbar <https://m3.material.io/components/snackbar/guidelines> (one at a time,
-  low priority, inline feedback alongside auto-dismiss)
+  low priority, inline feedback alongside auto-dismiss);
   Marketplace tabs inline after Spotify removed the topbar wrapper
   <https://github.com/spicetify/marketplace/pull/1250>
 - WCAG 2.2 <https://www.w3.org/TR/WCAG22/>; non-text contrast
