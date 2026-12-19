@@ -82,16 +82,20 @@
 
     <!-- The installer (not the product) stops the previous server before laying down files. A
          silent force-kill (taskkill /F) is used instead of CloseApplication, which pops a "please
-         close these applications" prompt. QuietExec runs hidden, so no console window flashes. -->
-    <SetProperty Id="StopMemorySentry"
+         close these applications" prompt. QuietExec runs hidden, so no console window flashes.
+         Immediate, not deferred: a deferred action between InstallInitialize and
+         RemoveExistingProducts generates execution script there, which Windows Installer
+         rejects with error 2613. Immediate
+         WixQuietExec reads its command from WixQuietExecCmdLine, not from a property
+         named after the action. -->
+    <SetProperty Id="WixQuietExecCmdLine"
                  Value="&quot;[SystemFolder]taskkill.exe&quot; /F /IM MemorySentry.exe"
                  Before="StopMemorySentry"
                  Sequence="execute" />
     <CustomAction Id="StopMemorySentry"
                   BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec"
-                  Execute="deferred"
-                  Impersonate="yes"
+                  Execute="immediate"
                   Return="ignore" />
 
     <!-- The installer (not the product) removes the previous Inno install: delete the legacy
@@ -170,7 +174,7 @@
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="HideCancel" After="InstallInitialize" />
-      <Custom Action="StopMemorySentry" Before="RemoveExistingProducts" Condition="NOT REMOVE" />
+      <Custom Action="StopMemorySentry" After="HideCancel" Before="RemoveExistingProducts" Condition="NOT REMOVE" />
       <Custom Action="ConfigureApp" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyFolder" After="ConfigureApp" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyRegistry" After="RemoveLegacyFolder" Condition="NOT REMOVE" />
