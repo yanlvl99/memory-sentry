@@ -1715,7 +1715,7 @@ function Settings(props: {
             {
               type: "button",
               key: trigger.key,
-              className: `mss-chip${on ? " mss-chip-on" : ""}${locked ? " mss-disabled" : ""}`,
+              className: `mss-chip${on ? " mss-chip-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
               role: "checkbox",
               "aria-checked": on,
               "aria-disabled": locked || undefined,

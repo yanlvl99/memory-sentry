@@ -237,11 +237,12 @@
   border-radius: 999px;
   border: 0;
   background: transparent;
-  color: var(--mss-muted);
+  color: #ffffff;
   font-size: 14px;
   line-height: 20px;
   cursor: pointer;
 }
+.mss-seg-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); }
 .mss-seg-btn.mss-on {
   background: #ffffff;
   color: #121212;
@@ -433,20 +434,24 @@
 .mss-setting-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
 .mss-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Spotify filter-chip geometry: unselected is a raised surface with white
+   text (14.4:1 on #2a2a2a), selected inverts to white. Muted text on the
+   page background read as disabled, not unselected. */
 .mss-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
   padding: 4px 12px;
-  border: 1px solid var(--mss-border);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: transparent;
-  color: var(--mss-muted);
+  background: #2a2a2a;
+  color: #ffffff;
   font-size: 14px;
   line-height: 20px;
   cursor: pointer;
 }
+.mss-chip:hover { background: #333333; }
 .mss-page .mss-chip-on {
   color: #121212;
   border-color: transparent;
