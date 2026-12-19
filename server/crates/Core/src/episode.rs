@@ -75,12 +75,8 @@ impl Config {
             }
     }
 
-    pub fn with_manual_cap(self, role: ProcessRole, cap_mb: Option<u32>) -> Self {
-        self.with_tag_manual_cap(role, None, cap_mb)
-    }
-
     /// A tag cap wins over the role cap; untagged processes use the role cap.
-    pub fn with_tag_manual_cap(mut self, role: ProcessRole, tag: Option<&str>, cap_mb: Option<u32>) -> Self {
+    pub fn with_manual_cap(mut self, role: ProcessRole, tag: Option<&str>, cap_mb: Option<u32>) -> Self {
         let key = (role, tag.map(str::to_owned));
         match cap_mb {
             Some(cap) => { self.manual_caps_mb.insert(key, cap.max(MIN_CAP_MB)); }
@@ -580,12 +576,12 @@ mod tests {
         policy.set_config(Config::default());
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes)
         .is_empty());
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48)));
         assert_eq!(
             observe(&mut policy, 4_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 48 }]
         );
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(24)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(24)));
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 24 }]
@@ -607,7 +603,7 @@ mod tests {
 
     #[test]
     fn manual_caps_visible_trigger() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config.clone());
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::Normal, &processes);
@@ -650,7 +646,7 @@ mod tests {
 
     #[test]
     fn manual_role_limit_sets_the_cap_value() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(256));
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(256));
         let processes = [process(1, ProcessRole::Renderer)];
         for pressure in [
             MemoryPressure::High,
@@ -675,8 +671,8 @@ mod tests {
     #[test]
     fn tag_manual_limit_wins_over_role() {
         let config = Config::default()
-            .with_manual_cap(ProcessRole::Renderer, Some(40))
-            .with_tag_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
+            .with_manual_cap(ProcessRole::Renderer, None, Some(40))
+            .with_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
         let mut tagged = process(1, ProcessRole::Renderer);
         tagged.tag = Some("#7".to_owned());
         let other = process(2, ProcessRole::Renderer);
@@ -691,7 +687,7 @@ mod tests {
     fn manual_limit_is_per_role_and_clamped() {
         let mut config = Config::default();
         for (index, role) in ROLES.iter().enumerate() {
-            config = config.with_manual_cap(*role, Some(41 + index as u32));
+            config = config.with_manual_cap(*role, None, Some(41 + index as u32));
         }
         for (index, role) in ROLES.iter().enumerate() {
             assert_eq!(
@@ -700,12 +696,12 @@ mod tests {
                 "{role:?}"
             );
         }
-        let cleared = config.with_manual_cap(ProcessRole::Gpu, None);
+        let cleared = config.with_manual_cap(ProcessRole::Gpu, None, None);
         for (index, role) in ROLES.iter().enumerate() {
             let expected = (*role != ProcessRole::Gpu).then_some(41 + index as u32);
             assert_eq!(cleared.manual_cap_mb(*role, None), expected, "{role:?}");
         }
-        let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, Some(1));
+        let clamped = Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(1));
         assert_eq!(
             clamped.manual_cap_mb(ProcessRole::Renderer, None),
             Some(MIN_CAP_MB)
@@ -754,7 +750,7 @@ mod tests {
 
     #[test]
     fn manual_caps_active_audio() {
-        let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(20));
+        let config = Config::default().with_manual_cap(ProcessRole::Audio, None, Some(20));
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let (_, actions) = acted(config, MemoryPressure::Low, &[audio]);
@@ -1181,7 +1177,7 @@ mod tests {
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::High, &processes)
         .is_empty());
-        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, Some(48)));
+        policy.set_config(Config::default().with_manual_cap(ProcessRole::Renderer, None, Some(48)));
         assert_eq!(
             observe(&mut policy, 4_000, WindowState::Minimized, MemoryPressure::High, &processes),
             vec![Action::Cap { id: id(1), cap_mb: 48 }]

@@ -540,7 +540,7 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config.triggers = triggers;
     config.background_delay_ms = (settings.hidden_delay_seconds * 1000.0) as u64;
     for ((role, tag), cap_mb) in &settings.manual_role_caps {
-        config = config.with_tag_manual_cap(
+        config = config.with_manual_cap(
             *role,
             tag.as_deref(),
             Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)),
@@ -600,26 +600,16 @@ pub(crate) fn execute_action(
     action: episode::Action,
     targets: &[episode::Process],
 ) -> Result<(), String> {
-    let target_of = |id: episode::ProcessId| targets.iter().find(|process| process.id == id);
     match action {
-        episode::Action::TrimAndCap { id, cap_mb } => {
+        episode::Action::TrimAndCap { id, cap_mb } | episode::Action::Cap { id, cap_mb } => {
+            let target = targets.iter().find(|process| process.id == id);
             apply_episode_cap(
                 state,
                 id,
-                target_of(id).map_or(ProcessRole::Helper, |p| p.role),
-                target_of(id).and_then(|p| p.tag.as_deref()),
+                target.map_or(ProcessRole::Helper, |p| p.role),
+                target.and_then(|p| p.tag.as_deref()),
                 cap_mb,
-                true,
-            )
-        }
-        episode::Action::Cap { id, cap_mb } => {
-            apply_episode_cap(
-                state,
-                id,
-                target_of(id).map_or(ProcessRole::Helper, |p| p.role),
-                target_of(id).and_then(|p| p.tag.as_deref()),
-                cap_mb,
-                false,
+                matches!(action, episode::Action::TrimAndCap { .. }),
             )
         }
         episode::Action::Release { id } => {

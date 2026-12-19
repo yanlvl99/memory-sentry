@@ -382,8 +382,8 @@ mod tests {
         let config = episode_config(&settings);
         assert_eq!(config, {
             let mut expected = episode::Config::default();
-            expected = expected.with_manual_cap(ProcessRole::Renderer, Some(40));
-            expected = expected.with_tag_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
+            expected = expected.with_manual_cap(ProcessRole::Renderer, None, Some(40));
+            expected = expected.with_manual_cap(ProcessRole::Renderer, Some("#7"), Some(80));
             expected
         });
     }
@@ -433,13 +433,13 @@ mod tests {
         let mut settings = test_settings();
         settings.manual_role_caps = BTreeMap::from([((ProcessRole::Helper, None), 44)]);
         let mut expected = episode::Config::default();
-        expected = expected.with_manual_cap(ProcessRole::Helper, Some(44));
+        expected = expected.with_manual_cap(ProcessRole::Helper, None, Some(44));
         assert_eq!(episode_config(&settings), expected);
         settings.manual_role_caps =
             BTreeMap::from([((ProcessRole::Renderer, None), 999), ((ProcessRole::Gpu, None), 1)]);
         let mut expected = episode::Config::default();
-        expected = expected.with_manual_cap(ProcessRole::Renderer, Some(MAX_CAP_MB));
-        expected = expected.with_manual_cap(ProcessRole::Gpu, Some(MIN_CAP_MB));
+        expected = expected.with_manual_cap(ProcessRole::Renderer, None, Some(MAX_CAP_MB));
+        expected = expected.with_manual_cap(ProcessRole::Gpu, None, Some(MIN_CAP_MB));
         assert_eq!(episode_config(&settings), expected);
     }
 
@@ -1550,6 +1550,41 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(trim_manual(&mut state, Some(ProcessRole::Renderer), None).is_err());
         state.settings.enabled = true;
         assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        // Success path: trim this test process as a descendant; no cap appears.
+        let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
+        let mut own = scanned(me.pid, Some("spotify.exe --type=renderer"));
+        own.info.id = me;
+        own.info.parent_pid = 1;
+        state.processes.push(own);
+        state.snapshot_captured_at_ms = now_ms();
+        assert_eq!(
+            trim_manual(&mut state, None, Some(episode_id(me))),
+            Ok(1)
+        );
+        assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manual_cap_cardinality() {
+        let base = std::env::temp_dir().join(format!("mss-card-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        for i in 0..MAX_MANUAL_CAPS {
+            state.settings.manual_role_caps.insert(
+                (ProcessRole::Renderer, Some(format!("#{i}"))),
+                40,
+            );
+        }
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#new","capMB":40}"##);
+        assert_eq!(status, 400, "65th new key rejected");
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#0","capMB":41}"##);
+        assert_eq!(status, 200, "editing an existing key still works");
+        let many = (0..MAX_MANUAL_CAPS + 5)
+            .map(|i| format!("\"Renderer:#{i}:40\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let parsed = parse_manual_role_caps(&format!("{{\"manualRoleCaps\":[{many}]}}"));
+        assert_eq!(parsed.len(), MAX_MANUAL_CAPS);
         let _ = fs::remove_dir_all(&base);
     }
 

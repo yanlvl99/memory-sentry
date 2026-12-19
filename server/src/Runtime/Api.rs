@@ -53,7 +53,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
@@ -64,6 +64,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            tag_manual_cap.or(role_manual_cap).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             episode::provisional_floor_mb(*role),
@@ -349,6 +350,11 @@ fn manual_cap_key(
         return Err(format!(
             "Enable Memory Sentry before {action} a manual limit."
         ));
+    }
+    // The substring parser cannot see escaped or duplicated keys; the real
+    // client never sends them, and scope must never widen in silence.
+    if body.contains("\\u") || body.matches("\"tag\"").count() > 1 || body.matches("\"role\"").count() > 1 {
+        return Err("A valid process role is required.".to_string());
     }
     let role = parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
