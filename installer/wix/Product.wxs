@@ -134,18 +134,10 @@
                   Impersonate="yes"
                   Return="check" />
     <!-- On a true uninstall (never during a MajorUpgrade, where the old product's removal shares
-         the folder with the new install) force-remove the program and Custom App folders so stray
-         runtime files (e.g. an older build's logs) cannot leave the directories behind. -->
-    <SetProperty Id="RemoveProgramFolder"
-                 Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[ProgramsFolder]MemorySentryForSpicetify&quot;"
-                 Before="RemoveProgramFolder"
-                 Sequence="execute" />
-    <CustomAction Id="RemoveProgramFolder"
-                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
-                  DllEntry="WixQuietExec"
-                  Execute="deferred"
-                  Impersonate="yes"
-                  Return="ignore" />
+         the folder with the new install) force-remove the Custom App folder, whose path is fixed,
+         so stray runtime files cannot leave it behind. The program folder is not force-removed:
+         INSTALLFOLDER is user-chosen, so a recursive delete there could erase unrelated files;
+         the MSI removes the tracked files and any stray file keeps the folder. -->
     <SetProperty Id="RemoveCustomAppFolder"
                  Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="RemoveCustomAppFolder"
@@ -162,8 +154,7 @@
       <Custom Action="RemoveLegacyFolder" After="ConfigureApp" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyRegistry" After="RemoveLegacyFolder" Condition="NOT REMOVE" />
       <Custom Action="PreUninstall" Before="RemoveFiles" Condition='REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
-      <Custom Action="RemoveProgramFolder" After="RemoveFiles" Condition='REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
-      <Custom Action="RemoveCustomAppFolder" After="RemoveProgramFolder" Condition='REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="RemoveCustomAppFolder" After="RemoveFiles" Condition='REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
   </Package>
 
