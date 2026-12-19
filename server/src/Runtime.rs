@@ -542,22 +542,19 @@ mod tests {
     }
 
     #[test]
-    fn cap_retry_skips_active_audio() {
+    fn cap_retry_runs_for_active_audio() {
         let base = std::env::temp_dir().join(format!("mss-audio-retry-{}-{}", std::process::id(), now_ms()));
-        let mut state = build_state(base.clone(), test_settings());
-        state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
-        let mut main = scanned(1, Some("spotify.exe"));
-        main.info.parent_pid = 0;
-        let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
-        renderer.info.parent_pid = 1;
-        renderer.is_audio = true;
-        state.processes = vec![main, renderer];
-        state.snapshot_ok = true;
-        state.snapshot_captured_at_ms = 10_000;
-        state.pending_actions.push((episode::Action::TrimAndCap { id: episode::ProcessId { pid: 2, creation_time: 100 }, cap_mb: 32 }, 10_000));
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
-        assert!(state.pending_actions.is_empty() && state.last_action.is_none());
+        let mut state = capped_episode_state(&base);
+        state.processes[1].is_audio = true;
+        state.snapshot_captured_at_ms = 30_000;
+        state.pending_actions.clear();
+        let audio_id = episode::ProcessId { pid: 2, creation_time: 100 };
+        state.pending_actions.push((episode::Action::TrimAndCap { id: audio_id, cap_mb: 46 }, 30_000));
+        maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
+        // Fake pids fail; the due audio retry runs as Cap, no second trim.
+        let failures = &state.last_action.as_ref().expect("pass acted").failures;
+        assert!(failures.iter().filter(|failure| failure.contains("Cap") && failure.contains("pid: 2") && failure.contains("cap_mb: 46")).count() >= 2, "{failures:?}");
+        assert!(state.pending_actions.contains(&(episode::Action::Cap { id: audio_id, cap_mb: 46 }, 30_000 + ACTION_RETRY_DELAY_MS)), "{:?}", state.pending_actions);
         let _ = fs::remove_dir_all(base);
     }
 
@@ -681,7 +678,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn stale_pass_releases_audio() {
+    fn stale_pass_keeps_caps() {
         let base = std::env::temp_dir().join(format!("mss-stale-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state.snapshot_captured_at_ms = 20_000;
@@ -695,19 +692,13 @@ mod tests {
             cap_mb: 32,
         };
         state.pending_actions.push((cap_retry, 30_000));
+        state.last_action = None;
         maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Normal);
-        let last = state.last_action.as_ref().expect("audio release ran");
-        assert_eq!(last.applied, 1, "only the audio release: {last:?}");
-        assert!(last.failures.is_empty(), "{last:?}");
+        assert!(state.last_action.is_none(), "stale pass acts on nothing");
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
-            None,
-            "audio cap is forgotten"
-        );
-        assert_eq!(
-            state.policy.desired_cap(episode::ProcessId { pid: 1, creation_time: 100 }),
             Some(32),
-            "the rest of the episode stands"
+            "the episode stands"
         );
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 3, creation_time: 100 }),

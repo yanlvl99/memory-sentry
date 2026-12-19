@@ -90,7 +90,7 @@ pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 32,
         ProcessRole::Utility | ProcessRole::Helper => 8,
         ProcessRole::Crashpad => 4,
-        ProcessRole::Audio => 36,
+        ProcessRole::Audio => 46,
     }
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
     match role {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
         ProcessRole::Utility | ProcessRole::Helper | ProcessRole::Crashpad => 4,
-        ProcessRole::Audio => 25,
+        ProcessRole::Audio => 36,
     }
 }
 
@@ -169,15 +169,6 @@ impl Policy {
         self.episode.capped.get(&id).copied()
     }
 
-    pub fn release_active_audio(&mut self, processes: &[Process]) -> Vec<Action> {
-        processes
-            .iter()
-            .filter(|process| process.audio_active)
-            .filter(|process| self.episode.capped.remove(&process.id).is_some())
-            .map(|process| Action::Release { id: process.id })
-            .collect()
-    }
-
     pub fn forget_caps(&mut self) {
         self.episode.capped.clear();
     }
@@ -225,18 +216,15 @@ impl Policy {
             ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
-            if process.audio_active {
-                if self.episode.capped.remove(&process.id).is_some() {
-                    actions.push(Action::Release { id: process.id });
-                }
-                continue;
-            }
-
+            // The session flag decides the audio floor, not the role label.
+            let role = if process.audio_active {
+                ProcessRole::Audio
+            } else {
+                process.role
+            };
             let automatic = match level {
-                MemoryPressure::High | MemoryPressure::Normal => {
-                    provisional_floor_mb(process.role)
-                }
-                MemoryPressure::Low => provisional_minimum_floor_mb(process.role),
+                MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
+                MemoryPressure::Low => provisional_minimum_floor_mb(role),
             };
             let cap_mb = self.config.manual_cap_mb(process.role).unwrap_or(automatic);
 
@@ -463,10 +451,10 @@ mod tests {
         observe(&mut policy, 0, WindowState::VisibleBackground, MemoryPressure::High, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::High, &processes),
-            vec![Action::TrimAndCap {
-                id: id(1),
-                cap_mb: 32
-            }]
+            vec![
+                Action::TrimAndCap { id: id(1), cap_mb: 32 },
+                Action::TrimAndCap { id: id(2), cap_mb: 46 },
+            ]
         );
         for (now, window) in [
             (3_000, WindowState::Minimized),
@@ -482,31 +470,38 @@ mod tests {
     }
 
     #[test]
-    fn active_audio_is_never_touched() {
+    fn active_audio_caps_at_audio_floor() {
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let processes = [audio, process(2, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
         assert_eq!(
             actions,
-            vec![Action::TrimAndCap { id: id(2), cap_mb: 8 }]
+            vec![
+                Action::TrimAndCap { id: id(2), cap_mb: 8 },
+                Action::TrimAndCap { id: id(1), cap_mb: 36 },
+            ]
         );
-        assert!(observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Low, &processes)
-        .is_empty());
+        assert_eq!(
+            observe(&mut policy, 5_000, WindowState::Foreground, MemoryPressure::Low, &processes),
+            vec![Action::ReleaseAll]
+        );
     }
 
     #[test]
-    fn audio_start_releases_cap() {
+    fn audio_start_raises_cap() {
         let mut root = process(1, ProcessRole::Main);
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
         root.role = ProcessRole::Audio;
         root.audio_active = true;
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
-            vec![Action::Release { id: id(1) }]
+            vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
-        assert!(observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Low, &[root])
-        .is_empty());
+        assert_eq!(
+            observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Low, &[root]),
+            vec![Action::Cap { id: id(1), cap_mb: 36 }]
+        );
     }
 
     #[test]
@@ -713,26 +708,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn audio_release_drops_cap() {
-        let processes = [process(1, ProcessRole::Renderer)];
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        assert_eq!(policy.desired_cap(id(1)), Some(32));
-        assert!(policy.release_active_audio(&processes).is_empty());
-        assert_eq!(policy.desired_cap(id(1)), Some(32));
-        let mut audio = processes[0];
-        audio.audio_active = true;
-        assert_eq!(
-            policy.release_active_audio(&[audio]),
-            vec![Action::Release { id: id(1) }]
-        );
-        assert_eq!(policy.desired_cap(id(1)), None);
-        assert!(policy.release_active_audio(&[audio]).is_empty());
-        assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::Cap { id: id(1), cap_mb: 32 }]
-        );
-    }
 
     #[test]
     fn forget_caps_recaps() {
@@ -749,12 +724,12 @@ mod tests {
     }
 
     #[test]
-    fn manual_never_touches_audio() {
-        let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(36));
+    fn manual_caps_active_audio() {
+        let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(20));
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let (_, actions) = acted(config, MemoryPressure::Low, &[audio]);
-        assert!(actions.is_empty());
+        assert_eq!(actions, vec![Action::TrimAndCap { id: id(1), cap_mb: 20 }]);
     }
 
     #[test]
@@ -819,26 +794,21 @@ mod tests {
     }
 
     #[test]
-    fn audio_stopping_lets_the_episode_act() {
+    fn audio_stop_keeps_cap() {
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &[audio]);
-        assert!(actions.is_empty());
+        assert_eq!(actions, vec![Action::TrimAndCap { id: id(1), cap_mb: 46 }]);
         audio.audio_active = false;
-        assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[audio]),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 36 }]
-        );
+        assert!(observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[audio]).is_empty());
 
         let mut root = process(1, ProcessRole::Main);
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
-        root.role = ProcessRole::Audio;
         root.audio_active = true;
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
-            vec![Action::Release { id: id(1) }]
+            vec![Action::Cap { id: id(1), cap_mb: 46 }]
         );
-        root.role = ProcessRole::Main;
         root.audio_active = false;
         assert_eq!(
             observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
@@ -847,22 +817,23 @@ mod tests {
     }
 
     #[test]
-    fn active_audio_untouched() {
-        // Session flag decides, not role label.
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+    fn active_audio_uses_audio_floor() {
+        // Session flag decides the automatic floor, not role label.
         let mut renderer = process(1, ProcessRole::Renderer);
         renderer.audio_active = true;
         let processes = [renderer, process(2, ProcessRole::Utility)];
-        let (mut policy, actions) = acted(config, MemoryPressure::Low, &processes);
+        let (mut policy, actions) = acted(Config::default(), MemoryPressure::Low, &processes);
         assert_eq!(
             actions,
-            vec![Action::TrimAndCap { id: id(2), cap_mb: 4 }]
+            vec![
+                Action::TrimAndCap { id: id(2), cap_mb: 4 },
+                Action::TrimAndCap { id: id(1), cap_mb: 36 },
+            ]
         );
         renderer.audio_active = false;
         assert_eq!(
-            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Low, &[renderer, process(2, ProcessRole::Utility)]
-            ),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 48 }]
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Low, &[renderer, process(2, ProcessRole::Utility)]),
+            vec![Action::Cap { id: id(1), cap_mb: 8 }]
         );
     }
 
@@ -917,7 +888,7 @@ mod tests {
             (ProcessRole::Utility, 8, 4),
             (ProcessRole::Crashpad, 4, 4),
             (ProcessRole::Helper, 8, 4),
-            (ProcessRole::Audio, 36, 25),
+            (ProcessRole::Audio, 46, 36),
         ] {
             assert_eq!(provisional_floor_mb(role), normal, "{role:?} normal");
             assert_eq!(provisional_minimum_floor_mb(role), scarce, "{role:?} scarce");
@@ -926,12 +897,12 @@ mod tests {
         let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
             normal,
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 36 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 46 }]
         );
         let (_, low) = acted(Config::default(), MemoryPressure::Low, &processes);
         assert_eq!(
             low,
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 25 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 36 }]
         );
     }
 
@@ -947,38 +918,7 @@ mod tests {
         .is_empty());
     }
 
-    #[test]
-    fn longer_delay_audio_releases() {
-        let mut root = process(1, ProcessRole::Main);
-        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
-        policy.set_config(Config {
-            background_delay_ms: 60_000,
-            ..Config::default()
-        });
-        root.role = ProcessRole::Audio;
-        root.audio_active = true;
-        assert_eq!(
-            observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
-            vec![Action::Release { id: id(1) }]
-        );
-    }
 
-    #[test]
-    fn clock_back_audio_releases() {
-        let mut root = process(1, ProcessRole::Main);
-        let mut policy = Policy::new(Config::default());
-        observe(&mut policy, 100_000, WindowState::Minimized, MemoryPressure::Normal, &[root],);
-        assert_eq!(
-            observe(&mut policy, 102_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
-        );
-        root.role = ProcessRole::Audio;
-        root.audio_active = true;
-        assert_eq!(
-            observe(&mut policy, 50_000, WindowState::Minimized, MemoryPressure::Normal, &[root]),
-            vec![Action::Release { id: id(1) }]
-        );
-    }
 
     #[test]
     fn pressure_resets_per_episode() {
@@ -1080,22 +1020,16 @@ mod tests {
     }
 
     #[test]
-    fn audio_stop_caps_at_episode_level() {
+    fn audio_caps_at_episode_level() {
         let mut audio = [Process {
             id: id(1),
             role: ProcessRole::Audio,
             audio_active: true,
         }];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::Low, &audio);
-        assert!(first.is_empty());
+        assert_eq!(first, vec![Action::TrimAndCap { id: id(1), cap_mb: 36 }]);
         audio[0].audio_active = false;
-        assert_eq!(
-            observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::High, &audio),
-            vec![Action::TrimAndCap {
-                id: id(1),
-                cap_mb: 25
-            }]
-        );
+        assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::High, &audio).is_empty());
     }
 
     #[test]

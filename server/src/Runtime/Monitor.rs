@@ -683,41 +683,27 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     state.current_pressure = pressure;
 
     // Stale tree never feeds policy.
-    let (targets, actions) = if triggered && !fresh {
-        let audio: Vec<episode::Process> = state
-            .processes
+    let targets: Vec<episode::Process> = if triggered && fresh {
+        descendants(state)
             .iter()
-            .filter(|process| process.is_audio)
-            .filter_map(|process| {
-                ProcessRole::from_label(&process.role).map(|role| episode::Process {
-                    id: episode_id(process.info.id),
-                    role,
-                    audio_active: true,
-                })
+            .map(|(process, role)| episode::Process {
+                id: episode_id(process.info.id),
+                role: *role,
+                audio_active: process.is_audio,
             })
-            .collect();
-        (Vec::new(), state.policy.release_active_audio(&audio))
+            .collect()
     } else {
-        let targets: Vec<episode::Process> = if triggered {
-            descendants(state)
-                .iter()
-                .map(|(process, role)| episode::Process {
-                    id: episode_id(process.info.id),
-                    role: *role,
-                    audio_active: process.is_audio,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let processes = targets.clone();
-        let actions = state.policy.observe(episode::Observation {
+        Vec::new()
+    };
+    let actions = if triggered && !fresh {
+        Vec::new()
+    } else {
+        state.policy.observe(episode::Observation {
             now_ms: now,
             window,
             pressure,
-            processes: &processes,
-        });
-        (targets, actions)
+            processes: &targets,
+        })
     };
 
     let mut applied = 0usize;
@@ -741,7 +727,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             episode::Action::ReleaseAll => None,
         };
         let still_target = id.is_some_and(|id| {
-targets.iter().any(|process| process.id == id && !process.audio_active)
+targets.iter().any(|process| process.id == id)
         });
         let desired_cap = id.and_then(|id| state.policy.desired_cap(id));
         match retry_decision(
