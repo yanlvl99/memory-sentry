@@ -17,7 +17,7 @@ The only supported installation method is the official per-user MSI from GitHub 
 
 ## Upgrade from the Node.js preview
 
-The official per-user MSI is also the supported upgrade route. On upgrade the running server is stopped and the new one re-adopts any caps still recorded in the recovery file, releasing them when Spotify returns to the foreground. If a previous Node-based version has an outstanding `working-set-backup.json`, the installer stops only the matching legacy server and attempts its restore command. It may require Node.js 22+ temporarily for that migration. Never delete a recovery backup manually to force an upgrade.
+The official per-user MSI is also the supported upgrade route. On upgrade the running server is stopped; when the new one starts it releases any caps still recorded in the recovery file before applying new ones. If a previous Node-based version has an outstanding `working-set-backup.json`, the installer stops only the matching legacy server and attempts its restore command. It may require Node.js 22+ temporarily for that migration. Never delete a recovery backup manually to force an upgrade.
 
 ## Uninstall
 

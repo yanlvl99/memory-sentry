@@ -1,6 +1,6 @@
 # Memory Sentry server
 
-The server is the per-user Rust process that does the Windows memory work for the Spicetify Custom App: process discovery and classification, working-set limits, the loopback dashboard API, per-install authentication, recovery persistence, per-user startup, and guarded upgrade/uninstall commands. For installation steps, see [INSTALLATION.md](INSTALLATION.md); for behavior measurements, see [BENCHMARKING.md](BENCHMARKING.md).
+The server is the per-user Rust process that does the Windows memory work for the Spicetify Custom App: process discovery and classification, working-set limits, the loopback dashboard API, per-install authentication, recovery persistence, per-user startup, and guarded upgrade/uninstall commands. For installation steps, see [INSTALLATION.md](INSTALLATION.md).
 
 Process discovery, classification, command lines, memory counters and the working-set operations come from the MemLeash library, pinned by commit in `server/Cargo.toml`. What stays local is the policy, the API and persistence. Window-state classification is MemLeash's, over the principal process's windows; the installer's process enumeration is MemLeash's `find_by_name`, narrowed by its `image_path` match and stopped through its identity-revalidated `terminate`, fail-closed when a same-name process cannot be read.
 
