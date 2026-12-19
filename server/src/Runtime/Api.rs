@@ -463,12 +463,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             } else {
                 state.shutdown_requested = true;
             }
-            let payload = format!(
-                "{{\"ok\":{},\"restored\":{},\"gone\":0,\"failed\":{}}}",
-                result.1 == 0,
-                result.0,
-                result.1
-            );
+            let payload = format!("{{\"ok\":{}}}", result.1 == 0);
             if result.1 == 0 {
                 (200, "OK", payload)
             } else {
