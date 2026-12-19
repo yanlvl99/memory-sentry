@@ -101,6 +101,16 @@ pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
     }
 }
 
+/// Automatic cap for a process: an active audio session decides the floor,
+/// not the role label; scarce memory uses the lower floor.
+pub fn default_cap_mb(role: ProcessRole, audio_active: bool, pressure: MemoryPressure) -> u32 {
+    let role = if audio_active { ProcessRole::Audio } else { role };
+    match pressure {
+        MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
+        MemoryPressure::Low => provisional_minimum_floor_mb(role),
+    }
+}
+
 pub(crate) fn provisional_minimum_floor_mb(role: ProcessRole) -> u32 {
     match role {
         ProcessRole::Main | ProcessRole::Renderer | ProcessRole::Gpu => 8,
@@ -224,16 +234,7 @@ impl Policy {
             ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
-            // The session flag decides the audio floor, not the role label.
-            let role = if process.audio_active {
-                ProcessRole::Audio
-            } else {
-                process.role
-            };
-            let automatic = match level {
-                MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
-                MemoryPressure::Low => provisional_minimum_floor_mb(role),
-            };
+            let automatic = default_cap_mb(process.role, process.audio_active, level);
             let cap_mb = self.config.manual_cap_mb(process.role, process.tag.as_deref()).unwrap_or(automatic);
 
             if !self.episode.trimmed.contains(&process.id) {

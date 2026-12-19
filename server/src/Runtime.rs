@@ -1729,6 +1729,15 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":32"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
+        // An active audio session decides the reported default, not the role.
+        state.processes[2].is_audio = true;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""role":"Utility""#) && payload.contains(r#""defaultCapMB":46"#), "audio utility: {payload}");
+        state.current_pressure = MemoryPressure::Low;
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
+        state.current_pressure = MemoryPressure::Normal;
+        state.processes[2].is_audio = false;
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && !payload.contains(r#""errorCode""#) && !payload.contains(r#""identity""#), "unmeasured: {payload}");
         // Mixed measurement: overall unavailable, measured target keeps its value.
         state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
