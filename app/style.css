@@ -355,8 +355,16 @@
 .mss-chip-on .mss-chip-dot { background: var(--mss-accent); border-color: var(--mss-accent); }
 .mss-chip-on .mss-chip-dot::after { content: "✓"; }
 .mss-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-.mss-slider { display: flex; align-items: center; gap: 8px; max-width: 480px; }
+/* Fixed end/value columns so both slider tracks start and end aligned. */
+.mss-slider {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 72px 88px;
+  align-items: center;
+  gap: 8px;
+  max-width: 560px;
+}
 .mss-slider-end { font-size: 12px; color: var(--mss-muted); white-space: nowrap; }
+.mss-slider-end:first-child { text-align: right; }
 .mss-range {
   flex: 1 1 auto;
   min-width: 0;
@@ -365,7 +373,7 @@
   cursor: pointer;
 }
 .mss-range:disabled { opacity: 0.55; cursor: not-allowed; }
-.mss-slider-value { min-width: 88px; text-align: right; white-space: nowrap; font-weight: 600; }
+.mss-slider-value { text-align: right; white-space: nowrap; font-weight: 600; }
 
 /* Banners, states, actions. */
 .mss-banner {
