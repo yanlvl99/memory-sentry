@@ -30,10 +30,10 @@ function hostVersions(): { spotify: string; spicetify: string } {
   }
 }
 
-export function versionsText(memorySentry: string, windows: string, spotifyServer: string): string {
+export function versionsText(memorySentry: string, windows: string, spotifyServer: string, commit: string): string {
   const host = hostVersions();
   return [
-    `Memory Sentry: ${clean(memorySentry)}`,
+    `Memory Sentry: ${clean(memorySentry)}${/^[0-9a-f]{40}$/i.test(commit) ? ` (${commit.slice(0, 7).toLowerCase()})` : ""}`,
     `Spotify: ${host.spotify !== "unknown" ? host.spotify : clean(spotifyServer)}`,
     `Windows: ${/^[A-Za-z0-9 ()]{1,64}$/.test(windows) ? windows : "unknown"}`,
     `Spicetify: ${host.spicetify}`,

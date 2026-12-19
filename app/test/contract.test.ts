@@ -71,6 +71,7 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.memory.targets[2]?.roleManualCapMB, null);
   assert.equal(status.spotify.windowState, "minimized");
   assert.equal(status.helper.architecture, "x64");
+  assert.equal(status.helper.commit, "0123456789abcdef0123456789abcdef01234567");
 });
 
 test("a partial manual-cap shape fails closed", () => {
@@ -80,6 +81,17 @@ test("a partial manual-cap shape fails closed", () => {
   const outOfRange = statusFixture();
   outOfRange.memory.targets[2]!["roleManualCapMB"] = 3;
   throwsKind(() => decodeStatus(outOfRange), "decode");
+});
+
+test("a missing or malformed helper commit decodes as unknown", () => {
+  const old = statusFixture();
+  delete old.helper["commit"];
+  assert.equal(decodeStatus(old).helper.commit, "");
+  for (const commit of ["", "main", "0123", 42, null]) {
+    const payload = statusFixture();
+    payload.helper["commit"] = commit;
+    assert.equal(decodeStatus(payload).helper.commit, "", String(commit));
+  }
 });
 
 test("an unknown architecture decodes instead of killing status", () => {
@@ -497,9 +509,9 @@ test("offline paths keep their backslashes in both languages", () => {
 });
 
 test("versions text and prefilled issue url carry no host data beyond versions", () => {
-  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123");
-  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
-  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe").includes("Spotify: unknown"));
+  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123", "0123456789abcdef0123456789abcdef01234567");
+  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12 (0123456)\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
+  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe", "main").startsWith("Memory Sentry: 1.0.0-rc.12\nSpotify: unknown"));
   const url = issueUrl(versions, "{\"ok\":true}");
   assert.ok(url?.startsWith("https://github.com/yanlvl99/memory-sentry/issues/new?template=plugin-bug.yml&"));
   assert.ok(url?.includes(encodeURIComponent("Spotify: 1.3.9.123").replace(/%20/g, "+")));
