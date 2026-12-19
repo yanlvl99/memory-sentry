@@ -39,7 +39,7 @@ export function previousTag(tags, version) {
   const current = parseVersion(version);
   const below = tags
     .map((tag) => ({ tag, parsed: parseVersion(tag) }))
-    .filter(({ tag, parsed }) => parsed && tag !== `v${version}` && compare(parsed, current) < 0)
+    .filter(({ parsed }) => parsed && compare(parsed, current) < 0)
     .sort((a, b) => compare(b.parsed, a.parsed));
   return below[0]?.tag;
 }
