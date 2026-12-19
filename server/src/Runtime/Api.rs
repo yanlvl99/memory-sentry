@@ -345,7 +345,12 @@ pub(crate) fn write_http_response(
 /// Substring parsing reads the first key; duplicates, escapes and the legacy
 /// alias would make scope ambiguous, so every action rejects them.
 fn ambiguous_body(body: &str) -> bool {
-    body.contains('\\')
+    let flat = body.trim();
+    !flat.starts_with('{')
+        || !flat.ends_with('}')
+        || flat.matches('{').count() != 1
+        || flat.matches('}').count() != 1
+        || body.contains('\\')
         || ["action", "role", "identity", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
             .iter()
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
