@@ -48,7 +48,8 @@ role", or "Manual" plus the MB) and opens a menu with the inherited choice and "
 Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
 in the right-click / ⋯ menu. Hovering or focusing a segment shows that process in a tooltip;
 right-clicking it, or pressing ContextMenu / Shift+F10, opens the process menu. Tooltip and menu
-values follow the status refresh while they stay open. Menus flip near an edge and are measured
+values follow the status refresh while they stay open; a menu closes when its process exits,
+and Tab closes a menu and moves on from its trigger instead of trapping focus inside it. Menus flip near an edge and are measured
 after rendering against the page and viewport with an 8 px margin, because the host can offset
 fixed positioning. Scrolling or resizing closes menus and the tooltip; scrolling inside a menu
 does not. Trim items are disabled while Memory Sentry is off, busy or offline; copying the PID

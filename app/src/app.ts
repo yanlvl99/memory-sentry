@@ -348,16 +348,17 @@ export function App(): ReactElement {
   };
   useEffect(() => {
     if (!menu) return;
-    if (!document.querySelector(".mss-menu-item:not([aria-disabled=\"true\"])"))
+    const items = ".mss-menu-item:not([aria-disabled=\"true\"])";
+    if (!document.querySelector(items))
       document.querySelector<HTMLElement>(".mss-menu")?.focus();
-    else cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", 1);
+    else cycleFocus(items, 1);
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
       // Tab closes and keeps its default move from the refocused trigger.
       else if (event.key === "Tab") closeMenu();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        cycleFocus(".mss-menu-item:not([aria-disabled=\"true\"])", event.key === "ArrowDown" ? 1 : -1);
+        cycleFocus(items, event.key === "ArrowDown" ? 1 : -1);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -374,14 +375,23 @@ export function App(): ReactElement {
           cycleFocus(".mss-menu-choice", event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1);
         }
       }
-      if (event.key === "Tab") {
-        event.preventDefault();
-        cycleFocus(".mss-limit-menu button,.mss-limit-menu input", event.shiftKey ? -1 : 1);
-      }
+      // Tab closes and keeps its default move from the refocused trigger.
+      else if (event.key === "Tab") closeMenu();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [limitMenu !== null, limitMenu?.custom]);
+  useEffect(() => {
+    const gone = (pid: number, creation: string): boolean =>
+      !!status && !status.memory.targets.some((x) => x.pid === pid && x.creation === creation);
+    if ((menu?.target && gone(menu.target.pid, menu.target.creation)) ||
+        (limitMenu && gone(limitMenu.pid, limitMenu.creation))) {
+      setMenu(null);
+      setLimitMenu(null);
+      (document.getElementById("mss-detail-back") ??
+        document.getElementById(`mss-tab-${screen}`))?.focus();
+    }
+  }, [status]);
   useEffect(() => {
     if (!menu && !limitMenu && !hover) return;
     const openedAt = Date.now();
