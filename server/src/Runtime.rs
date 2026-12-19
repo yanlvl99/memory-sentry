@@ -15,7 +15,8 @@ mod Api;
 mod Monitor;
 
 pub use Setup::{
-    check_supported_os, configure_install, pre_uninstall, restore_limits_command, swap_server,
+    check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
+    restore_limits_command, swap_server,
 };
 
 pub(crate) use Store::*;
@@ -134,11 +135,6 @@ struct Event {
     message: String,
 }
 
-#[cfg(test)]
-struct LastAction {
-    failures: Vec<String>,
-}
-
 #[derive(Clone, Debug, Default)]
 struct Telemetry {
     last_restore_duration_ms: Option<f64>,
@@ -184,8 +180,9 @@ pub(crate) struct AppState {
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,
+    // Only tests read the last pass's failures; production just logs them.
     #[cfg(test)]
-    last_action: Option<LastAction>,
+    last_action_failures: Option<Vec<String>>,
     shutdown_requested: bool,
     current_pressure: MemoryPressure,
 }
@@ -564,7 +561,7 @@ mod tests {
         state.pending_actions.push((episode::Action::TrimAndCap { id: audio_id, cap_mb: 46 }, 30_000));
         maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
         // Fake pids fail; the due audio retry runs as Cap, no second trim.
-        let failures = &state.last_action.as_ref().expect("pass acted").failures;
+        let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert!(failures.iter().filter(|failure| failure.contains("Cap") && failure.contains("pid: 2") && failure.contains("cap_mb: 46")).count() >= 2, "{failures:?}");
         assert!(state.pending_actions.contains(&(episode::Action::Cap { id: audio_id, cap_mb: 46 }, 30_000 + ACTION_RETRY_DELAY_MS)), "{:?}", state.pending_actions);
         let _ = fs::remove_dir_all(base);
@@ -669,13 +666,13 @@ mod tests {
         state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         assert!(state.pending_actions.is_empty());
-        assert!(state.last_action.is_none());
+        assert!(state.last_action_failures.is_none());
         let denied = BackupRecord::new(16, false);
         state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         state.pending_actions.push((episode::Action::ReleaseAll, 20_000));
         state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
-        let failures = &state.last_action.as_ref().expect("pass acted").failures;
+        let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert_eq!(failures.len(), 3, "{failures:?}");
         assert!(failures[0].contains("TrimAndCap") && failures[0].contains("pid: 1"), "{failures:?}");
         assert!(failures[1].contains("TrimAndCap") && failures[1].contains("pid: 2"), "{failures:?}");
@@ -705,9 +702,9 @@ mod tests {
             cap_mb: 32,
         };
         state.pending_actions.push((cap_retry, 30_000));
-        state.last_action = None;
+        state.last_action_failures = None;
         maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Normal);
-        assert!(state.last_action.is_none(), "stale pass acts on nothing");
+        assert!(state.last_action_failures.is_none(), "stale pass acts on nothing");
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
             Some(43),
@@ -766,14 +763,14 @@ mod tests {
         );
         state.snapshot_captured_at_ms = 21_000;
         maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
-        let failures = &state.last_action.as_ref().expect("re-cap pass").failures;
+        let failures = &state.last_action_failures.as_ref().expect("re-cap pass");
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
         assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
         state.settings.manual_role_caps.insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = 21_500;
         maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
-        let failures = &state.last_action.as_ref().expect("manual pass").failures;
+        let failures = &state.last_action_failures.as_ref().expect("manual pass");
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].contains("cap_mb: 40"), "{failures:?}");
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
@@ -876,7 +873,7 @@ mod tests {
         );
         state.snapshot_captured_at_ms = 13_001;
         maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
-        let failures = &state.last_action.as_ref().expect("cap pass").failures;
+        let failures = &state.last_action_failures.as_ref().expect("cap pass");
         assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
         assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
         let releases = vec![

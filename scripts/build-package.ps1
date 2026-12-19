@@ -41,8 +41,8 @@ $Architectures = @(
 $Stage = Join-Path $Dist "stage"
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
-$OldPortable = Join-Path $Dist "portable"
-if (Test-Path -LiteralPath $OldPortable) { Remove-Item -LiteralPath $OldPortable -Recurse -Force }
+# A failed architecture must not leave a previous run's MSI with the same name next to the new one.
+Remove-Item -Path (Join-Path $Dist "MemorySentryForSpicetify-*.msi") -Force -ErrorAction SilentlyContinue
 # Build the TypeScript Custom App first; only its bundle, manifest and stylesheet ship.
 $NpmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
 if (-not $NpmCommand) { $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue }
@@ -61,10 +61,8 @@ foreach ($appFile in @("index.js", "manifest.json", "style.css")) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Custom App file $appFile is missing after the build." }
     Copy-Item -LiteralPath $source -Destination (Join-Path $Stage "app") -Force
 }
-foreach ($doc in @("README.md", "LICENSE", "PRIVACY.md", "SECURITY.md")) {
-    Copy-Item -LiteralPath (Join-Path $Root $doc) -Destination $Stage -Force
-}
-foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "BENCHMARKING.md", "SERVER.md", "RELEASE_CHECKLIST.md", "DEVELOPMENT.md", "FRONTEND.md")) {
+Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination $Stage -Force
+foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "SERVER.md")) {
     Copy-Item -LiteralPath (Join-Path $Root ("docs\" + $doc)) -Destination (Join-Path $Stage "docs") -Force
 }
 

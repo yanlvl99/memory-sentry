@@ -1,11 +1,12 @@
 
 use super::*;
 use memory_sentry_windows as windows;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn load_app_token(index_path: &Path) -> Option<String> {
     let source = fs::read_to_string(index_path).ok()?;
@@ -188,7 +189,239 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, checked)
 }
 
-fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
+/// Run one Spicetify command with a hard timeout, capturing stdout and stderr
+/// to a file: a pipe would stall if Spicetify restarts Spotify and the child
+/// inherits the handle, and `Command::output` has no timeout at all.
+fn kill_tree(child: &mut std::process::Child) {
+    // Bounded: a hung taskkill must not defeat the timeout it enforces.
+    if let Ok(mut killer) = Command::new("taskkill")
+        .args(["/PID", &child.id().to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match killer.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => {
+                    let _ = killer.kill();
+                    let _ = killer.wait();
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Spicetify output is terminal output: ANSI colours and a spinner redrawn
+/// per frame. Keep the words, drop the terminal control and the repeated
+/// spinner frames, so setup.log stays readable.
+fn clean_spicetify_output(output: &str) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            // A spinner frame can end in CR instead of LF.
+            text.push(if ch == '\r' { '\n' } else { ch });
+            continue;
+        }
+        match chars.next() {
+            // CSI: parameters/intermediates, then one final byte.
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            // OSC: ends at BEL or ST.
+            Some(']') => {
+                let mut previous = '\0';
+                for next in chars.by_ref() {
+                    if next == '\u{7}' || (previous == '\u{1b}' && next == '\\') {
+                        break;
+                    }
+                    previous = next;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        // Spinner frames differ only in the leading glyph.
+        let line = match line.as_bytes() {
+            [b'-' | b'\\' | b'|' | b'/', b' ', ..] => &line[2..],
+            _ => line,
+        };
+        if !line.is_empty() && lines.last() != Some(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
+fn run_command(
+    cli: &Path,
+    args: &[&str],
+    timeout: Duration,
+    output_path: &Path,
+) -> Result<(bool, String, bool), String> {
+    if let Some(parent) = output_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create the setup log folder: {e}"))?;
+    }
+    let output_file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(output_path)
+        .map_err(|e| format!("Could not open the Spicetify output log: {e}"))?;
+    let stderr_file = output_file
+        .try_clone()
+        .map_err(|e| format!("Could not duplicate the Spicetify output log: {e}"))?;
+    let mut child = Command::new(cli)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(output_file))
+        .stderr(Stdio::from(stderr_file))
+        .spawn()
+        .map_err(|e| format!("Could not run {} {}: {e}", cli.display(), args.join(" ")))?;
+    let deadline = Instant::now() + timeout;
+    let (success, stopped) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (status.success(), None),
+            Ok(None) if Instant::now() < deadline
+                && fs::metadata(output_path).map(|m| m.len()).unwrap_or(0) <= 1024 * 1024 =>
+            {
+                thread::sleep(Duration::from_millis(100))
+            }
+            Ok(None) => {
+                // Kill the tree: a shim (Scoop/WinGet) would otherwise leave
+                // the real Spicetify running past the timeout.
+                let reason = if Instant::now() >= deadline {
+                    format!("did not finish within {} seconds", timeout.as_secs())
+                } else {
+                    "produced more than 1 MiB of output".to_string()
+                };
+                kill_tree(&mut child);
+                break (false, Some(reason));
+            }
+            Err(e) => {
+                kill_tree(&mut child);
+                let _ = fs::remove_file(output_path);
+                return Err(format!("Could not wait for Spicetify: {e}"));
+            }
+        }
+    };
+    // Cap to the tail: a verbose run must not fill disk, RAM or the log.
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = fs::File::open(output_path) {
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = file.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)));
+        let _ = file.take(64 * 1024).read_to_end(&mut bytes);
+    }
+    let mut output = clean_spicetify_output(&String::from_utf8_lossy(&bytes));
+    let _ = fs::remove_file(output_path);
+    if let Some(reason) = &stopped {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(&format!("Spicetify {reason} and was stopped."));
+    }
+    Ok((success, output, stopped.is_some()))
+}
+
+fn run_spicetify(
+    cli: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(bool, String, bool), String> {
+    let logs = data_dir()?.join("logs");
+    let output_path = logs.join(format!("spicetify-{}.tmp", std::process::id()));
+    let started = Instant::now();
+    let (success, output, timed_out) = match run_command(cli, args, timeout, &output_path) {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = append_log_line(
+                &logs.join("setup.log"),
+                &format!(
+                    "[{}] [SPICETIFY] spicetify {} ({} ms): {error}",
+                    iso_now(),
+                    args.join(" "),
+                    started.elapsed().as_millis()
+                ),
+            );
+            return Err(error);
+        }
+    };
+    let shown = if output.is_empty() {
+        "(no output)"
+    } else {
+        &output
+    };
+    let _ = append_log_line(
+        &logs.join("setup.log"),
+        &format!(
+            "[{}] [SPICETIFY] spicetify {} ({} ms): {shown}",
+            iso_now(),
+            args.join(" "),
+            started.elapsed().as_millis()
+        ),
+    );
+    Ok((success, output, timed_out))
+}
+
+/// One final line per setup command, success or failure, so a later MSI
+/// failure cannot be mistaken for a configure failure (or the reverse).
+pub fn log_setup_outcome(command: &str, started: Instant, error: Option<&str>) {
+    let Ok(data) = data_dir() else { return };
+    let outcome = match error {
+        None => "succeeded".to_string(),
+        Some(error) => format!("failed: {}", clean_spicetify_output(error)),
+    };
+    let _ = append_log_line(
+        &data.join("logs").join("setup.log"),
+        &format!(
+            "[{}] [SETUP] {command} {outcome} ({} ms)",
+            iso_now(),
+            started.elapsed().as_millis()
+        ),
+    );
+}
+
+fn spicetify_error(context: &str, output: &str) -> String {
+    // Spicetify logs to stdout; the tail is what names the failure.
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(2000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if tail.is_empty() {
+        format!("{context}. See logs\\setup.log.")
+    } else {
+        format!("{context}: {tail}")
+    }
+}
+
+fn needs_backup(output: &str) -> bool {
+    output.contains("You haven't backed up")
+}
+
+/// Returns the CLI and whether the legacy pre-split app is still registered,
+/// read from the same config listing so cleanup needs no extra CLI call.
+fn configure_spicetify(app_name: &str) -> Result<(PathBuf, bool), String> {
     let (cli, checked) = find_spicetify();
     let cli = cli.ok_or_else(|| {
         let locations = checked
@@ -200,53 +433,56 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
             "Spicetify CLI was not found. Checked: {locations}. Install Spicetify for the same Windows user that runs Spotify, then rerun Memory Sentry Setup."
         )
     })?;
-    let current = Command::new(&cli)
-        .args(["config", "custom_apps"])
-        .output()
-        .map_err(|e| {
-            format!(
-                "Could not read Spicetify configuration using {}: {e}",
-                cli.display()
-            )
-        })?;
-    if !current.status.success() {
-        return Err(format!(
-            "Spicetify could not read its custom_apps configuration: {}",
-            String::from_utf8_lossy(&current.stderr).trim()
+    let (read_ok, current_value, _) =
+        run_spicetify(&cli, &["config", "custom_apps"], Duration::from_secs(30))?;
+    if !read_ok {
+        return Err(spicetify_error(
+            "Spicetify could not read its custom_apps configuration",
+            &current_value,
         ));
     }
-    let current_value = String::from_utf8_lossy(&current.stdout);
-    let already_listed = current_value
-        .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
-        .any(|item| item.eq_ignore_ascii_case(app_name));
+    let listed = |name: &str| {
+        current_value
+            .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
+            .any(|item| item.eq_ignore_ascii_case(name))
+    };
+    let already_listed = listed(app_name);
+    let legacy_listed = listed(LEGACY_APP_NAME);
     if !already_listed {
-        let output = Command::new(&cli)
-            .args(["config", "custom_apps", app_name])
-            .output()
-            .map_err(|e| format!("Could not register the Custom App with Spicetify: {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "Spicetify could not register the Custom App: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+        let (registered, output, _) = run_spicetify(
+            &cli,
+            &["config", "custom_apps", app_name],
+            Duration::from_secs(30),
+        )?;
+        if !registered {
+            return Err(spicetify_error(
+                "Spicetify could not register the Custom App",
+                &output,
             ));
         }
     }
-    Ok(cli)
+    Ok((cli, legacy_listed))
 }
 
 fn apply_spicetify(cli: &Path) -> Result<(), String> {
-    let applied = Command::new(cli)
-        .arg("apply")
-        .output()
-        .map_err(|e| format!("Could not run spicetify apply using {}: {e}", cli.display()))?;
-    if !applied.status.success() {
-        return Err(format!(
-            "Spicetify apply failed (exit code {:?}): {}",
-            applied.status.code(),
-            String::from_utf8_lossy(&applied.stderr).trim()
+    let (applied, output, timed_out) = run_spicetify(cli, &["apply"], Duration::from_secs(120))?;
+    if applied {
+        return Ok(());
+    }
+    // Only when Spicetify itself says the backup is missing: recreate it and
+    // apply in one step. Never `restore`, which would undo the user's setup.
+    if needs_backup(&output) && !timed_out {
+        let (backed_up, backup_output, _) =
+            run_spicetify(cli, &["backup", "apply"], Duration::from_secs(180))?;
+        if backed_up {
+            return Ok(());
+        }
+        return Err(spicetify_error(
+            "Spicetify backup apply failed after apply reported no backup",
+            &backup_output,
         ));
     }
-    Ok(())
+    Err(spicetify_error("Spicetify apply failed", &output))
 }
 
 fn stop_monitor_after_setup_failure(context: &str) -> String {
@@ -257,11 +493,17 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
 }
 
 /// Pre-split app would duplicate the icon.
-fn cleanup_legacy_custom_app(cli: &Path) {
-    let removal = format!("{LEGACY_APP_NAME}-");
-    let _ = Command::new(cli)
-        .args(["config", "custom_apps", removal.as_str()])
-        .output();
+fn cleanup_legacy_custom_app(cli: &Path, legacy_listed: bool) {
+    // Every install used to pay a Spicetify CLI launch here even when the
+    // legacy app was never registered; only deregister when it is listed.
+    if legacy_listed {
+        let removal = format!("{LEGACY_APP_NAME}-");
+        let _ = run_spicetify(
+            cli,
+            &["config", "custom_apps", removal.as_str()],
+            Duration::from_secs(30),
+        );
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let legacy_dir = PathBuf::from(appdata)
             .join("spicetify")
@@ -274,6 +516,8 @@ fn cleanup_legacy_custom_app(cli: &Path) {
 }
 
 pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
+    // Children must not inherit the installer's pipes and hold it open.
+    windows::detach_stdio_from_children();
     let (os_name, build) = windows::detect_supported_client_os()?;
     // Reject mismatched-architecture installers.
     let built_arch = match std::env::consts::ARCH {
@@ -317,8 +561,8 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
     // API first: no startup race on first render.
-    let cli = configure_spicetify(APP_NAME)?;
-    cleanup_legacy_custom_app(&cli);
+    let (cli, legacy_listed) = configure_spicetify(APP_NAME)?;
+    cleanup_legacy_custom_app(&cli, legacy_listed);
     if let Err(error) = launch_monitor() {
         return Err(stop_monitor_after_setup_failure(&format!(
             "Could not start the server before applying Spicetify: {error}"
@@ -408,27 +652,18 @@ fn unregister_spicetify() -> Result<(), String> {
         return Ok(());
     };
     let removal = format!("{APP_NAME}-");
-    let output = Command::new(&cli)
-        .args(["config", "custom_apps", removal.as_str()])
-        .output()
-        .map_err(|e| format!("Could not remove the Memory Sentry Custom App registration: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Spicetify could not unregister the Custom App: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+    let (removed, output, _) = run_spicetify(
+        &cli,
+        &["config", "custom_apps", removal.as_str()],
+        Duration::from_secs(30),
+    )?;
+    if !removed {
+        return Err(spicetify_error(
+            "Spicetify could not unregister the Custom App",
+            &output,
         ));
     }
-    let apply = Command::new(&cli)
-        .arg("apply")
-        .output()
-        .map_err(|e| format!("Could not apply the Spicetify configuration: {e}"))?;
-    if !apply.status.success() {
-        return Err(format!(
-            "Could not apply the Spicetify removal: {}",
-            String::from_utf8_lossy(&apply.stderr).trim()
-        ));
-    }
-    Ok(())
+    apply_spicetify(&cli).map_err(|error| format!("Could not apply the Spicetify removal: {error}"))
 }
 
 // Legacy Node limits restore through the old helper before this server acts.
@@ -573,6 +808,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
 }
 
 pub fn pre_uninstall() -> Result<(), String> {
+    windows::detach_stdio_from_children();
     // Do not make the user close Spotify just to uninstall.
     let base = data_dir()?;
     prepare_upgrade()?;
@@ -580,8 +816,49 @@ pub fn pre_uninstall() -> Result<(), String> {
     unregister_spicetify()?;
     cleanup_legacy_startup();
     let _ = fs::remove_file(base.join("helper.pid"));
-    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder.");
+    // The access token never survives uninstall: preferences and logs may stay for a
+    // reinstall, but whoever read the old settings must not keep API access. Setup
+    // already replaces an invalid token while preserving the other settings.
+    wipe_token(&base.join("settings.json"))?;
+    wipe_token(&install_dir()?.join("settings.json"))?;
+    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder; the access token was erased.");
     Ok(())
+}
+
+/// Erase the token from a settings file, keeping the other preferences. A file that
+/// cannot be parsed may still hold a token, so it is deleted instead of kept.
+fn wipe_token(settings_path: &Path) -> Result<(), String> {
+    // Every copy that can hold the token goes, including the settings.previous that
+    // write_settings itself leaves behind; a copy that cannot be deleted fails the
+    // uninstall instead of silently keeping the secret.
+    let remove_copy =
+        |extension: &str| match fs::remove_file(settings_path.with_extension(extension)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Could not erase a settings copy: {e}")),
+        };
+    for stale in ["json.bad", "json.tmp", "previous"] {
+        remove_copy(stale)?;
+    }
+    if !settings_path.is_file() {
+        return Ok(());
+    }
+    // Already wiped (uninstall retry): keep the preferences.
+    if let Ok(raw) = fs::read_to_string(settings_path) {
+        if parse_json_string(&raw, "token").as_deref() == Some("") {
+            return Ok(());
+        }
+    }
+    match load_settings(settings_path) {
+        Ok(mut settings) => {
+            settings.token.clear();
+            write_settings(settings_path, &settings)?;
+            // write_settings renames the old file (with the token) to
+            // settings.previous and deletes it best-effort; make sure it is gone.
+            remove_copy("previous")
+        }
+        Err(_) => fs::remove_file(settings_path).map_err(|e| e.to_string()),
+    }
 }
 
 fn request_shutdown(port: u16, token: &str) -> Result<(), String> {
@@ -857,6 +1134,117 @@ mod tests {
                 "{command_line}"
             );
         }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn wipe_token_erases_the_secret_and_keeps_preferences() {
+        let base = std::env::temp_dir().join(format!("mss-wipe-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).expect("temp dir");
+        let path = base.join("settings.json");
+        fs::write(&path, format!(r#"{{"port": 39001, "token": "{TOKEN}", "enabled": false}}"#))
+            .expect("settings");
+        fs::write(base.join("settings.json.bad"), TOKEN).expect("bad copy");
+        fs::write(base.join("settings.previous"), TOKEN).expect("previous copy");
+        fs::write(base.join("settings.json.tmp"), TOKEN).expect("tmp copy");
+        wipe_token(&path).expect("wipe");
+        let raw = fs::read_to_string(&path).expect("settings kept");
+        assert!(!raw.contains(TOKEN));
+        assert!(raw.contains("39001"));
+        assert!(raw.contains("\"enabled\": false"), "{raw}");
+        assert!(!base.join("settings.json.bad").exists());
+        assert!(!base.join("settings.previous").exists());
+        assert!(!base.join("settings.json.tmp").exists());
+        // Retry after a successful wipe keeps the preferences.
+        wipe_token(&path).expect("wipe retry");
+        assert!(fs::read_to_string(&path).expect("kept").contains("39001"));
+        // Unparseable settings may still hold a token: deleted, not kept.
+        fs::write(&path, format!("garbage {TOKEN}")).expect("garbage");
+        wipe_token(&path).expect("wipe garbage");
+        assert!(!path.exists());
+        // Missing file is fine.
+        wipe_token(&path).expect("wipe missing");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn spicetify_output_loses_ansi_and_spinner_frames() {
+        let raw = "\u{1b}[1mspicetify v2.46.7\u{1b}[0m\r\n\
+                   \u{1b}[96m-\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[96m\\\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[96m|\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\r\
+                   \u{1b}[32m success \u{1b}[0m Refreshed custom apps\n";
+        assert_eq!(
+            clean_spicetify_output(raw),
+            "spicetify v2.46.7\nRefreshing custom apps\n success  Refreshed custom apps"
+        );
+        assert_eq!(clean_spicetify_output(""), "");
+        assert_eq!(
+            clean_spicetify_output("error You haven't backed up."),
+            "error You haven't backed up."
+        );
+    }
+
+    #[test]
+    fn backup_fallback_only_when_spicetify_asks_for_it() {
+        assert!(needs_backup(
+            "error You haven't backed up. Run \"spicetify backup apply\"."
+        ));
+        assert!(!needs_backup("error Spotify path not found"));
+        assert!(!needs_backup("run spicetify backup apply"));
+        assert!(!needs_backup(""));
+    }
+
+    #[test]
+    fn spicetify_commands_time_out_and_capture_output() {
+        let base =
+            std::env::temp_dir().join(format!("mss-spicetify-{}-{}", std::process::id(), now_ms()));
+        let output_path = base.join("out.tmp");
+        let powershell = Path::new("powershell.exe");
+        let (ok, output, _) = run_command(
+            powershell,
+            &[
+                "-NoProfile",
+                "-Command",
+                "Write-Output hello; [Console]::Error.WriteLine('oops')",
+            ],
+            Duration::from_secs(30),
+            &output_path,
+        )
+        .expect("run");
+        assert!(ok, "{output}");
+        assert!(
+            output.contains("hello") && output.contains("oops"),
+            "{output}"
+        );
+        let started = Instant::now();
+        let (ok, output, _) = run_command(
+            powershell,
+            &["-NoProfile", "-Command", "Start-Sleep -Seconds 30"],
+            Duration::from_millis(500),
+            &output_path,
+        )
+        .expect("timeout run");
+        assert!(!ok);
+        assert!(output.contains("did not finish"), "{output}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // A verbose child is stopped at the disk cap, output stays bounded.
+        let started = Instant::now();
+        let (ok, output, stopped) = run_command(
+            powershell,
+            &[
+                "-NoProfile",
+                "-Command",
+                "1..200000 | ForEach-Object { Write-Output '0123456789' }",
+            ],
+            Duration::from_secs(60),
+            &output_path,
+        )
+        .expect("cap run");
+        assert!(!ok && stopped, "{output}");
+        assert!(output.contains("more than 1 MiB"), "{output}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(output.len() <= 64 * 1024 + 128, "{}", output.len());
         let _ = fs::remove_dir_all(base);
     }
 

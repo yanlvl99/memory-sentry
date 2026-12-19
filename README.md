@@ -16,7 +16,7 @@ The trade-off: Spotify may take longer to respond when you bring it back to the 
 
 <div align="center">
 
-![Memory Sentry dashboard inside Spotify and the Spotify process group in Windows Task Manager.](assets/readme-banner.png)
+![Memory Sentry dashboard inside Spotify, next to Windows Task Manager showing the Spotify process group at 67.7 MB.](assets/readme-banner.png)
 
 *One session, not a controlled before-and-after benchmark.*
 

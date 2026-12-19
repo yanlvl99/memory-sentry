@@ -16,7 +16,7 @@ O custo: o Spotify pode demorar mais para responder quando você traz ele de vol
 
 <div align="center">
 
-![Painel do Memory Sentry dentro do Spotify e o grupo de processos do Spotify no Gerenciador de Tarefas do Windows.](assets/readme-banner.png)
+![Painel do Memory Sentry dentro do Spotify, ao lado do Gerenciador de Tarefas do Windows mostrando o grupo de processos do Spotify em 67,7 MB.](assets/readme-banner.png)
 
 *Uma sessão, não um benchmark controlado de antes e depois.*
 

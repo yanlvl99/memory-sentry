@@ -10,7 +10,7 @@ The server temporarily reads Windows process metadata needed to locate Spotify's
 
 ## Local storage
 
-Settings, an internal per-install access token, a recovery file listing the processes currently capped, and diagnostic logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. Each log file is rotated once it passes 512 KB (the previous file is kept next to it). The data folder, logs included, stays in place when you uninstall, so a reinstall keeps them. Spotify account credentials, track names, playlist data and listening history are not read or stored.
+Settings, an internal per-install access token, a recovery file listing the processes currently capped, and diagnostic logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. Each log file is rotated once it passes 512 KB (the previous file is kept next to it). The data folder, logs included, stays in place when you uninstall, so a reinstall keeps them — except the access token, which is erased on uninstall and regenerated on reinstall; the settings copies that can hold it are deleted, and a settings file that cannot be parsed is deleted instead of kept. Spotify account credentials, track names, playlist data and listening history are not read or stored.
 
 ## Update check and browser storage
 
