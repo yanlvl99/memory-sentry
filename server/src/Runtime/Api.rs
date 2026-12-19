@@ -52,16 +52,16 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             targets_buf,
             "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
-            json_optional_string(p.sub_label.as_deref()),
-            json_optional_number(p.metrics.map(|m| m.working_set_mb)),
-            json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
-            json_optional_number(sample.cpu_percent),
-            json_optional_number(sample.page_faults_per_sec),
+            json_opt_str(p.sub_label.as_deref()),
+            json_opt_num(p.metrics.map(|m| m.working_set_mb)),
+            json_opt_num(p.metrics.and_then(|m| m.private_working_set_mb)),
+            json_opt_num(sample.cpu_percent),
+            json_opt_num(sample.page_faults_per_sec),
             capped,
             record.map(|r| r.manual).unwrap_or(false),
-            current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            json_opt_u32(current_cap),
+            json_opt_u32(role_manual_cap),
+            json_opt_u32(tag_manual_cap),
             episode::provisional_floor_mb(*role),
         );
     }
@@ -109,10 +109,10 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
     let telemetry = format!(
         "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
-        json_optional_number(state.telemetry.last_restore_duration_ms),
+        json_opt_num(state.telemetry.last_restore_duration_ms),
         state.telemetry.last_restore_restored,
         state.telemetry.last_restore_failures,
-        json_optional_number(state.telemetry.page_faults_per_second)
+        json_opt_num(state.telemetry.page_faults_per_second)
     );
 
     format!(
@@ -124,7 +124,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         json_quote(window_state_label(state)),
         hidden_seconds,
         state.client_foreground,
-        json_optional_number(client_state_age_seconds.map(|v| v as f64)),
+        json_opt_num(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
         telemetry,
@@ -158,14 +158,17 @@ pub(crate) fn json_num(value: f64) -> String {
         "0".to_string()
     }
 }
-pub(crate) fn json_optional_number(value: Option<f64>) -> String {
+pub(crate) fn json_opt_num(value: Option<f64>) -> String {
     value
         .filter(|v| v.is_finite())
         .map(json_num)
         .unwrap_or_else(|| "null".to_string())
 }
-pub(crate) fn json_optional_string(value: Option<&str>) -> String {
+pub(crate) fn json_opt_str(value: Option<&str>) -> String {
     value.map(json_quote).unwrap_or_else(|| "null".to_string())
+}
+pub(crate) fn json_opt_u32(value: Option<u32>) -> String {
+    value.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
 }
 
 pub(crate) struct HttpRequest {
@@ -792,8 +795,10 @@ mod tests {
     fn non_finite_numbers_serialize_as_zero_or_null() {
         assert_eq!(json_num(f64::NAN), "0");
         assert_eq!(json_num(f64::INFINITY), "0");
-        assert_eq!(json_optional_number(Some(f64::NAN)), "null");
-        assert_eq!(json_optional_number(Some(12.5)), "12.500");
-        assert_eq!(json_optional_string(None), "null");
+        assert_eq!(json_opt_num(Some(f64::NAN)), "null");
+        assert_eq!(json_opt_num(Some(12.5)), "12.500");
+        assert_eq!(json_opt_str(None), "null");
+        assert_eq!(json_opt_u32(None), "null");
+        assert_eq!(json_opt_u32(Some(32)), "32");
     }
 }
