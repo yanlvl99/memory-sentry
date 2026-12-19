@@ -4,7 +4,7 @@
 
   <!-- Per-user MSI for "Memory Sentry For Spicetify". MajorUpgrade removes any previous MSI
        product automatically; the first migration from the old Inno install is handled by a
-       custom action (remove-previous verb) added in a later step. -->
+       custom actions below. -->
   <!-- MssMsiVersion is passed as a preprocessor define by scripts/build-package.ps1 from the
        Cargo.toml version (numeric X.Y.Z prefix; MSI versions cannot carry a prerelease suffix). -->
   <Package Name="Memory Sentry For Spicetify"
@@ -14,7 +14,11 @@
            Scope="perUser"
            Compressed="yes">
 
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <!-- afterInstallInitialize: removing the old product inside this transaction, after
+         HideCancel and StopMemorySentry, so a failed configure rolls back to the old version
+         instead of leaving none. The WiX default removes it before all of that. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of Memory Sentry For Spicetify is already installed." />
 
     <!-- Always overwrite our program/Custom App files on install, repair and upgrade, so a newer
@@ -165,7 +169,7 @@
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="HideCancel" After="InstallInitialize" />
-      <Custom Action="StopMemorySentry" After="InstallInitialize" Condition="NOT REMOVE" />
+      <Custom Action="StopMemorySentry" After="InstallInitialize" Before="RemoveExistingProducts" Condition="NOT REMOVE" />
       <Custom Action="ConfigureApp" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyFolder" After="ConfigureApp" Condition="NOT REMOVE" />
       <Custom Action="RemoveLegacyRegistry" After="RemoveLegacyFolder" Condition="NOT REMOVE" />
@@ -186,11 +190,7 @@
         <File Id="DocLicense" Source="..\..\dist\stage\LICENSE" KeyPath="yes" />
         <File Id="DocInstallation" Source="..\..\dist\stage\docs\INSTALLATION.md" />
         <File Id="DocTroubleshooting" Source="..\..\dist\stage\docs\TROUBLESHOOTING.md" />
-        <File Id="DocBenchmarking" Source="..\..\dist\stage\docs\BENCHMARKING.md" />
         <File Id="DocServer" Source="..\..\dist\stage\docs\SERVER.md" />
-        <File Id="DocReleaseChecklist" Source="..\..\dist\stage\docs\RELEASE_CHECKLIST.md" />
-        <File Id="DocDevelopment" Source="..\..\dist\stage\docs\DEVELOPMENT.md" />
-        <File Id="DocFrontend" Source="..\..\dist\stage\docs\FRONTEND.md" />
       </Component>
     </ComponentGroup>
 
