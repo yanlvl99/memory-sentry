@@ -228,9 +228,8 @@ fn clean_spicetify_output(output: &str) -> String {
     let mut chars = output.chars();
     while let Some(ch) = chars.next() {
         if ch != '\u{1b}' {
-            if ch != '\r' {
-                text.push(ch);
-            }
+            // A spinner frame can end in CR instead of LF.
+            text.push(if ch == '\r' { '\n' } else { ch });
             continue;
         }
         match chars.next() {
@@ -1173,7 +1172,7 @@ mod tests {
         let raw = "\u{1b}[1mspicetify v2.46.7\u{1b}[0m\r\n\
                    \u{1b}[96m-\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
                    \u{1b}[96m\\\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
-                   \u{1b}[96m|\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\n\
+                   \u{1b}[96m|\u{1b}[0m \u{1b}[97mRefreshing custom apps\u{1b}[0m\r\
                    \u{1b}[32m success \u{1b}[0m Refreshed custom apps\n";
         assert_eq!(
             clean_spicetify_output(raw),
