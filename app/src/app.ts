@@ -59,6 +59,9 @@ function roleState(processes: Target[]): { text: string; tone: string } {
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
   return { text: t.notApplied, tone: "" };
 }
+function scopeKey(role: Role, tag?: string): string {
+  return tag ? `${role}:${tag}` : role;
+}
 function extLabel(label: string): string {
   return `${label} (${t.opensNewTab})`;
 }
@@ -172,7 +175,7 @@ export function App(): ReactElement {
     if (!menu) return;
     document.querySelector<HTMLElement>(".mss-menu-item")?.focus();
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") closeMenu();
+      if (event.key === "Escape" || event.key === "Tab") closeMenu();
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const items = [...document.querySelectorAll<HTMLElement>(".mss-menu-item")];
@@ -346,19 +349,17 @@ export function App(): ReactElement {
     void persist({ ...config, [key]: value });
   }
 
-  async function applyManual(role: Role, capMB: number, tag?: string): Promise<void> {
-    const key = tag ? `${role}:${tag}` : role;
+  async function runAction(
+    action: () => Promise<Status>,
+    done: (updated: Status) => string,
+  ): Promise<void> {
     setBusy(true);
     setMessage(null);
     try {
-      const updated = await setManualCap(role, capMB, tag);
+      const updated = await action();
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      setManualInputs((prev) => ({ ...prev, [key]: String(capMB) }));
-      const applied = updated.memory.targets.some(
-        (x) => x.role === role && (!tag || x.subLabel === tag) && x.capped,
-      );
-      setMessage({ text: applied ? t.limitApplied : t.limitSaved, error: false });
+      setMessage({ text: done(updated), error: false });
     } catch (err) {
       setMessage({ text: errorText(err), error: true });
     } finally {
@@ -366,26 +367,34 @@ export function App(): ReactElement {
     }
   }
 
-  async function clearManual(role: Role, defaultMB: number, tag?: string): Promise<void> {
-    const key = tag ? `${role}:${tag}` : role;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const updated = await clearManualCap(role, tag);
-      lastSignature.current = JSON.stringify(updated);
-      setStatus(updated);
-      setManualInputs((prev) => ({ ...prev, [key]: String(defaultMB) }));
-      setMessage({ text: t.limitCleared, error: false });
-    } catch (err) {
-      setMessage({ text: errorText(err), error: true });
-    } finally {
-      setBusy(false);
-    }
+  function applyManual(role: Role, capMB: number, tag?: string): Promise<void> {
+    const key = scopeKey(role, tag);
+    return runAction(
+      () => setManualCap(role, capMB, tag),
+      (updated) => {
+        setManualInputs((prev) => ({ ...prev, [key]: String(capMB) }));
+        const applied = updated.memory.targets.some(
+          (x) => x.role === role && (!tag || x.subLabel === tag) && x.capped,
+        );
+        return applied ? t.limitApplied : t.limitSaved;
+      },
+    );
+  }
+
+  function clearManual(role: Role, defaultMB: number, tag?: string): Promise<void> {
+    const key = scopeKey(role, tag);
+    return runAction(
+      () => clearManualCap(role, tag),
+      () => {
+        setManualInputs((prev) => ({ ...prev, [key]: String(defaultMB) }));
+        return t.limitCleared;
+      },
+    );
   }
 
   function commitManual(first: Target, value: string, tag?: string): void {
     const role = first.role;
-    const key = tag ? `${role}:${tag}` : role;
+    const key = scopeKey(role, tag);
     const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
     if (!config || busy || connection !== "online" || !config.enabled) return;
     const origin = origins.current.get(key) ?? String(currentCap ?? first.defaultCapMB);
@@ -415,20 +424,9 @@ export function App(): ReactElement {
     void applyManual(role, capMB, tag);
   }
 
-  async function runTrim(action: () => Promise<Status>): Promise<void> {
+  function runTrim(action: () => Promise<Status>): Promise<void> {
     setMenu(null);
-    setBusy(true);
-    setMessage(null);
-    try {
-      const updated = await action();
-      lastSignature.current = JSON.stringify(updated);
-      setStatus(updated);
-      setMessage({ text: t.trimDone, error: false });
-    } catch (err) {
-      setMessage({ text: errorText(err), error: true });
-    } finally {
-      setBusy(false);
-    }
+    return runAction(action, () => t.trimDone);
   }
 
   function applyDebug(next: boolean): void {
@@ -680,6 +678,8 @@ export function App(): ReactElement {
               processes: entry.processes,
               expanded: expandedRole === entry.role,
               editable,
+              legacy: status.legacyServer,
+              menuPid: menu?.target?.pid ?? null,
               busy,
               debug,
               manualInputs,
@@ -798,18 +798,22 @@ export function App(): ReactElement {
               : null,
             [
               ...(menu.target
-                ? [
-                    { label: t.copyPid, run: () => void copyWithFeedback(String(menu.target!.pid)) },
-                    {
-                      label: t.trimThis,
-                      run: () => void runTrim(() => trimProcess(menu.target!.pid, menu.target!.creation)),
-                    },
-                  ]
+                ? [{ label: t.copyPid, run: () => void copyWithFeedback(String(menu.target!.pid)) }]
                 : []),
-              {
-                label: fmt(t.trimAllRole, { role: roleLabel(menu.role) }),
-                run: () => void runTrim(() => trimRole(menu.role)),
-              },
+              ...(status.legacyServer
+                ? []
+                : [
+                    ...(menu.target
+                      ? [{
+                          label: t.trimThis,
+                          run: () => void runTrim(() => trimProcess(menu.target!.pid, menu.target!.creation)),
+                        }]
+                      : []),
+                    {
+                      label: fmt(t.trimAllRole, { role: roleLabel(menu.role) }),
+                      run: () => void runTrim(() => trimRole(menu.role)),
+                    },
+                  ]),
             ].map((item) =>
               h(
                 "button",
@@ -817,6 +821,7 @@ export function App(): ReactElement {
                   type: "button",
                   key: item.label,
                   role: "menuitem",
+                  tabIndex: -1,
                   className: "mss-menu-item",
                   onClick: () => {
                     item.run();
@@ -833,7 +838,7 @@ export function App(): ReactElement {
       ? h(WarningDialog, {
           warning,
           onCancel: () => {
-            setManualInputs((prev) => ({ ...prev, [warning.tag ? `${warning.role}:${warning.tag}` : warning.role]: warning.previousValue }));
+            setManualInputs((prev) => ({ ...prev, [scopeKey(warning.role, warning.tag)]: warning.previousValue }));
             setWarning(null);
           },
           onConfirm: (remember: boolean) => {
@@ -1371,44 +1376,41 @@ function OfflinePanel(props: { onRetry: () => void }): ReactElement {
   );
 }
 
-interface RoleRowProps {
+interface EditorProps {
+  policy: Config["policy"];
+  manualInputs: Record<string, string>;
+  manualInvalid: Record<string, boolean>;
+  onInput: (key: string, value: string) => void;
+  onFocusInput: (key: string, origin: string) => void;
+  onCommit: (target: Target, value: string, tag?: string) => void;
+  onPin: (target: Target, tag?: string) => void;
+  onClear: (target: Target, tag?: string) => void;
+}
+
+interface RoleRowProps extends EditorProps {
   status: Status;
   role: Role;
   processes: Target[];
   expanded: boolean;
   editable: boolean;
+  legacy: boolean;
   busy: boolean;
   debug: boolean;
-  manualInputs: Record<string, string>;
-  manualInvalid: Record<string, boolean>;
-  policy: Config["policy"];
+  menuPid: number | null;
   onToggle: () => void;
-  onInput: (key: string, value: string) => void;
-  onFocusInput: (key: string, origin: string) => void;
-  onCommit: (target: Target, value: string, tag?: string) => void;
   onMenu: (x: number, y: number, target: Target | null) => void;
-  onPin: (target: Target, tag?: string) => void;
-  onClear: (target: Target, tag?: string) => void;
 }
 
 /** Automatic/Manual editor for one scope: the role, or one tag of it. */
-function LimitEditor(props: {
+function LimitEditor(props: EditorProps & {
   target: Target;
   tag?: string;
   label: string;
   inheritedLabel: string;
   disabled: boolean;
-  policy: Config["policy"];
-  manualInputs: Record<string, string>;
-  manualInvalid: Record<string, boolean>;
-  onInput: (key: string, value: string) => void;
-  onFocusInput: (key: string, origin: string) => void;
-  onCommit: (target: Target, value: string, tag?: string) => void;
-  onPin: (target: Target, tag?: string) => void;
-  onClear: (target: Target, tag?: string) => void;
 }): ReactElement {
   const { target, tag } = props;
-  const key = tag ? `${target.role}:${tag}` : target.role;
+  const key = scopeKey(target.role, tag);
   const pinnedCap = tag ? target.tagManualCapMB : target.roleManualCapMB;
   const pinned = pinnedCap !== null;
   const inputId = `mss-limit-${key.replace(/[^A-Za-z0-9_-]/g, "-")}-${target.pid}`;
@@ -1604,6 +1606,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                     { className: "mss-process-limit" },
                     h(LimitEditor, {
                       ...editorProps,
+                      disabled: controlsDisabled || props.legacy,
                       target: process,
                       tag: process.subLabel,
                       label: fmt(t.tagLimit, { role: roleLabel(props.role), tag: process.subLabel }),
@@ -1622,6 +1625,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                   className: "mss-menu-btn",
                   "aria-label": `${t.processActions} · ${roleLabel(props.role)}${process.subLabel ? ` ${process.subLabel}` : ""}`,
                   "aria-haspopup": "menu",
+                  "aria-expanded": props.menuPid === process.pid,
                   onClick: (event: { currentTarget: { getBoundingClientRect: () => { left: number; bottom: number } } }) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     props.onMenu(rect.left, rect.bottom, process);

@@ -31,6 +31,21 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.helper.architecture, "x64");
 });
 
+test("legacy server payload decodes as role cap and flags legacy", () => {
+  const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
+    memory: { targets: Record<string, unknown>[] };
+  };
+  for (const target of payload.memory.targets) {
+    delete target["roleManualCapMB"];
+    delete target["tagManualCapMB"];
+  }
+  const status = decodeStatus(payload);
+  assert.equal(status.legacyServer, true);
+  assert.equal(status.memory.targets[2]?.roleManualCapMB, 40);
+  assert.equal(status.memory.targets[2]?.tagManualCapMB, null);
+  assert.equal(decodeStatus(fixture("status.json")).legacyServer, false);
+});
+
 test("config fixture decodes", () => {
   const config = decodeConfigResponse(fixture("config.json"));
   assert.equal(config.enabled, true);

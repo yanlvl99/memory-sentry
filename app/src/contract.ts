@@ -56,6 +56,8 @@ export interface Target {
 }
 
 export interface Status {
+  /** Older v1 server: no per-tag limits or trim; tag editors stay disabled. */
+  legacyServer: boolean;
   helper: { version: string; startedAt: string; architecture: Architecture };
   spotify: {
     rootPid: number | null;
@@ -234,7 +236,11 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     manual: bool(t["manual"], `${path}.manual`),
     limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
     // Older v1 servers send only manualCapMB, which meant the role cap.
-    roleManualCapMB: capOrNull(t["roleManualCapMB"] ?? t["manualCapMB"], `${path}.roleManualCapMB`, policy),
+    roleManualCapMB: capOrNull(
+      t["roleManualCapMB"] !== undefined ? t["roleManualCapMB"] : t["manualCapMB"],
+      `${path}.roleManualCapMB`,
+      policy,
+    ),
     tagManualCapMB: capOrNull(t["tagManualCapMB"] ?? null, `${path}.tagManualCapMB`, policy),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
@@ -262,7 +268,11 @@ export function decodeStatus(payload: unknown): Status {
             ),
           };
         })();
+  const rawTargets = arr(memory["targets"], "targets");
   return {
+    legacyServer: rawTargets.some(
+      (t) => typeof t === "object" && t !== null && !("roleManualCapMB" in (t as Obj)),
+    ),
     helper: {
       version,
       startedAt: str(helper["startedAt"], "startedAt"),
@@ -291,7 +301,7 @@ export function decodeStatus(payload: unknown): Status {
         ["scarce", "normal", "plentiful"] as const,
         "pressureLevel",
       ),
-      targets: arr(memory["targets"], "targets").map((t, i) =>
+      targets: rawTargets.map((t, i) =>
         decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
