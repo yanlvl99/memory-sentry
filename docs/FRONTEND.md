@@ -83,7 +83,7 @@ downloads or installs by itself.
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch | Fluent radius ramp; Spotify pills and 8 px cards |
 | Slider | 80 px end labels, 100 px value, shared track | Longest values measured: "10,5 segundos" 97.5 px, end label 75.2 px; ceil4 with slack |
 | Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Drawn in `app.ts` as its own composition bar |
-| Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px, summary stacks ≤400 px | Each follows the content that stops fitting; tabs scroll, never wrap |
+| Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px, summary stacks ≤400 px | Each follows the content that stops fitting; tabs wrap, never scroll |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle |
 | Colours | Spotify dark palette (`#121212` page, white text, `#b3b3b3` muted, `#1ed760` accent) | Dark only; host themes do not restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav; green is state/brand in the host, not navigation |
@@ -92,8 +92,8 @@ downloads or installs by itself.
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Octicons mark-github |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings |
 
-At 320 px the content column is 288 px (16 px padding each side) and the tab strip scrolls sideways
-with edge shadows showing there is more; the active tab is scrolled into view. The composition bar is
+At 320 px the content column is 288 px (16 px padding each side) and the header wraps instead of
+scrolling sideways, so no screen scrolls horizontally. The composition bar is
 24 px tall with 2 px gaps. Settings chips are equal 112 px tracks (widest label 83.8 + padding +
 border, ceil4), so the group is 352 px and wraps 2+1 below that plus page padding. The update notes
 area is 244 px: 16 px top padding, nine 24 px lines, and half the tenth line so it is obvious the
