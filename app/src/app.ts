@@ -935,7 +935,7 @@ function Settings(props: {
       h(
         "span",
         { className: "mss-muted", role: "status", "aria-live": "polite" },
-        props.saving ? t.saving : t.savedAutomatically,
+        props.saving ? t.saving : `✓ ${t.savedAutomatically}`,
       ),
     ),
     h(
