@@ -19,7 +19,7 @@ param(
     'track-skip','soak')][string]$Scenario,
   [Parameter(Mandatory)][ValidateSet('warm','cold')][string]$Cache,
   [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Block,
-  [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Sequence,
+  [Parameter(Mandatory)][ValidateRange(1,3)][int]$Sequence,
   [Parameter(Mandatory)][string]$RunId,
   [Parameter(Mandatory)][string]$Session,
   [ValidateRange(1,86400)][int]$DurationSeconds = 120,

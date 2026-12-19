@@ -279,6 +279,37 @@ class IntegrityTest(unittest.TestCase):
         self.assertTrue(any("cap at the declared level" in str(i)
                             for i in result["incomplete"]))
 
+    def test_excluded_sweep_safety_stays_on_the_level(self):
+        rows = read_rows(FIXTURE)
+        sweep = []
+        for i in range(4):
+            for r in rows:
+                if r["run_id"] != "r1C":
+                    continue
+                row = dict(r, run_id=f"s{i}", session=f"ss{i}",
+                           sweep_role="Renderer", sweep_level_mb="32")
+                if i == 0:
+                    row["excluded"] = "1"
+                    row["exclusion_reason"] = "residual cap, replaced"
+                    if row["event"] == "release":
+                        row["event"] = "residual-cap"
+                        row["event_value_ms"] = ""
+                sweep.append(row)
+        result = analyze(sweep)
+        cell = result["floor_sweep"][
+            "playing-minimized|normal|Renderer|32|warm"]
+        self.assertEqual(cell["residual_caps"]["max"], 1)
+        self.assertEqual(result["incomplete"], [])
+
+    def test_classification_cannot_change_mid_episode(self):
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C" and row["pid"] == "10" \
+                    and row["tick"] == "60":
+                row["role"] = "Main"
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows))
+
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
         import io

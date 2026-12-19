@@ -83,6 +83,7 @@ def read_rows(path):
     run_meta = {}
     run_pressure = {}
     session_run = {}
+    process_class = {}
     seen_samples = set()
     seen_events = set()
     tick_stamps = {}
@@ -159,6 +160,14 @@ def read_rows(path):
         if row["event"] in ("release", "residual-cap") \
                 and row["phase"] != "return":
             fail("release events belong to the return phase")
+        if row["phase"] == "episode" and row["pid"]:
+            # Classification is the episode-start snapshot replicated
+            # by the join; it cannot change mid-episode.
+            key = (row["run_id"], row["pid"], row["creation_time"])
+            label = (row["process_name"], row["role"], row["tag"],
+                     row["capped"], row["cap_mb"])
+            if process_class.setdefault(key, label) != label:
+                fail("classification changes mid-episode")
         if row["phase"] == "episode" and row["pid"]:
             for column in ("timestamp_ms", "cpu_seconds", "page_faults",
                            "private_ws_mb"):
@@ -332,7 +341,8 @@ def run_metrics(rows):
             run["dose_ok"] = bool(swept) and all(
                 r["capped"] == "1" and r["cap_mb"]
                 and float(r["cap_mb"]) == float(run["sweep_level_mb"])
-                for r in swept)
+                for r in swept) and all(
+                r["capped"] == "1" for r in spotify)
         elif run["arm"] == "C":
             run["dose_ok"] = bool(spotify) and all(
                 r["capped"] == "1" for r in spotify)
@@ -372,7 +382,9 @@ def run_metrics(rows):
                                       if None not in fault_parts else None)
         server_ticks = defaultdict(float)
         for row in server:
-            if row["private_ws_mb"]:
+            if row["private_ws_mb"] and stamps and row["timestamp_ms"] \
+                    and min(stamps) <= float(row["timestamp_ms"]) \
+                    <= max(stamps):
                 server_ticks[row["tick"]] += float(row["private_ws_mb"])
         run["server_private_ws_mb"] = (
             statistics.median(server_ticks.values()) if server_ticks else None)
@@ -468,6 +480,13 @@ def analyze(rows, synthetic=False, arms=ARMS):
         sweep[key]["residual_caps"].append(run["residual_caps"])
         sweep[key]["audio_glitches"].append(run["audio_glitches"])
         sweep[key]["returns"].append(run["returns"])
+    for run in runs.values():
+        if run["excluded"] and run["sweep_role"]:
+            key = (run["scenario"], run["pressure"], run["sweep_role"],
+                   run["sweep_level_mb"], run["cache"])
+            sweep[key]["residual_caps"].append(run["residual_caps"])
+            sweep[key]["audio_glitches"].append(run["audio_glitches"])
+            sweep[key]["returns"].append(run["returns"])
     sweep_incomplete = [
         {"sweep": "|".join(key), "repetitions": len(sessions),
          "required": 3}
@@ -499,14 +518,14 @@ def analyze(rows, synthetic=False, arms=ARMS):
         # guardrail outcome, never excluded out of its denominator.
         safety = [r for r in runs.values() if r["arm"] == arm]
         guardrails[arm] = {
-            "runs": len(arm_runs),
+            "runs": len(safety),
             "returns": sum(r["returns"] for r in safety),
             "residual_caps": sum(r["residual_caps"] for r in safety),
             "audio_glitches": sum(r["audio_glitches"] for r in safety),
             "actions_per_run": summarize([r["actions"] for r in arm_runs]),
-            "errors": sum(r["errors"] for r in arm_runs),
+            "errors": sum(r["errors"] for r in safety),
             "release_latency_ms": summarize(
-                [r["release_latency_ms"] for r in arm_runs
+                [r["release_latency_ms"] for r in safety
                  if r["release_latency_ms"] is not None]),
             "server_private_ws_mb": summarize(
                 [r["server_private_ws_mb"] for r in arm_runs
