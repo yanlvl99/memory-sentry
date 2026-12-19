@@ -238,7 +238,7 @@ const pt: Strings = {
   optimizeWhen: "Otimizar quando",
   whenBackground: "Fora de foco",
   whenMinimized: "Minimizado",
-  whenHidden: "Bandeja do sistema",
+  whenHidden: "Bandeja",
   delay: "Atraso",
   delayDesc: "Tempo em segundo plano antes dos limites.",
   refresh: "Atualização",

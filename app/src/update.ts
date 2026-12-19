@@ -77,8 +77,7 @@ function noteLines(body: string): string[] {
         .replace(/[*_`]/g, "")
         .trim(),
     )
-    .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line))
-    .slice(0, 6);
+    .filter((line) => line.length > 0 && !/^(full changelog|what changed|what's new)/i.test(line));
 }
 
 export function isPrerelease(version: string): boolean {

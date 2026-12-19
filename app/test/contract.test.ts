@@ -189,6 +189,16 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
     "arm64",
   );
   assert.match(arm?.downloadUrl ?? "", /app-arm64\.msi$/);
+  const long = decodeRelease(
+    {
+      tag_name: "v1.0.0",
+      body: Array.from({ length: 18 }, (_, i) => `- Change ${i + 1}`).join("\n"),
+      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
+      assets: [],
+    },
+    "0.9.0",
+  );
+  assert.equal(long?.notes.length, 18);
   assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0"), null);
 });
 
