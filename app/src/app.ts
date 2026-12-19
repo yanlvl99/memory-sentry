@@ -1479,7 +1479,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number; target: EventTarget | null }) => {
       // Right-click inside an editor keeps the native menu (paste etc.).
-      if (event.target instanceof Element && event.target.closest("input, button")) return;
+      if (event.target instanceof Element && event.target.closest("input")) return;
       event.preventDefault();
       if (!target && props.status.legacyServer) return;
       props.onMenu(event.clientX, event.clientY, target);
