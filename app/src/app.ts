@@ -16,22 +16,23 @@ import {
 import { ApiError, type Config, type Role, type Status, type Target } from "./contract";
 import { fmt, locale, localizeEvent, roleLabel, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement } from "./react";
+import { fetchLatestUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
+type Screen = "overview" | "settings" | "diagnostics" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
-// Neutral lightness scale, not a rainbow: adjacent segments differ in
-// lightness, the text label carries the meaning, and the only saturated
-// colour on the page is the system accent.
+// Categorical process colours, as in a task manager: the bar and the role
+// dots share them, so a segment is identifiable without a legend.
 const ROLE_COLORS: Record<Role, string> = {
-  Main: "#c8cec9",
-  Audio: "#aeb6b0",
-  Renderer: "#98a19b",
-  GPU: "#7f8882",
-  Utility: "#68716b",
-  Helper: "#525a55",
-  Crashpad: "#3f4541",
+  Main: "#1ed760",
+  Audio: "#159a8c",
+  Renderer: "#4a7fc9",
+  GPU: "#8b6fc7",
+  Utility: "#c79a4b",
+  Helper: "#c65d6e",
+  Crashpad: "#8a8f98",
 };
 
 function formatMB(value: number | null): string {
@@ -116,6 +117,11 @@ export function App(): ReactElement {
   const [expandedRole, setExpandedRole] = useState<Role | null>(null);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [screen, setScreen] = useState<Screen>("overview");
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState("");
+  const updateShown = useRef(false);
   const [debug, setDebug] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("mss.debugMode") === "1";
@@ -212,6 +218,41 @@ export function App(): ReactElement {
     },
     [],
   );
+
+  async function checkUpdate(manual: boolean): Promise<void> {
+    if (!status || checkingUpdate) return;
+    setCheckingUpdate(true);
+    if (manual) setUpdateMessage("");
+    try {
+      const found = await fetchLatestUpdate(status.helper.version);
+      setUpdate(found);
+      if (found) {
+        let dismissed = "";
+        try {
+          dismissed = window.localStorage.getItem("mss.dismissedUpdate") ?? "";
+        } catch {
+          dismissed = "";
+        }
+        if (!updateShown.current && dismissed !== found.version) {
+          updateShown.current = true;
+          setScreen("update");
+        }
+      } else if (manual) {
+        setUpdateMessage(fmt(t.upToDate, { version: status.helper.version }));
+      }
+    } catch {
+      if (manual) setUpdateMessage(t.updateCheckFailed);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  const installedVersion = status?.helper.version;
+  useEffect(() => {
+    if (installedVersion) void checkUpdate(false);
+    // Once per installed version; manual checks live in Diagnostics.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installedVersion]);
 
   async function persist(next: Config): Promise<boolean> {
     if (!status) return false;
@@ -334,6 +375,10 @@ export function App(): ReactElement {
 
   const header = h(Header, {
     connection,
+    version: status?.helper.version ?? "",
+    screen,
+    updateAvailable: update !== null,
+    onScreen: setScreen,
     onCopyDiagnostic: () => {
       copyText(redactedDiagnostic(status, errorDetail));
       setNotice(t.diagnosticCopied);
@@ -346,7 +391,6 @@ export function App(): ReactElement {
       { className: "mss-page" },
       header,
       h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail }),
-      h(Footer, null),
     );
   }
   if (connection === "missing") {
@@ -362,7 +406,6 @@ export function App(): ReactElement {
           setReloadNonce((n) => n + 1);
         },
       }),
-      h(Footer, null),
     );
   }
   if (!status || !config) {
@@ -376,7 +419,6 @@ export function App(): ReactElement {
         h("span", { className: "mss-spinner", "aria-hidden": "true" }),
         t.loading,
       ),
-      h(Footer, null),
     );
   }
 
@@ -406,6 +448,37 @@ export function App(): ReactElement {
           `${t.incompatibleTitle}. ${t.incompatibleBody}`,
         )
       : null,
+    update && screen !== "update"
+      ? h(
+          "div",
+          { className: "mss-update-bar", role: "status" },
+          h("span", { className: "mss-update-dot", "aria-hidden": "true" }),
+          h("span", null, fmt(t.updateTitle, { version: update.version })),
+          h(
+            "button",
+            { type: "button", className: "mss-link-btn", onClick: () => setScreen("update") },
+            t.viewRelease,
+          ),
+        )
+      : null,
+    screen === "update" && update
+      ? h(UpdateScreen, {
+          update,
+          current: status.helper.version,
+          onLater: () => {
+            try {
+              window.localStorage.setItem("mss.dismissedUpdate", update.version);
+            } catch {
+              // Dismissing is best-effort; the banner stays reachable.
+            }
+            setScreen("overview");
+          },
+        })
+      : null,
+    screen === "overview"
+      ? h(
+          Fragment,
+          null,
     h(
       "section",
       { className: "mss-summary", "aria-labelledby": "mss-total-label" },
@@ -421,12 +494,7 @@ export function App(): ReactElement {
         h(
           "div",
           { className: "mss-summary-meta" },
-          `${fmt(t.processes, { count: targets.length })} · ${fmt(t.withLimit, { count: cappedCount })} · ${windowLabel(status.spotify.windowState)} · ${t.server} ${status.helper.version}`,
-        ),
-        h(
-          "div",
-          { className: "mss-summary-note" },
-          status.memory.privateWorkingSet ? t.privateNote : t.sharedNote,
+          `${fmt(t.processes, { count: targets.length })} · ${fmt(t.withLimit, { count: cappedCount })} · ${windowLabel(status.spotify.windowState)}`,
         ),
       ),
       h(
@@ -473,7 +541,6 @@ export function App(): ReactElement {
             "div",
             { className: "mss-composition-head" },
             h("strong", null, t.composition),
-            h("span", null, t.compositionHint),
           ),
           h(
             "div",
@@ -561,6 +628,12 @@ export function App(): ReactElement {
           message.text,
         )
       : null,
+          )
+      : null,
+    screen === "settings"
+      ? h(
+          Fragment,
+          null,
     h(Settings, {
       config,
       saving,
@@ -572,15 +645,34 @@ export function App(): ReactElement {
     settingsError
       ? h("div", { className: "mss-banner mss-banner-error", role: "alert" }, settingsError)
       : null,
-    h(Diagnostics, { status, debug, onDebug: applyDebug }),
-    h(
+          h(
       "details",
-      { className: "mss-fineprint" },
+      { className: "mss-fineprint", open: true },
       h("summary", null, t.safetySummary),
       h("p", null, t.intro),
       h("p", null, t.safety),
     ),
-    h(Footer, null),
+          )
+      : null,
+    screen === "diagnostics"
+      ? h(
+          Fragment,
+          null,
+          h(Diagnostics, { status, debug, onDebug: applyDebug }),
+          h(About, {
+            version: status.helper.version,
+            update,
+            checking: checkingUpdate,
+            message: updateMessage,
+            onCheck: () => void checkUpdate(true),
+            onOpenUpdate: () => setScreen("update"),
+            onCopyDiagnostic: () => {
+              copyText(redactedDiagnostic(status, errorDetail));
+              setNotice(t.diagnosticCopied);
+            },
+          }),
+        )
+      : null,
     warning
       ? h(WarningDialog, {
           warning,
@@ -604,7 +696,86 @@ export function App(): ReactElement {
   );
 }
 
-function Header(props: { connection: Connection; onCopyDiagnostic: () => void }): ReactElement {
+function Icon(props: { path: string; size?: number }): ReactElement {
+  const size = props.size ?? 16;
+  return h(
+    "svg",
+    {
+      className: "mss-icon",
+      width: size,
+      height: size,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 1.8,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true",
+      focusable: "false",
+    },
+    h("path", { d: props.path }),
+  );
+}
+
+// Official Octicons mark-github path (MIT), drawn at 20px in a 32px target.
+function GitHubIcon(): ReactElement {
+  return h(
+    "svg",
+    {
+      className: "mss-icon",
+      width: 20,
+      height: 20,
+      viewBox: "0 0 24 24",
+      fill: "currentColor",
+      "aria-hidden": "true",
+      focusable: "false",
+    },
+    h("path", {
+      d: "M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11",
+    }),
+  );
+}
+
+// The product mark is its own composition bar: four process segments in a
+// rounded square, the same shape the Overview bar uses at full width.
+function BrandMark(): ReactElement {
+  const segments: [number, number, string][] = [
+    [3, 7, ROLE_COLORS.Main],
+    [11, 5, ROLE_COLORS.Renderer],
+    [17, 3, ROLE_COLORS.Audio],
+    [21, 1.5, ROLE_COLORS.Utility],
+  ];
+  return h(
+    "svg",
+    {
+      className: "mss-brand-mark",
+      width: 32,
+      height: 32,
+      viewBox: "0 0 26 26",
+      "aria-hidden": "true",
+      focusable: "false",
+    },
+    h("rect", { x: 0.5, y: 0.5, width: 25, height: 25, rx: 6, className: "mss-brand-bg" }),
+    segments.map(([x, width, fill]) =>
+      h("rect", { key: x, x, y: 9, width, height: 8, rx: 1.5, fill }),
+    ),
+  );
+}
+
+const NAV: { screen: Screen; label: () => string; icon: string }[] = [
+  { screen: "overview", label: () => t.navOverview, icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
+  { screen: "settings", label: () => t.navSettings, icon: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6" },
+  { screen: "diagnostics", label: () => t.navDiagnostics, icon: "M3 12h4l2.5-6 4 12L16 12h5" },
+];
+
+function Header(props: {
+  connection: Connection;
+  version: string;
+  screen: Screen;
+  updateAvailable: boolean;
+  onScreen: (screen: Screen) => void;
+  onCopyDiagnostic: () => void;
+}): ReactElement {
   const label =
     props.connection === "online"
       ? t.connected
@@ -616,46 +787,229 @@ function Header(props: { connection: Connection; onCopyDiagnostic: () => void })
   const tone =
     props.connection === "online" ? "on" : props.connection === "missing" || props.connection === "incompatible" ? "error" : "warn";
   return h(
-    "header",
-    { className: "mss-header" },
+    Fragment,
+    null,
     h(
-      "div",
-      { className: "mss-brand" },
-      h("h1", { className: "mss-title" }, t.title),
-      h("div", { className: "mss-subtitle" }, t.subtitle),
+      "header",
+      { className: "mss-header" },
+      h(
+        "div",
+        { className: "mss-brand" },
+        h(BrandMark, null),
+        h(
+          "div",
+          null,
+          h("h1", { className: "mss-title" }, t.title),
+          props.version
+            ? h("div", { className: "mss-subtitle mss-num" }, `v${props.version}`)
+            : null,
+        ),
+      ),
+      h(
+        "div",
+        { className: "mss-header-actions" },
+        h(
+          "span",
+          { className: `mss-status mss-status-${tone}`, role: "status" },
+          h("span", { className: "mss-dot", "aria-hidden": "true" }),
+          label,
+        ),
+        h(
+          "button",
+          { type: "button", className: "mss-link-btn", onClick: props.onCopyDiagnostic },
+          t.copyDiagnostic,
+        ),
+        h(
+          "a",
+          {
+            className: "mss-icon-btn",
+            href: ISSUES_URL,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            title: `${t.contact} · ${t.issues}`,
+            "aria-label": `${t.contact}: ${t.issues}`,
+          },
+          h(GitHubIcon, null),
+        ),
+      ),
     ),
     h(
-      "div",
-      { className: "mss-header-actions" },
-      h(
-        "span",
-        { className: `mss-status mss-status-${tone}`, role: "status" },
-        h("span", { className: "mss-dot", "aria-hidden": "true" }),
-        label,
-      ),
-      h(
-        "button",
-        { type: "button", className: "mss-link-btn", onClick: props.onCopyDiagnostic },
-        t.copyDiagnostic,
-      ),
-      h(
-        "a",
-        {
-          className: "mss-link-btn",
-          href: ISSUES_URL,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": `${t.contact}: ${t.issues}`,
-        },
-        t.contact,
+      "nav",
+      { className: "mss-nav", role: "tablist", "aria-label": t.title },
+      [
+        ...NAV,
+        ...(props.updateAvailable
+          ? [{ screen: "update" as Screen, label: () => t.updateAvailable, icon: "M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" }]
+          : []),
+      ].map((item) =>
+        h(
+          "button",
+          {
+            type: "button",
+            key: item.screen,
+            role: "tab",
+            "aria-selected": props.screen === item.screen,
+            className: `mss-tab${props.screen === item.screen ? " mss-tab-on" : ""}`,
+            onClick: () => props.onScreen(item.screen),
+          },
+          h(Icon, { path: item.icon }),
+          item.label(),
+          item.screen === "diagnostics" && props.updateAvailable
+            ? h("span", { className: "mss-tab-dot", "aria-label": t.updateAvailable })
+            : null,
+        ),
       ),
     ),
   );
 }
 
-function Footer(): ReactElement {
-  // Contact lives in the header, always visible; not repeated here.
-  return h("footer", { className: "mss-footer" }, h("span", null, t.footer));
+function UpdateScreen(props: {
+  update: UpdateInfo;
+  current: string;
+  onLater: () => void;
+}): ReactElement {
+  const { update } = props;
+  const published = update.publishedAt
+    ? new Date(update.publishedAt).toLocaleDateString(locale)
+    : "";
+  return h(
+    "section",
+    { className: "mss-update", "aria-labelledby": "mss-update-title" },
+    h(
+      "div",
+      { className: "mss-update-head" },
+      h(BrandMark, null),
+      h(
+        "div",
+        null,
+        h(
+          "h2",
+          { id: "mss-update-title", className: "mss-h2" },
+          fmt(t.updateTitle, { version: update.version }),
+        ),
+        h(
+          "div",
+          { className: "mss-hint mss-num" },
+          fmt(t.updateBody, { current: props.current }),
+        ),
+        published ? h("div", { className: "mss-hint mss-num" }, published) : null,
+      ),
+    ),
+    update.notes.length
+      ? h(
+          Fragment,
+          null,
+          h("h3", { className: "mss-h3" }, t.updateNotes),
+          h(
+            "ul",
+            { className: "mss-update-notes" },
+            update.notes.map((note) => h("li", { key: note }, note)),
+          ),
+        )
+      : null,
+    h(
+      "div",
+      { className: "mss-actions" },
+      h(
+        "a",
+        {
+          className: "mss-btn mss-btn-primary",
+          href: update.downloadUrl,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        t.downloadUpdate,
+      ),
+      h(
+        "a",
+        {
+          className: "mss-btn",
+          href: update.url,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        h(GitHubIcon, null),
+        t.viewRelease,
+      ),
+      h("button", { type: "button", className: "mss-btn", onClick: props.onLater }, t.updateLater),
+    ),
+  );
+}
+
+function About(props: {
+  version: string;
+  update: UpdateInfo | null;
+  checking: boolean;
+  message: string;
+  onCheck: () => void;
+  onOpenUpdate: () => void;
+  onCopyDiagnostic: () => void;
+}): ReactElement {
+  const row = (label: string, value: ReactElement | string): ReactElement =>
+    h(
+      "div",
+      { className: "mss-about-row" },
+      h("span", { className: "mss-muted" }, label),
+      typeof value === "string" ? h("span", { className: "mss-num" }, value) : value,
+    );
+  return h(
+    "section",
+    { className: "mss-section", "aria-labelledby": "mss-about-title" },
+    h("h2", { id: "mss-about-title", className: "mss-h3 mss-about-title" }, t.about),
+    h(
+      "div",
+      { className: "mss-about" },
+      row(t.currentVersion, `v${props.version}`),
+      row(
+        t.latestVersion,
+        props.update
+          ? h(
+              "button",
+              { type: "button", className: "mss-link-btn mss-num", onClick: props.onOpenUpdate },
+              `v${props.update.version} · ${t.updateAvailable}`,
+            )
+          : h(
+              "button",
+              {
+                type: "button",
+                className: "mss-link-btn",
+                disabled: props.checking,
+                onClick: props.onCheck,
+              },
+              props.checking ? t.checkingUpdates : t.checkUpdates,
+            ),
+      ),
+      row(
+        t.github,
+        h(
+          "a",
+          {
+            className: "mss-about-link",
+            href: "https://github.com/yanlvl99/memory-sentry",
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          h(GitHubIcon, null),
+          "yanlvl99/memory-sentry",
+        ),
+      ),
+      row(
+        t.contact,
+        h(
+          "a",
+          {
+            className: "mss-about-link",
+            href: ISSUES_URL,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          h(GitHubIcon, null),
+          t.issues,
+        ),
+      ),
+    ),
+    props.message ? h("div", { className: "mss-banner", role: "status" }, props.message) : null,
+  );
 }
 
 function NoticePanel(props: { title: string; body: string; detail: string }): ReactElement {
@@ -1083,7 +1437,6 @@ function Diagnostics(props: {
         "div",
         null,
         h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
-        h("div", { className: "mss-hint" }, t.debugDesc),
       ),
       h(
         "div",
@@ -1119,7 +1472,6 @@ function Diagnostics(props: {
               t.pageFaultRate,
               telemetry.pageFaultsPerSecond?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—",
             ),
-            field(t.manualRange, `${status.config.policy.minMB}–${status.config.policy.maxMB} MB`),
             field(
               t.restoreDuration,
               telemetry.lastRestoreDurationMs === null
@@ -1128,15 +1480,12 @@ function Diagnostics(props: {
             ),
             field(t.restored, String(telemetry.lastRestoreRestored)),
             field(t.restoreFailures, String(telemetry.lastRestoreFailures)),
-            field(t.sampleInterval, telemetry.sampleIntervalMs === null ? "—" : `${telemetry.sampleIntervalMs} ms`),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(
             "div",
             { className: "mss-fields" },
-            field(t.server, `${t.server} ${status.helper.version}`),
             field(t.started, time(status.helper.startedAt)),
-            field(t.rootPid, status.spotify.rootPid === null ? "—" : String(status.spotify.rootPid)),
             field(t.windowState, windowLabel(status.spotify.windowState)),
             field(t.hiddenFor, `${status.spotify.hiddenSeconds} s`),
             field(
@@ -1278,7 +1627,6 @@ function Diagnostics(props: {
               t.copyEvents,
             ),
           ),
-          h("div", { className: "mss-hint" }, t.debugPrivacy),
         )
       : null,
   );

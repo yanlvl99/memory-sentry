@@ -45,7 +45,9 @@
   white-space: nowrap;
 }
 
-/* Header: name, connection state, and contact — always visible. */
+/* Header: product mark, connection state, GitHub contact — always visible.
+   Navigation is underlined tabs inside the page (Marketplace/Primer pattern),
+   never portalised into Spotify's topbar. */
 .mss-header {
   display: flex;
   flex-wrap: wrap;
@@ -53,8 +55,103 @@
   justify-content: space-between;
   gap: 8px 16px;
   padding: 24px 0 16px;
+}
+.mss-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mss-brand-mark { flex: none; }
+.mss-brand-bg { fill: color-mix(in srgb, var(--spice-text, #ffffff) 8%, transparent); }
+.mss-icon { flex: none; }
+.mss-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--mss-muted);
+  text-decoration: none;
+}
+.mss-icon-btn:hover {
+  color: var(--spice-text, #ffffff);
+  background: color-mix(in srgb, var(--spice-text, #ffffff) 10%, transparent);
+}
+.mss-nav {
+  display: flex;
+  gap: 8px;
   border-bottom: 1px solid var(--mss-border);
 }
+.mss-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--mss-muted);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.mss-tab:hover { color: var(--spice-text, #ffffff); }
+.mss-tab-on {
+  color: var(--spice-text, #ffffff);
+  font-weight: 700;
+  border-bottom-color: var(--spice-text, #ffffff);
+}
+.mss-tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mss-accent);
+  flex: none;
+}
+.mss-update-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin-top: 16px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mss-accent) 14%, transparent);
+  font-size: 14px;
+}
+.mss-update-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mss-accent);
+  flex: none;
+}
+.mss-update-bar .mss-link-btn { margin-left: auto; }
+.mss-update { max-width: 640px; padding: 32px 0 8px; }
+.mss-update-head { display: flex; gap: 16px; align-items: flex-start; }
+.mss-update-head .mss-brand-mark { width: 48px; height: 48px; }
+.mss-update-notes { margin: 0; padding-left: 20px; line-height: 24px; }
+.mss-update .mss-actions { margin-top: 24px; }
+.mss-about { margin-top: 8px; }
+.mss-about-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-top: 1px solid var(--mss-border);
+}
+.mss-about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.mss-about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mss-about-link .mss-icon { width: 16px; height: 16px; }
+.mss-btn .mss-icon { width: 16px; height: 16px; margin-right: 8px; }
 .mss-title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em; }
 .mss-subtitle { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--mss-muted); }
 .mss-header-actions {
@@ -112,9 +209,9 @@
 }
 .mss-total {
   margin-top: 4px;
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 700;
-  line-height: 40px;
+  line-height: 36px;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -244,8 +341,8 @@
 /* Delimited panel; its inline padding matches the row inset above, so the
    child grid stays on the parent grid. */
 .mss-role-detail {
-  margin: 0 -8px 16px;
-  padding: 16px 8px;
+  margin: 0 0 16px;
+  padding: 16px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--spice-text, #ffffff) 3%, transparent);
 }
@@ -354,13 +451,13 @@
 /* Fixed end/value columns so both slider tracks start and end aligned. */
 .mss-slider {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 64px 80px;
+  grid-template-columns: minmax(0, 1fr) 64px 80px;
   align-items: center;
   gap: 8px;
   max-width: none;
 }
 .mss-slider-end { font-size: 12px; color: var(--mss-muted); white-space: nowrap; }
-.mss-slider-end:first-child { text-align: right; }
+.mss-slider-end:first-child { display: none; }
 .mss-range {
   flex: 1 1 auto;
   min-width: 0;
@@ -511,21 +608,10 @@ background: var(--mss-accent);
 .mss-event-level-error { color: var(--mss-danger); }
 .mss-debug .mss-hint { margin-top: 12px; }
 
-/* Fineprint, footer, dialog. */
+/* Fineprint and dialog. */
 .mss-fineprint { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--mss-border); font-size: 13px; color: var(--mss-muted); }
 .mss-fineprint summary { min-height: 32px; padding: 4px 0; font-weight: 600; color: inherit; cursor: pointer; }
 .mss-fineprint p { margin: 8px 0 0; max-width: 80ch; line-height: 1.6; }
-.mss-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--mss-border);
-  font-size: 12px;
-  color: var(--mss-muted);
-}
-.mss-footer a { color: inherit; text-underline-offset: 3px; }
 .mss-backdrop {
   position: fixed;
   inset: 0;
@@ -577,3 +663,8 @@ background: var(--mss-accent);
 
 .mss-composition-head { display:flex; justify-content:space-between; gap:16px; margin-bottom:8px; font-size:12px; line-height:16px; color:var(--mss-muted); }
 .mss-composition-head strong { color:inherit; font-weight:600; }
+
+.mss-about-title { margin-top: 24px; }
+.mss-update-head { flex-direction: column; }
+
+.mss-role-detail .mss-limit-controls, .mss-role-detail .mss-process-head, .mss-role-detail .mss-process-row { margin-inline: -16px; padding-inline: 16px; }
