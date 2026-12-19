@@ -255,13 +255,18 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
         let id = episode::ProcessId { pid: process.info.id.pid, creation_time: process.info.id.creation_time };
         let Some(metrics) = process.metrics else {
             if let Some(sample) = state.samples.get_mut(&id) {
-                sample.derived = Derived::default();
+                sample.cpu_percent = None;
+                sample.page_faults_delta = None;
+                sample.page_faults_per_sec = None;
             }
             continue;
         };
         let previous = state.samples.get(&id).copied();
         let elapsed = previous.map(|sample| now.saturating_sub(sample.at_ms));
-        let derived = Derived {
+        let sample = Sample {
+            cpu_ms: metrics.cpu_time_ms as u64,
+            faults: metrics.page_fault_count,
+            at_ms: now,
             cpu_percent: previous
                 .zip(elapsed)
                 .and_then(|(sample, elapsed)| {
@@ -275,21 +280,13 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
             }),
         };
         if inspect {
-            if let Some(delta) = derived.page_faults_delta {
+            if let Some(delta) = sample.page_faults_delta {
                 fault_delta = fault_delta.saturating_add(delta);
-                fault_rate += derived.page_faults_per_sec.unwrap_or_default();
+                fault_rate += sample.page_faults_per_sec.unwrap_or_default();
                 measured += 1;
             }
         }
-        state.samples.insert(
-            id,
-            Sample {
-                cpu_ms: metrics.cpu_time_ms as u64,
-                faults: metrics.page_fault_count,
-                at_ms: now,
-                derived,
-            },
-        );
+        state.samples.insert(id, sample);
     }
     if let Some(interval_ms) = interval.filter(|_| measured > 0) {
         state.telemetry.page_fault_delta = Some(fault_delta);

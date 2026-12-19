@@ -132,11 +132,6 @@ pub(crate) struct Sample {
     cpu_ms: u64,
     faults: u64,
     at_ms: u64,
-    derived: Derived,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Derived {
     cpu_percent: Option<f64>,
     page_faults_delta: Option<u64>,
     page_faults_per_sec: Option<f64>,
@@ -1132,8 +1127,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         };
         accept_snapshot(&mut state, vec![row(0.0, 100)], 10_000);
         accept_snapshot(&mut state, vec![row(1_000.0, 130)], 12_000);
-        let derived = state.samples[&episode::ProcessId { pid: 10, creation_time: 5 }].derived;
-        assert_eq!((derived.cpu_percent, derived.page_faults_delta, derived.page_faults_per_sec), (Some(50.0), Some(30), Some(15.0)));
+        let sample = state.samples[&episode::ProcessId { pid: 10, creation_time: 5 }];
+        assert_eq!((sample.cpu_percent, sample.page_faults_delta, sample.page_faults_per_sec), (Some(50.0), Some(30), Some(15.0)));
         let payload = status_payload(&state);
         assert!(payload.contains("\"pageFaultsPerSec\":15.000"), "{payload}");
         assert!(!payload.contains("demandP95MB") && !payload.contains("adaptive"), "{payload}");
