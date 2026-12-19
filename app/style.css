@@ -117,6 +117,12 @@
 .mss-nav-more {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
+.mss-nav-more-left {
+  mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+.mss-nav-more.mss-nav-more-left {
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
 .mss-tab {
   display: inline-flex;
   flex: none;
