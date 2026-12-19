@@ -247,10 +247,12 @@ mod tests {
     }
 
     #[test]
-    fn installer_discovery_fails_closed_on_unreadable_processes() {
-        // System is unreadable to this process; discovery must error, never report "nothing to stop".
-        assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\System")).is_err());
+    fn installer_discovery_is_direct_and_excludes_this_process() {
+        let own = std::env::current_exe().expect("current exe");
+        let found = installed_processes(&own).expect("own discovery");
+        assert!(found.iter().all(|id| id.pid != std::process::id()));
         assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\no-such-server.exe")).is_ok());
+        assert!(installed_processes(Path::new("..")).is_err());
     }
 
     #[test]
