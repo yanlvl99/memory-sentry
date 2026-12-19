@@ -223,8 +223,6 @@
 .mss-chip:focus-visible { outline: 2px solid var(--spice-text, #fff); outline-offset: 2px; }
 .mss-chip:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.mss-select { padding: 5px 8px; border: 1px solid var(--mss-border); border-radius: 6px; background: rgba(0, 0, 0, 0.25); color: var(--spice-text, #f5f5f5); font-size: 12.5px; }
-.mss-select:disabled { opacity: 0.55; }
 
 /* Numeric sliders (delay, refresh rate): a continuous range is more practical than a dropdown, and
    the live value readout keeps the exact number legible. The native range keeps arrow-key control.
@@ -321,15 +319,6 @@
 .mss-diag-detail-item > span { font-size: 10.5px; color: var(--mss-dim); text-transform: uppercase; letter-spacing: 0.03em; }
 .mss-diag-detail-item > div { font-size: 12px; font-variant-numeric: tabular-nums; }
 .mss-diag-trunc { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-/* Learned usage badge (local-only telemetry). A quiet pill coloured by how busy this identity
-   usually is, so a frequently-used process reads as protected and a rare one as reclaim-soon.
-   'Learning' (no score yet) is a dashed placeholder. Mirrors the .mss-event-level language. */
-.mss-learned { display: inline-block; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--mss-border); color: var(--mss-muted); white-space: nowrap; }
-.mss-learned-none { border-style: dashed; color: var(--mss-dim); }
-.mss-learned-active { color: var(--spice-button, #1ed760); border-color: color-mix(in srgb, var(--spice-button, #1ed760) 45%, transparent); }
-.mss-learned-working-set { color: #6cb6ff; border-color: rgba(108, 182, 255, 0.45); }
-.mss-learned-frequent { color: var(--mss-muted); }
-.mss-learned-rare { color: #d6a03d; border-color: rgba(214, 160, 61, 0.4); }
 .mss-event-level { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--mss-border); margin-right: 6px; }
 .mss-event-level-info { color: var(--mss-muted); }
 .mss-event-level-warn { color: #d6a03d; border-color: rgba(214, 160, 61, 0.4); }

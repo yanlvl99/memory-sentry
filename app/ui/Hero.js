@@ -12,7 +12,7 @@ function Hero(props) {
   } = props;
 
   const modeDisabled = saving || !helperRunning || typeof status?.config?.enabled !== 'boolean';
-  const isCustom = config.enabled;
+  const isEnabled = config.enabled;
   const isDisabled = !config.enabled;
 
   // A renderer sub-label is a live disambiguator only: the Chromium id is a per-session counter
@@ -27,7 +27,7 @@ function Hero(props) {
   else {
     const mb = dispMB(hovered);
     const pct = totalMB > 0 ? Math.round((mb / totalMB) * 100) : 0;
-    const ceiling = MSSCeilingMB(hovered, Number(hovered.defaultLimitMB || 36));
+    const ceiling = MSSCeilingMB(hovered, hovered.defaultCapMB);
     const stateLabel = MSSProcessTag(hovered);
     const parts = [MSSRoleLabel(hovered.role), String(hovered.pid), `${MSSFormatMB(mb)} MB`, tx('pctOfTotal', { value: pct }), stateLabel];
     if (hovered.subLabel && subFor(hovered)) parts.splice(1, 0, subFor(hovered));
@@ -54,7 +54,7 @@ function Hero(props) {
         )
       ),
       h('div', { className: 'mss-seg mss-seg-mode', role: 'group', 'aria-label': tx('modeLabel') },
-        h(MSSSegButton, { label: tx('segCustom'), iconName: 'custom', active: isCustom, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('custom'); } }),
+        h(MSSSegButton, { label: tx('segAuto'), iconName: 'auto', active: isEnabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('enabled'); } }),
         h(MSSSegButton, { label: tx('segDisabled'), iconName: 'disabled', active: isDisabled, disabled: modeDisabled, iconOnly: true, onClick: () => { void setMode('disabled'); } })
       )
     ),

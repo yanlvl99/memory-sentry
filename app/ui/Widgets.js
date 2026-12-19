@@ -91,18 +91,6 @@ function MSSSettingRow(props) {
     h('div', Object.assign({ className: 'mss-setting-control' }, controlProps), children)
   );
 }
-// A reusable, themed dropdown. Centralizing the native <select> keeps the disabled/value/onChange
-// plumbing identical everywhere and gives screen readers a label. options is [{ value, label }].
-function MSSSelect(props) {
-  const { label, value, options, disabled, onChange } = props;
-  return h('select', {
-    className: 'mss-select',
-    'aria-label': label,
-    disabled: Boolean(disabled),
-    value: String(value),
-    onChange: event => onChange(event.target.value)
-  }, (options || []).map(o => h('option', { key: String(o.value), value: String(o.value) }, o.label)));
-}
 // A single segmented-control button used by the hero's mode picker. Icons are supplied by
 // MSSIcon so hover/selection styling stays purely in CSS. In iconOnly mode (the default for
 // the compact header picker) the label moves into the tooltip + aria-label so the segment

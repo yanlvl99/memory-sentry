@@ -96,7 +96,7 @@ function MSSApp() {
     setManualMessage(null);
     const nextConfig = mode === 'disabled'
       ? { ...config, enabled: false }
-      : { ...config, enabled: true, autoOptimize: true, customMode: true };
+      : { ...config, enabled: true };
     const saved = await saveSettings(nextConfig);
     if (!saved) return;
     if (config.enabled !== nextConfig.enabled) showActivationToast(nextConfig.enabled);
@@ -378,12 +378,12 @@ function MSSApp() {
     setBusy(true);
     setManualMessage(null);
     try {
-      await MSSRequest('/api/action', { method: 'POST', body: { action: 'setManualCap', identity: process.identity, capMB } });
+      await MSSRequest('/api/action', { method: 'POST', body: { action: 'setManualCap', role: process.role, capMB } });
       const updatedStatus = await MSSRequest('/api/status');
       setStatus(updatedStatus);
       setManualInputs(previous => ({ ...previous, [MSSProcessKey(process)]: String(capMB) }));
-      const background = ['minimized', 'hidden', 'background-visible'].includes(updatedStatus.spotify?.windowState);
-      setManualMessage({ text: tx(background ? 'limitApplied' : 'limitSavedForBackground'), error: false });
+      const applied = (updatedStatus.memory?.targets || []).some(target => target.role === process.role && target.capped);
+      setManualMessage({ text: tx(applied ? 'limitApplied' : 'limitSavedForBackground'), error: false });
     } catch (err) {
       setManualMessage({ text: err?.message || tx('helperApiError'), error: true });
     } finally { setBusy(false); }
@@ -394,7 +394,7 @@ function MSSApp() {
       // Seed the pre-edit origin from SERVER truth, not the visible draft: manualInputs now carries
       // every keystroke, so an in-progress or abandoned draft must never become the origin the
       // warning modal restores or the pin action prefers.
-      manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultLimitMB));
+      manualInputOrigins.current.set(key, String(process.manualCapMB ?? process.defaultCapMB));
     }
     if (timers.has(key)) window.clearTimeout(timers.get(key));
     const input = String(value);
@@ -402,12 +402,12 @@ function MSSApp() {
     const timer = window.setTimeout(() => {
       timers.delete(key);
       const capMB = Number(input);
-      if (!Number.isInteger(capMB) || capMB < 8 || capMB > 512) {
+      if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
         const origin = manualInputOrigins.current.get(key);
         manualInputOrigins.current.delete(key);
         // Roll the draft back to the last applied truth so a rejected number never lingers as the
         // displayed value or the next session's origin.
-        setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultLimitMB) }));
+        setManualInputs(previous => ({ ...previous, [key]: String(origin ?? process.manualCapMB ?? process.defaultCapMB) }));
         setManualMessage({ text: tx('limitRange'), error: true });
         return;
       }
@@ -421,20 +421,18 @@ function MSSApp() {
     if (!countdownComplete) return;
     confirmedManualWarning.current = warning.readyAt;
     setManualWarning(null);
-    void applyManualLimit({ identity: warning.key, role: warning.role }, warning.capMB);
+    void applyManualLimit({ role: warning.role }, warning.capMB);
   }
   async function requestManualLimit(process, key, capMB, previousValue) {
-    const defaultMB = Number(process.defaultLimitMB);
+    const defaultMB = Number(process.defaultCapMB);
     setManualMessage(null);
-    if (!Number.isInteger(capMB) || capMB < 8 || capMB > 512) {
+    if (!Number.isInteger(capMB) || capMB < 4 || capMB > 64) {
       setManualMessage({ text: tx('limitRange'), error: true });
       return;
     }
     if (capMB === process.manualCapMB) return;
-    if (capMB === defaultMB) {
-      if (process.manualCapMB != null) await clearManualLimit(process, key);
-      return;
-    }
+    // No hidden exception at the role default: typing it saves an explicit
+    // manual limit; clearing is the Auto segment's job.
     if (capMB < defaultMB && window.localStorage.getItem('mss.skipLowLimit') !== '1') {
       const readyAt = performance.now() + 5000;
       setManualWarning({ key, pid: process.pid, creation: process.creation, role: process.role, capMB, defaultMB, previousValue: String(previousValue ?? process.manualCapMB ?? defaultMB), readyAt });
@@ -450,10 +448,10 @@ function MSSApp() {
       if (timer) window.clearTimeout(timer);
       manualApplyTimers.current.delete(key);
       manualInputOrigins.current.delete(key);
-      await MSSRequest('/api/action', { method: 'POST', body: { action: 'clearManualCap', identity: process.identity || key } });
+      await MSSRequest('/api/action', { method: 'POST', body: { action: 'clearManualCap', role: process.role } });
       const updatedStatus = await MSSRequest('/api/status');
       setStatus(updatedStatus);
-      setManualInputs(previous => ({ ...previous, [key]: String(process.defaultLimitMB) }));
+      setManualInputs(previous => ({ ...previous, [key]: String(process.defaultCapMB) }));
       setManualMessage({ text: tx('limitCleared'), error: false });
     } catch (err) {
       setManualMessage({ text: err?.message || tx('helperApiError'), error: true });
@@ -463,7 +461,7 @@ function MSSApp() {
   async function pinCurrentCeiling(process) {
     if (process.manualCapMB != null) return;
     const key = MSSProcessKey(process);
-    const capMB = Number(manualInputs[key] ?? process.limitMB ?? process.defaultLimitMB ?? 36);
+    const capMB = Number(manualInputs[key] ?? process.limitMB ?? process.defaultCapMB);
     await applyManualLimit(process, capMB);
   }
 
@@ -477,7 +475,7 @@ function MSSApp() {
   const totalMB = targets.reduce((sum, t) => sum + dispMB(t), 0);
   const sortedTargets = [...targets].sort((a, b) => String(a.role).localeCompare(String(b.role)) || dispMB(b) - dispMB(a));
   const events = Array.isArray(status?.recentEvents) ? status.recentEvents : [];
-  // Only Custom (enabled) and Disabled remain, so per-process caps are always editable when enabled.
+  // Only Enabled and Disabled remain, so per-role caps are always editable when enabled.
   const capsEditable = config.enabled === true;
   const serverLabel = MSSServerLabel(status?.helper);
   const cappedCount = targets.filter(target => target.capped).length;

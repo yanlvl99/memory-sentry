@@ -1,7 +1,6 @@
 // Settings card. Every row is a reusable MSSSettingRow (label | control, vertically centered) so the
 // card stays consistent and adding a setting is one call. Controls are shared widgets: MSSChip for
-// the multi-select triggers, MSSSlider for continuous numeric values, MSSSelect for enumerated modes.
-// The mode picker lives in the hero, not here.
+// the multi-select triggers and MSSSlider for continuous numeric values.
 function Settings(props) {
   const { config, saving, helperRunning, status, onField, onTrigger, activeTriggers } = props;
   const controlDisabled = saving || !helperRunning || !config.enabled;
@@ -45,15 +44,6 @@ function Settings(props) {
         disabled: controlDisabled,
         format: v => tx('refreshValue', { value: v }),
         onChange: v => onField('refreshIntervalMs', v)
-      })
-    ),
-    h(MSSSettingRow, { label: tx('releaseShort'), description: tx('releaseDesc') },
-      h(MSSSelect, {
-        label: tx('releaseShort'),
-        disabled: controlDisabled,
-        value: config.trimToCap !== false ? 'ceiling' : 'aggressive',
-        options: [{ value: 'ceiling', label: tx('releaseCeiling') }, { value: 'aggressive', label: tx('releaseAggressive') }],
-        onChange: v => onField('trimToCap', v === 'ceiling')
       })
     )
   );

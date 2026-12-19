@@ -27,7 +27,7 @@ function Diagnostics(props) {
   const [filter, setFilter] = R.useState('');
   const [severity, setSeverity] = R.useState('all');
   // Master-detail: the compact row keeps the glanceable memory picture; the forensic fields
-  // (identity, creation, pin, learned bucket, faults, error) open in an expandable detail row so
+  // (identity, creation, pin, faults, error) open in an expandable detail row so
   // the wide monospace values never push the table outside the card.
   const [expanded, setExpanded] = R.useState({});
   const toggleRow = (id) => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -42,11 +42,6 @@ function Diagnostics(props) {
     || String(t.subLabel || '').toLowerCase().includes(needle);
   const shownTargets = targets.filter(matches);
   const shownEvents = events.filter((e) => severity === 'all' || (e.level || 'info') === severity);
-  // Learned cross-session usage badge (local-only telemetry). Shows the App-Standby-style bucket the
-  // server derived from this identity's busy EWMA; 'Learning' until a score has been persisted.
-  const learnedBadge = (t) => (t.usageBucket
-    ? h('span', { className: `mss-learned mss-learned-${t.usageBucket}`, title: `${tx('learnedProfile')} · ${tx(`bucket_${t.usageBucket}`)} · ${t.usageScore}%` }, tx(`bucket_${t.usageBucket}`))
-    : h('span', { className: 'mss-learned mss-learned-none', title: tx('learnedHint') }, tx('learnedNone')));
   // Long monospace values (identity/creation) are truncated on screen with the full text in the tooltip.
   const truncMono = (v) => (v ? h('span', { className: 'mss-mono mss-diag-trunc', title: String(v) }, String(v)) : '—');
   const detailField = (label, value) => h('div', { className: 'mss-diag-detail-item' }, h('span', null, label), h('div', null, value));
@@ -55,7 +50,6 @@ function Diagnostics(props) {
     MSSDebugSection(tx('debugTelemetry'), h('div', { className: 'mss-diag-grid' },
       MSSDebugField(tx('pageFaults'), telemetry.pageFaultDelta == null ? '—' : Number(telemetry.pageFaultDelta).toLocaleString(MSS_LOCALE)),
       MSSDebugField(tx('pageFaultRate'), telemetry.pageFaultsPerSecond == null ? '—' : Number(telemetry.pageFaultsPerSecond).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 })),
-      MSSDebugField(tx('adaptiveChanges'), Number(telemetry.adaptiveAdjustments || 0).toLocaleString(MSS_LOCALE)),
       MSSDebugField(tx('debugCapRange'), `${num(cap.minMB)}–${num(cap.maxMB)} MB`),
       MSSDebugField(tx('restoreDuration'), telemetry.lastRestoreDurationMs == null ? '—' : `${Number(telemetry.lastRestoreDurationMs).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 })} ms`),
       MSSDebugField(tx('debugRestoreRestored'), num(telemetry.lastRestoreRestored)),
@@ -73,19 +67,16 @@ function Diagnostics(props) {
       memory.systemTotalMB ? MSSDebugField(tx('dbgSystemMemory'), `${MSSFormatMB(memory.systemAvailableMB)} / ${MSSFormatMB(memory.systemTotalMB)} MB`) : null,
       memory.pressureLevel ? MSSDebugField(tx('dbgPressure'), tx(`pressure_${memory.pressureLevel}`)) : null,
       spotify.windowStateReason ? MSSDebugField(tx('debugReason'), spotify.windowStateReason, true) : null,
-      telemetry.lastAdaptiveAdjustmentAt ? MSSDebugField(tx('lastAdjustmentShort'), MSSDate(telemetry.lastAdaptiveAdjustmentAt)) : null
     ))
   );
 
-  // Compact columns: role, PID and the memory numbers you read at a glance (including the demand
-  // percentile and effective floor this view exists to expose). Everything else lives in the detail row.
+  // Compact columns: role, PID and the memory numbers you read at a glance.
+  // Everything else lives in the detail row.
   const compactCols = [
     { label: tx('colRole'), num: false },
     { label: 'PID', num: false },
     { label: tx('colUsed'), num: true },
     { label: tx('colCap'), num: true },
-    { label: tx('colDemand'), num: true },
-    { label: tx('colFloor'), num: true },
     { label: tx('colState'), num: false },
     { label: tx('colCpu'), num: true },
   ];
@@ -112,9 +103,7 @@ function Diagnostics(props) {
               h('td', { className: 'mss-mono' }, String(t.pid)),
               h('td', { className: 'mss-diag-num' }, `${usedMB(t)} MB`),
               h('td', { className: 'mss-diag-num' }, t.capped ? `${MSSFormatMB(t.limitMB)} MB` : '—'),
-              h('td', { className: 'mss-diag-num' }, t.demandP95MB == null ? '—' : `${Number(t.demandP95MB).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 })} MB`),
-              h('td', { className: 'mss-diag-num' }, t.minimumCapMB == null ? '—' : `${t.minimumCapMB} MB`),
-              h('td', null, MSSProcessTag(t, false, t.adaptiveStatus)),
+              h('td', null, MSSProcessTag(t, false)),
               h('td', { className: 'mss-diag-num' }, pct(t.cpuPercent))
             ),
             open ? h('tr', { className: 'mss-diag-detailrow' },
@@ -123,7 +112,6 @@ function Diagnostics(props) {
                   detailField(tx('colIdentity'), truncMono(t.identity)),
                   detailField(tx('colCreated'), truncMono(t.creation)),
                   detailField(tx('colPin'), t.manualCapMB != null ? `${t.manualCapMB} MB` : '—'),
-                  detailField(tx('colLearned'), learnedBadge(t)),
                   detailField(tx('colFaults'), num(t.pageFaultsDelta)),
                   detailField(tx('colFaultRate'), t.pageFaultsPerSec == null ? '—' : Number(t.pageFaultsPerSec).toLocaleString(MSS_LOCALE, { maximumFractionDigits: 1 })),
                   detailField(tx('colErr'), t.errorCode ? String(t.errorCode) : '—')
