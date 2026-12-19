@@ -200,6 +200,12 @@ export function App(): ReactElement {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [limitMenu !== null, limitMenu?.custom]);
+  useEffect(() => {
+    if (!menu && !limitMenu) return;
+    const close = (): void => { setMenu(null); setLimitMenu(null); };
+    addEventListener("resize", close);
+    return () => removeEventListener("resize", close);
+  }, [menu, limitMenu]);
   const lastSignature = useRef("");
   useEffect(() => {
     if (expandedRole) document.getElementById("mss-detail-back")?.focus();
@@ -247,7 +253,7 @@ export function App(): ReactElement {
       const visible = document.visibilityState !== "hidden";
       const base = visible ? (config?.refreshIntervalMs ?? 1000) : 4000;
       const delay = failures ? Math.min(10000, base * 2 ** Math.min(failures, 4)) : base;
-      timer = window.setTimeout(() => void tick(), delay);
+      timer = setTimeout(() => void tick(), delay);
     }
     function onVisibility(): void {
       if (document.visibilityState !== "hidden") void tick();
@@ -279,7 +285,7 @@ export function App(): ReactElement {
     };
   }, []);
 
-  const focusTab = (screen: Screen): void => { window.setTimeout(() => document.getElementById(`mss-tab-${screen}`)?.focus(), 0); };
+  const focusTab = (screen: Screen): void => { setTimeout(() => document.getElementById(`mss-tab-${screen}`)?.focus(), 0); };
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
     const ok = await copyText(text);
     setNotice({ text: ok ? success : t.copyFailed, error: !ok });
@@ -463,7 +469,6 @@ export function App(): ReactElement {
         {
           className: `mss-banner${notice.error ? " mss-banner-error" : ""}`,
           role: notice.error ? "alert" : "status",
-          "aria-live": "polite",
         },
         notice.text,
       )
@@ -475,7 +480,6 @@ export function App(): ReactElement {
         role: "tabpanel",
         id: `mss-panel-${effectiveScreen}`,
         "aria-labelledby": `mss-tab-${effectiveScreen}`,
-        tabIndex: 0,
       },
       content,
     );
@@ -515,7 +519,7 @@ export function App(): ReactElement {
       panel(
         h(
           "section",
-          { className: "mss-loading", role: "status", "aria-live": "polite" },
+          { className: "mss-loading", role: "status" },
           h("span", { className: "mss-spinner", "aria-hidden": "true" }),
           t.loading,
         ),
@@ -544,8 +548,8 @@ export function App(): ReactElement {
     onMenu: (x: number, y: number, target: Target | null) => {
       menuTrigger.current = document.activeElement;
       setMenu({
-        x: Math.max(8, Math.min(x, window.innerWidth - 280)),
-        y: Math.max(8, Math.min(y, window.innerHeight - 176)),
+        x: Math.max(8, Math.min(x, innerWidth - 280)),
+        y: Math.max(8, Math.min(y, innerHeight - 176)),
         target,
         role: entry.role,
       });
@@ -598,7 +602,7 @@ export function App(): ReactElement {
           ...roleProps(detailEntry),
           onBack: () => {
             setExpandedRole(null);
-            window.setTimeout(() => document.getElementById(`mss-role-${detailEntry.role}`)?.focus(), 0);
+            setTimeout(() => document.getElementById(`mss-role-${detailEntry.role}`)?.focus(), 0);
           },
           onLimitMenu: (x: number, y: number, target: Target, tag?: string) => {
             menuTrigger.current = document.activeElement;
@@ -608,8 +612,8 @@ export function App(): ReactElement {
             setManualInputs((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: String(pinned ?? inherited) }));
             setManualInvalid((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: false }));
             setLimitMenu({
-              x: Math.max(8, Math.min(x, window.innerWidth - 280)),
-              y: Math.max(8, Math.min(y, window.innerHeight - 248)),
+              x: Math.max(8, Math.min(x, innerWidth - 280)),
+              y: Math.max(8, Math.min(y, innerHeight - 248)),
               role: detailEntry.role,
               tag,
               pid: target.pid,
@@ -1013,7 +1017,6 @@ function BrandMark(): ReactElement {
 
 function Segmented(props: {
   label: string;
-  idKey?: string;
   value: string;
   disabled: boolean;
   options: { value: string; label: string }[];
@@ -1024,9 +1027,9 @@ function Segmented(props: {
     const next = props.options[(from + delta + props.options.length) % props.options.length];
     if (!next) return;
     props.onChange(next.value);
-    window.setTimeout(() => {
+    setTimeout(() => {
       document
-        .getElementById(`mss-seg-${props.idKey ?? props.label}-${next.value}`)
+        .getElementById(`mss-seg-${next.value}`)
         ?.focus();
     }, 0);
   };
@@ -1048,7 +1051,7 @@ function Segmented(props: {
           "aria-checked": props.value === option.value,
           "aria-disabled": props.disabled || undefined,
           tabIndex: props.value === option.value ? 0 : -1,
-          id: `mss-seg-${props.idKey ?? props.label}-${option.value}`,
+          id: `mss-seg-${option.value}`,
           className: `mss-seg-btn${props.value === option.value ? " mss-on" : ""}${props.disabled ? " mss-disabled" : ""}`,
           onClick: () => {
             if (!props.disabled) props.onChange(option.value);
@@ -1108,6 +1111,9 @@ function Header(props: {
 }): ReactElement {
   // Connected is the normal case and needs no chrome: the header only
   // speaks when the server is not reachable (exception-only status).
+  useEffect(() => {
+    document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ inline: "nearest" });
+  }, [props.screen]);
   const label = { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
   const tone = props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
@@ -1127,7 +1133,7 @@ function Header(props: {
           const item = items[(index + items.length) % items.length];
           if (!item) return;
           props.onScreen(item.screen);
-          window.setTimeout(() => document.getElementById(`mss-tab-${item.screen}`)?.focus(), 0);
+          setTimeout(() => document.getElementById(`mss-tab-${item.screen}`)?.focus(), 0);
         };
         return items.map((item, index) =>
           h(
@@ -1693,7 +1699,7 @@ function Settings(props: {
       h("h2", { id: "mss-settings-title", className: "mss-sr-only" }, t.settingsTitle),
       h(
         "span",
-        { className: "mss-muted", role: "status", "aria-live": "polite" },
+        { className: "mss-muted", role: "status" },
         props.saving ? t.saving : "",
       ),
     ),
@@ -1928,7 +1934,7 @@ function Diagnostics(props: {
             }),
             h(
               "span",
-              { id: "mss-debug-showing", className: "mss-muted mss-num", role: "status", "aria-live": "polite" },
+              { id: "mss-debug-showing", className: "mss-muted mss-num", role: "status" },
               needle ? fmt(t.showing, { shown: shown.length, total: status.memory.targets.length }) : "",
             ),
           ),
@@ -2086,7 +2092,7 @@ function WarningDialog(props: {
       window.clearInterval(timer);
       document.removeEventListener("keydown", onKey, true);
       // After the dialog node is removed, or focus drops to <body>.
-      window.setTimeout(() => opener?.focus?.(), 0);
+      setTimeout(() => opener?.focus?.(), 0);
     };
     // Mount-only: opener capture and focus restore belong to this opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2123,7 +2129,7 @@ function WarningDialog(props: {
       // Announce only the flip to ready, not every countdown second.
       h(
         "span",
-        { className: "mss-sr-only", role: "status", "aria-live": "polite" },
+        { className: "mss-sr-only", role: "status" },
         ready ? t.lowLimitReady : "",
       ),
       h(
