@@ -1,4 +1,3 @@
-// Diagnostics console: the debug switch plus, when enabled, a tabbed read-only view of everything the local server reports.
 const MSS_DEBUG_TABS = ['overview', 'processes', 'activity', 'advanced'];
 function MSSDebugField(label, value, mono) {
   return h('div', { className: 'mss-diag-cell' }, h('span', null, label), h('strong', { className: mono ? 'mss-mono' : undefined }, value));
@@ -34,7 +33,7 @@ function Diagnostics(props) {
     || String(t.subLabel || '').toLowerCase().includes(needle);
   const shownTargets = targets.filter(matches);
   const shownEvents = events.filter((e) => severity === 'all' || (e.level || 'info') === severity);
-  // Long monospace values (identity/creation) are truncated on screen with the full text in the tooltip.
+  // Tooltip carries the full value.
   const truncMono = (v) => (v ? h('span', { className: 'mss-mono mss-diag-trunc', title: String(v) }, String(v)) : '—');
   const detailField = (label, value) => h('div', { className: 'mss-diag-detail-item' }, h('span', null, label), h('div', null, value));
 

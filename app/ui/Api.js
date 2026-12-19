@@ -1,4 +1,3 @@
-// Local API client and formatting helpers shared by the dashboard.
 async function MSSRequest(path, options = {}) {
   let response;
   try {
@@ -32,7 +31,6 @@ function MSSRoleLabel(role) {
 function MSSDate(value) {
   return value ? new Date(value).toLocaleTimeString(MSS_LOCALE) : '—';
 }
-// Shared picks keep screens consistent.
 function MSSResidentMB(memory, process) {
   return Number((
     memory && memory.privateWorkingSet

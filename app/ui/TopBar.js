@@ -1,4 +1,3 @@
-// The single-row topbar: brand on the left, connection pill on the right.
 function TopBar(props) {
   const { error, helperRunning, connection } = props;
   // Explicit signal first; legacy inference is fallback.

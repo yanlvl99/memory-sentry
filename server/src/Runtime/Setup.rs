@@ -1,4 +1,3 @@
-//! Install, configuration, autostart and upgrade operations for the Memory Sentry server.
 
 use super::*;
 use memory_sentry_windows as windows;
@@ -257,7 +256,7 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
     }
 }
 
-/// Best-effort removal of the pre-split Custom App so an upgrade does not leave a duplicate sidebar icon.
+/// Pre-split app would duplicate the icon.
 fn cleanup_legacy_custom_app(cli: &Path) {
     let removal = format!("{LEGACY_APP_NAME}-");
     let _ = Command::new(cli)
@@ -465,14 +464,14 @@ pub fn prepare_upgrade() -> Result<(), String> {
     let program = program_dir()?;
     let data = data_dir()?;
     let legacy = install_dir()?;
-    // Settings may still live in the old single directory until this upgrade migrates them.
+    // Old layout may still hold settings.
     let settings_path = if data.join("settings.json").is_file() {
         data.join("settings.json")
     } else {
         legacy.join("settings.json")
     };
 
-    // Migrate the previous Node helper only after its own recovery command succeeds.
+    // Recovery first, then migrate.
     if read_legacy_node_backup() {
         let legacy_helper = legacy.join("helper.js");
         if !legacy_helper.is_file() {
@@ -507,10 +506,10 @@ pub fn prepare_upgrade() -> Result<(), String> {
     windows::force_terminate_installed_process(&old_exe)?;
     windows::force_terminate_installed_process(&installed_exe)?;
 
-    // With the previous instance stopped, the old directory is unlocked and data can move.
+    // Stopped instance unlocks the data.
     migrate_legacy_layout()?;
 
-    // Recover any durable records left behind by a crash or an unresponsive helper.
+    // Crash records still recover.
     let backup_path = data.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
     let mut failures = Vec::new();
@@ -561,10 +560,10 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
             break;
         }
     }
-    // A process that ignored the shutdown request is force-terminated before replacement.
+    // Ignored shutdown: force-stop.
     windows::force_terminate_installed_process(&installed_exe)?;
 
-    // In-place swap is only possible after the old process released the executable.
+    // Swap needs the exe released.
     let same_file = source
         .canonicalize()
         .ok()

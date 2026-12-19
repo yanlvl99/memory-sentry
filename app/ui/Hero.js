@@ -1,4 +1,3 @@
-// The hero card.
 function Hero(props) {
   const {
     status, config, memory, spotify, debug, saving, busy, helperRunning,

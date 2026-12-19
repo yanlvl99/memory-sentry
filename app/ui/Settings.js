@@ -1,4 +1,3 @@
-// Settings card.
 function Settings(props) {
   const { config, saving, helperRunning, status, onField, onTrigger, activeTriggers } = props;
   const controlDisabled = saving || !helperRunning || !config.enabled;

@@ -1,4 +1,3 @@
-//! Windows server runtime in Rust: episode working-set management, recovery, and a loopback-only API.
 
 use memory_sentry_windows as windows;
 use memory_sentry_core::episode;
@@ -312,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn unix_seconds_format_matches_the_expected_iso() {
+    fn unix_seconds_iso() {
         assert_eq!(iso_from_unix_seconds(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix_seconds(68_214_896), "1972-02-29T12:34:56Z");
         assert_eq!(iso_from_unix_seconds(1_794_060_000), "2026-11-07T14:00:00Z");
@@ -320,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn classification_table_covers_roles_sub_labels_and_main() {
+    fn classification_table() {
         // cmd, is_root, audio, role, sub-label, identity, is_main
         for (cmd, root, audio, role, sub, identity, main) in [
             ("spotify.exe", true, false, "Main", None, "Main", true),
@@ -347,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_guard_rejects_partial_and_broad_discovery_failures() {
+    fn scan_guard_rejects_partial() {
         let one = || vec![scanned(1, Some("spotify.exe"))];
         let mut no_audio = app_snapshot(one(), 0);
         no_audio.audio_available = false;
@@ -366,7 +365,7 @@ mod tests {
 
 
     #[test]
-    fn manual_caps_are_per_role_and_identity_pins_are_dropped() {
+    fn manual_caps_per_role() {
         let caps = parse_manual_role_caps(
             r#"{"manualRoleCaps":["Renderer:40","Renderer:#7:80","Audio:512","Main:3","Unknown:40"]}"#,
         );
@@ -383,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_write_and_load_round_trip_the_schema_version() {
+    fn settings_schema_round_trip() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -412,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn episode_config_honors_asymmetric_triggers_delay_and_disabled() {
+    fn episode_config_triggers() {
         use episode::WindowState::{Minimized, Tray, VisibleBackground};
         // background, minimized, hidden, enabled -> triggered (visible, minimized, tray)
         for (bg, min, hid, enabled, expected) in [
@@ -435,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn episode_config_manual_caps_clamp_and_drop_unknown_roles() {
+    fn episode_config_manual_caps() {
         let mut settings = test_settings();
         settings.manual_role_caps = BTreeMap::from([
             ("Helper".to_string(), 44),
@@ -453,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_decision_guards_stale_trigger_and_desired_value() {
+    fn retry_decision_table() {
         use episode::Action::{Cap, Release, ReleaseAll, Trim, TrimAndCap};
         use RetryDecision::{Drop, Execute, Keep};
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -485,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_foreground_release_retry_never_lifts_the_next_episode_cap() {
+    fn release_retry_keeps_new_cap() {
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
         let renderer = episode::Process { id, role: ProcessRole::Renderer, audio_active: false };
         let mut policy = episode::Policy::new(episode::Config::default());
@@ -532,7 +531,7 @@ mod tests {
 
 
     #[test]
-    fn retry_queue_dedups_delays_and_requeues_keep() {
+    fn retry_queue_table() {
         let base = std::env::temp_dir().join(format!("mss-retry-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -580,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn execute_action_trims_caps_and_reports_refused_instances() {
+    fn execute_action_refusals() {
         let base = std::env::temp_dir().join(format!("mss-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
@@ -608,7 +607,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn restore_undesired_releases_only_records_the_policy_no_longer_desires() {
+    fn restore_undesired_only() {
         let base = std::env::temp_dir().join(format!("mss-undesired-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let renderer = episode::Process {
@@ -644,7 +643,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn episode_pass_runs_actions_before_retries_and_queues_failures() {
+    fn pass_actions_before_retries() {
         let base = std::env::temp_dir().join(format!("mss-pass-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
@@ -681,7 +680,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn triggered_stale_pass_only_releases_known_active_audio() {
+    fn stale_pass_releases_audio() {
         let base = std::env::temp_dir().join(format!("mss-stale-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state.snapshot_captured_at_ms = 20_000;
@@ -722,7 +721,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn shutdown_action_forgets_caps_only_when_partial_and_unknown_action_is_400() {
+    fn partial_shutdown_forgets_caps() {
         let base = std::env::temp_dir().join(format!("mss-shutdown-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
@@ -787,7 +786,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn client_foreground_beacon_releases_only_while_fresh() {
+    fn beacon_releases_while_fresh() {
         let base = std::env::temp_dir().join(format!("mss-beacon-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
@@ -825,7 +824,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn untriggered_pass_purges_trim_and_cap_retries_but_keeps_releases() {
+    fn untriggered_purges_retries() {
         let base = std::env::temp_dir().join(format!("mss-purge-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
@@ -899,7 +898,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn execute_action_release_and_release_all_report_failure() {
+    fn release_failure_reported() {
         let base = std::env::temp_dir().join(format!("mss-release-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let targets: Vec<episode::Process> = Vec::new();
@@ -937,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn release_record_maps_gone_reused_and_access_denied() {
+    fn release_record_outcomes() {
         let gone = BackupRecord::new(u32::MAX - 3, 100, false);
         assert_eq!(release_record(&gone).ok(), Some(ReleaseOutcome::ProcessGone));
         let reused = BackupRecord::new(std::process::id(), 1, false);
@@ -948,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn episode_cap_persists_the_record_and_restores_previous_on_failure() {
+    fn cap_failure_restores_record() {
         let base = std::env::temp_dir().join(format!("mss-pin-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -986,7 +985,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn snapshot_freshness_uses_capture_time_not_acceptance() {
+    fn snapshot_freshness_by_capture() {
         let base = std::env::temp_dir().join(format!("mss-fresh-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let now = now_ms();
@@ -1002,7 +1001,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn each_trigger_state_can_be_disabled_but_never_all_three() {
+    fn never_all_triggers_off() {
         let base = std::env::temp_dir().join(format!(
             "mss-triggers-{}-{}",
             std::process::id(),
@@ -1029,7 +1028,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn capmb_number_parser_requires_whole_positive_values() {
+    fn capmb_parser_whole_positive() {
         assert_eq!(parse_json_number(r#"{"capMB":36}"#, "capMB"), Some(36));
         assert_eq!(parse_json_number(r#"{"capMB":36.5}"#, "capMB"), None);
     }
@@ -1048,7 +1047,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn legacy_settings_default_the_global_toggle_to_enabled() {
+    fn legacy_toggle_defaults_on() {
         let path = std::env::temp_dir().join(format!(
             "mss-legacy-settings-{}-{}.json",
             std::process::id(),
@@ -1062,7 +1061,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn global_toggle_disables_management_and_persists() {
+    fn toggle_disables_and_persists() {
         let base = std::env::temp_dir().join(format!(
             "mss-enabled-toggle-{}-{}",
             std::process::id(),
@@ -1099,7 +1098,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn settings_round_trip_preserves_manual_process_limits() {
+    fn settings_manual_round_trip() {
         let path = std::env::temp_dir().join(format!(
             "mss-settings-{}-{}.json",
             std::process::id(),
@@ -1116,7 +1115,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn sampler_derives_cpu_and_fault_rate_for_the_payload() {
+    fn sampler_derives_rates() {
         let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
         state.root_pid = Some(10);
         let row = |cpu_time_ms, page_fault_count| {
@@ -1156,7 +1155,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.telemetry.page_fault_delta.is_some());
     }
     #[test]
-    fn memory_pressure_mapping_fallback_thresholds_and_payload_scale() {
+    fn pressure_mapping_and_scale() {
         let memory = |total_mb, available_mb, load_percent| memleash::SystemMemory {
             total_mb,
             available_mb,
@@ -1231,7 +1230,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn manual_cap_api_rejects_identity_and_range_and_rolls_back() {
+    fn manual_api_rejects_and_rolls_back() {
         let base = std::env::temp_dir().join(format!("mss-manual-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for body in [
@@ -1257,7 +1256,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn manual_cap_api_rolls_back_and_clear_is_noop_when_unset() {
+    fn manual_clear_noop_unset() {
         let base = std::env::temp_dir().join(format!("mss-manual-rollback-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{MAX_CAP_MB}}}"#))
@@ -1292,7 +1291,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn manual_cap_actions_dispatch_to_set_and_clear() {
+    fn manual_actions_dispatch() {
         let base = std::env::temp_dir().join(format!("mss-dispatch-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let (status, _, _) = api_action(
@@ -1325,7 +1324,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn update_config_clamps_delay_and_refresh_and_writes_before_assigning() {
+    fn config_clamps_and_writes_first() {
         let base = std::env::temp_dir().join(format!("mss-clamps-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         update_config(&mut state, r#"{"hiddenDelaySeconds":0,"refreshIntervalMs":0}"#)
@@ -1348,7 +1347,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn window_state_beacon_requires_focused_and_visible() {
+    fn beacon_needs_focus_visible() {
         let base = std::env::temp_dir().join(format!("mss-beacon-assembly-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for (body, expected) in [
@@ -1384,7 +1383,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn monitor_cycle_wires_snapshot_window_refresh_and_shutdown() {
+    fn monitor_cycle_wiring() {
         let base = std::env::temp_dir().join(format!("mss-cycle-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
@@ -1415,7 +1414,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn startup_and_shutdown_recovery_queue_or_keep_failed_records() {
+    fn recovery_queues_failures() {
         let base = std::env::temp_dir().join(format!("mss-recovery-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         startup_recovery(&mut state, 1_000);
@@ -1527,7 +1526,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn status_payload_reports_capped_manual_default_and_recycled_records() {
+    fn status_payload_contract() {
         let base = std::env::temp_dir().join(format!("mss-status-contract-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         state

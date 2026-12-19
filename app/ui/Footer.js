@@ -1,4 +1,3 @@
-// Fine print (safety accordion) and the static footer.
 function Fineprint() {
   return h('details', { className: 'mss-fineprint' },
     h('summary', null, tx('safetySummary')),

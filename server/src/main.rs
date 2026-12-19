@@ -1,4 +1,3 @@
-//! Command-line entry point for the Memory Sentry server.
 
 #[cfg(windows)]
 mod Runtime;
@@ -78,7 +77,7 @@ fn run_self_test() -> Result<(), String> {
         return Err("faults_since wraparound delta wrong".to_string());
     }
 
-    // Episode policy: minimized under normal pressure trims and caps once; foreground releases; active audio is never touched.
+    // Audio is never touched.
     let renderer = episode::Process {
         id: episode::ProcessId { pid: 2, creation_time: 7 },
         role: ProcessRole::Renderer,

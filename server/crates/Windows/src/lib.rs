@@ -1,6 +1,4 @@
-//! Win32 primitives the server still owns: setup helpers (arch and OS checks, single-instance lock, token generation).
 
-// The entire crate is Windows-only (raw kernel32/psapi/user32 FFI plus std::os::windows).
 #![cfg(windows)]
 
 use std::ffi::c_void;
@@ -231,7 +229,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_arch_resolves_to_a_supported_64_bit_family() {
+    fn native_arch_supported() {
         // Wrong constant family would misreport the architecture.
         let arch = native_arch().expect("native architecture is readable");
         assert!(
@@ -241,18 +239,18 @@ mod tests {
     }
 
     #[test]
-    fn installer_discovery_is_direct_and_excludes_this_process() {
+    fn installer_discovery_direct() {
         let own = std::env::current_exe().expect("current exe");
         let found = installed_processes(&own).expect("own discovery");
         assert!(found.iter().all(|id| id.pid != std::process::id()));
         assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\no-such-server.exe")).is_ok());
         assert!(installed_processes(Path::new("..")).is_err());
-        // The System process cannot be identified/read: discovery fails closed.
+        // Unreadable System: fail closed.
         assert!(installed_processes(Path::new(r"C:\Windows\System32\System")).is_err());
     }
 
     #[test]
-    fn installer_kills_installed_copy_and_spares_namesake() {
+    fn installer_spares_namesake() {
         let base = std::env::temp_dir().join(format!("mss-installer-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let spawn = |dir: &str| {
             let dir = base.join(dir);
@@ -277,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn image_path_match_normalizes_case_slashes_and_verbatim_prefix() {
+    fn image_path_match_normalizes() {
         let installed = Path::new(r"C:\Program Files\MemorySentry\MemorySentry.exe");
         for actual in [
             r"C:\Program Files\MemorySentry\MemorySentry.exe",

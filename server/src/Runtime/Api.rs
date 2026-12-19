@@ -1,4 +1,3 @@
-//! Loopback dashboard API.
 
 use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
@@ -366,7 +365,7 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Reconcile now; the pass itself only caps while a trigger holds, so a foreground process is never capped from here.
+    // Pass caps only under a trigger.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -381,7 +380,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Reconcile now: back to the automatic floor, or released where no cap applies; the pass only acts while a trigger holds.
+    // Pass acts only under a trigger.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -391,7 +390,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
     }
-    // Dead keys from older dashboards (autoOptimize, customMode, trimToCap) are ignored, not errors.
+    // Dead keys are ignored.
     if let Some(value) = parse_json_bool(body, "optimizeWhenBackground") {
         next.optimize_when_background = value;
     }
@@ -412,7 +411,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
         .clamp(250, 10_000);
 
     let disabling = state.settings.enabled && !next.enabled;
-    // Write before assigning: a failed write leaves the live settings untouched, never diverged from what is on disk.
+    // Failed write leaves settings live.
     write_settings(&state.settings_path, &next)?;
     state.settings = next;
     log_event(
@@ -503,7 +502,7 @@ pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
     let visible = parse_json_bool(body, "visible").unwrap_or(false);
     state.client_foreground = focused && visible;
     state.client_state_at_ms = now;
-    // Act now rather than waiting for the next poll, so the ceiling lifts the moment focus returns.
+    // Focus return lifts now.
     maybe_episode_optimize(state, now, memory_pressure());
 }
 
@@ -595,7 +594,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/api/status") => {
-            // Stamp the watch signal so the monitor loop boosts sampling while the dashboard is open.
+            // Open dashboard boosts sampling.
             state.last_status_request_ms = now_ms();
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
@@ -650,7 +649,7 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
                         .stack_size(512 * 1024)
                         .spawn(move || handle_http_request(stream, clone));
                 }
-                // Transient accept failures should not busy-spin the loop in place of the old poll.
+                // No busy-spin on accept failure.
                 Err(_) => thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -658,7 +657,7 @@ pub(crate) fn start_api(shared: SharedState) -> Result<(), String> {
     Ok(())
 }
 
-/// One loopback request to a running server instance, shared by the launcher health check and the setup shutdown request.
+/// Shared by health check and shutdown.
 pub(crate) fn loopback_request(
     port: u16,
     token: &str,

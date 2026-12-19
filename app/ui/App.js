@@ -30,7 +30,6 @@ function MSSApp() {
   const [manualMessage, setManualMessage] = R.useState(null);
   const [reloadNonce, setReloadNonce] = R.useState(0);
   const [reconnecting, setReconnecting] = R.useState(false);
-  // Three states: online, lost, unknown.
   const [connection, setConnection] = R.useState('unknown');
   const everConnected = R.useRef(false);
   const failCount = R.useRef(0);
@@ -136,13 +135,13 @@ function MSSApp() {
         inFlight = false;
       }
       if (!alive) return;
-      // Normal cadence while healthy; exponential backoff (capped at 10s) after failures so a down server is not hammered.
+      // Backoff: a down server is not hammered.
       const base = isVisible() ? visibleMs : 4000;
       const delay = failCount.current > 0 ? Math.min(10000, base * 2 ** Math.min(failCount.current, 4)) : base;
       timer = window.setTimeout(tick, delay);
     }
     function onVisibility() {
-      // Coming back into view: poll immediately (skip any backoff wait) and resume the fast cadence.
+      // Visible again: poll now.
       if (isVisible()) { if (timer) window.clearTimeout(timer); void tick(); }
     }
     void tick();
@@ -150,7 +149,6 @@ function MSSApp() {
     return () => { alive = false; if (timer) window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [settingsLoaded, reloadNonce, config.refreshIntervalMs]);
 
-  // Foreground beacon.
   R.useEffect(() => {
     function beacon() {
       const focused = document.hasFocus();
@@ -392,7 +390,7 @@ function MSSApp() {
     const defaultMB = Number(process.defaultCapMB);
     setManualMessage(null);
     if (capMB === process.manualCapMB) return;
-    // No hidden exception at the role default: typing it saves an explicit manual limit; clearing is the Auto segment's job.
+    // Typing the default saves manual; Auto clears.
     if (capMB < defaultMB && window.localStorage.getItem('mss.skipLowLimit') !== '1') {
       const readyAt = performance.now() + 5000;
       setManualWarning({ key, pid: process.pid, creation: process.creation, role: process.role, capMB, defaultMB, previousValue: String(previousValue ?? process.manualCapMB ?? defaultMB), readyAt });
@@ -472,7 +470,6 @@ function MSSApp() {
   );
 }
 
-// Dedicated full-screen empty state shown when the local Memory Sentry server cannot be reached.
 function MSSServerOffline(props) {
   const { error, reconnecting, onRetry } = props;
   return h('section', { className: 'mss-offline', role: 'alert' },

@@ -1,4 +1,3 @@
-//! Settings, recovery records, parsers, and event log.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -177,7 +176,7 @@ pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     Ok(parse_settings(&raw, token))
 }
 
-/// Setup's settings: a readable file keeps every field that parses; only an invalid or missing token is replaced.
+/// Only an invalid token is replaced.
 pub(crate) fn settings_for_setup(
     path: &Path,
     replacement_token: impl FnOnce() -> Result<String, String>,

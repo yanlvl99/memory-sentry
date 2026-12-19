@@ -1,4 +1,3 @@
-//! The Spotify process monitor.
 
 use memory_sentry_core::episode;
 use memory_sentry_core::{
@@ -113,7 +112,7 @@ let result = result.map(|processes| (processes, now_ms()));
         if tx.send(result).is_err() {
             break;
         }
-        // Refresh the process list sooner while the dashboard is watching; otherwise keep the economical background interval.
+        // Watched: refresh sooner.
         let watched = snapshot_shared
             .lock()
             .map(|s| now_ms().saturating_sub(s.last_status_request_ms) < WATCH_STALE_MS)
@@ -351,7 +350,7 @@ pub(crate) fn apply_episode_cap(
         .filter(|record| record.creation == id.creation_time)
         .cloned();
     if state.active_caps.contains_key(&id.pid) && previous.is_none() {
-        // A stale record for a recycled PID: drop it without touching the new process, whose own record is written below.
+        // Recycled PID: never touch the new process.
         state.active_caps.remove(&id.pid);
         if !persist_or_log(state) {
             return Err(
@@ -489,7 +488,7 @@ fn restore_records(
     if records.is_empty() {
         return (0, 0);
     }
-    // Every record goes through the release call, which reports an exited or reused PID as success.
+    // Gone/reused release as success.
     let started = std::time::Instant::now();
     let mut restored_or_gone = 0usize;
     let mut failed = 0usize;
@@ -536,7 +535,7 @@ pub(crate) fn pressure_from_system_memory(memory: memleash::SystemMemory) -> Mem
 pub(crate) fn memory_pressure() -> MemoryPressure {
     use std::sync::OnceLock;
     static WATCHER: OnceLock<Option<memleash::MemoryWatcher>> = OnceLock::new();
-    // The notification handles live for the process; re-creating them per pass would churn handles at the monitor cadence.
+    // Handles live for the process.
     if let Some(watcher) = WATCHER.get_or_init(|| memleash::MemoryWatcher::new().ok()) {
         if let Ok(availability) = watcher.availability() {
             return match availability {
@@ -579,7 +578,7 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config
 }
 
-/// Execute one policy action through MemLeash, in the order the policy emitted it (housekeeping first under scarcity).
+/// Policy order is the execution order.
 pub(crate) fn execute_action(
     state: &mut AppState,
     action: episode::Action,
@@ -603,7 +602,7 @@ pub(crate) fn execute_action(
             );
             Ok(())
         }
-        // TrimAndCap trims first; Cap never does, so a reconciled cap never pays a second trim.
+        // Cap never re-trims.
         episode::Action::TrimAndCap { id, cap_mb } => {
             apply_episode_cap(state, id, role_of(id), cap_mb, true)
         }
@@ -688,7 +687,7 @@ pub(crate) fn retry_decision(
         episode::Action::ReleaseAll => RetryDecision::Execute(action),
         episode::Action::Trim { .. } => {
             if !triggered || desired_cap.is_some() {
-                // A desired cap means the cap path owns this process now; a stale trim retry would trim a capped process again.
+                // Desired cap owns the process.
                 RetryDecision::Drop
             } else if !fresh {
                 RetryDecision::Keep
@@ -747,7 +746,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     let fresh = snapshot_fresh(state, now);
     state.current_pressure = pressure;
 
-    // Without a fresh snapshot the process list cannot be trusted as targets: do not feed the policy a stale tree.
+    // Stale tree never feeds policy.
     let (targets, actions) = if triggered && !fresh {
         let audio: Vec<episode::Process> = state
             .processes
@@ -794,7 +793,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             queue_retry(state, action, now);
         }
     };
-    // This pass's actions first, so reconciliation lands before any retry is judged against the policy's current desire.
+    // Pass actions before retries.
     for action in actions {
         run(state, action);
     }
@@ -952,7 +951,7 @@ pub fn launch_monitor() -> Result<(), String> {
         }
     };
 
-    // The monitor might already be running after login or a previous launch attempt.
+    // May already be running.
     if request_status(settings.port, &settings.token).is_ok() {
         let _ = append_startup_log(
             &startup_path,

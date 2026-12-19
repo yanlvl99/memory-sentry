@@ -1,4 +1,3 @@
-//! Pure episode policy: one trim per background episode, no learning.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -400,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn returning_before_the_delay_cancels_the_episode() {
+    fn early_return_cancels() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &processes);
@@ -413,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn one_trim_per_episode_and_no_repeated_actions() {
+    fn one_trim_per_episode() {
         let processes = [
             process(1, ProcessRole::Renderer),
             process(2, ProcessRole::Gpu),
@@ -433,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_modulates_the_floor_monotonically() {
+    fn pressure_modulates_floor() {
         for role in ROLES {
             let processes = [process(1, role)];
             let (_, high) = acted(Config::default(), MemoryPressure::High, &processes);
@@ -461,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_worsening_escalates_the_cap_without_retrimming() {
+    fn pressure_escalates_without_trim() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::High, &processes);
         assert_eq!(first, vec![Action::Trim { id: id(1) }]);
@@ -519,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_starting_mid_episode_releases_its_cap() {
+    fn audio_start_releases_cap() {
         let mut root = process(1, ProcessRole::Main);
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
         root.role = ProcessRole::Audio;
@@ -533,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn foreground_and_unknown_release_everything() {
+    fn foreground_releases_all() {
         let processes = [process(1, ProcessRole::Renderer)];
         for window in [WindowState::Foreground, WindowState::Unknown] {
             let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
@@ -560,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_releases_everything_and_reenabling_starts_fresh() {
+    fn disable_releases_all() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         policy.set_config(Config {
@@ -583,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn set_config_preserves_the_episode_and_reconciles() {
+    fn set_config_reconciles() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &processes);
@@ -621,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_limit_never_caps_a_visible_window() {
+    fn manual_never_caps_visible() {
         let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(config);
@@ -643,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn unselected_trigger_never_acts_and_releases() {
+    fn unselected_trigger_releases() {
         let config = Config {
             triggers: Triggers::new(true, false, false).unwrap(),
             ..Config::default()
@@ -709,7 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn same_pid_with_a_new_creation_time_is_a_new_instance() {
+    fn recycled_pid_is_new_instance() {
         let old = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &old);
         let recycled = [Process {
@@ -733,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn release_active_audio_without_observation_drops_the_cap() {
+    fn audio_release_drops_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(policy.desired_cap(id(1)), Some(16));
@@ -754,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn forget_caps_recaps_without_a_second_trim() {
+    fn forget_caps_recaps() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(policy.desired_cap(id(1)), Some(16));
@@ -768,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_limit_still_never_touches_active_audio() {
+    fn manual_never_touches_audio() {
         let config = Config::default().with_manual_cap(ProcessRole::Audio, Some(36));
         let mut audio = process(1, ProcessRole::Audio);
         audio.audio_active = true;
@@ -777,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn new_process_mid_episode_gets_its_one_action() {
+    fn new_process_acts_once() {
         let first = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &first);
         let both = [
@@ -793,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn escalation_from_an_automatic_cap_is_cap_only() {
+    fn escalation_cap_only() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, first) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
@@ -866,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn active_audio_in_a_non_audio_role_is_untouched() {
+    fn active_audio_untouched() {
         // Session flag decides, not role label.
         let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
         let mut renderer = process(1, ProcessRole::Renderer);
@@ -886,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn leaving_and_returning_to_the_tree_acts_again() {
+    fn returning_tree_acts_again() {
         let both = [
             process(1, ProcessRole::Renderer),
             process(2, ProcessRole::Utility),
@@ -927,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_floors_are_the_field_observation_literals() {
+    fn audio_floors_literals() {
         // Field observation, not calibration.
         assert_eq!(provisional_floor_mb(ProcessRole::Audio), 36);
         assert_eq!(provisional_minimum_floor_mb(ProcessRole::Audio), 25);
@@ -945,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn capped_process_absent_from_observation_is_released() {
+    fn absent_capped_releases() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
@@ -957,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn lengthened_delay_after_acting_does_not_block_audio_release() {
+    fn longer_delay_audio_releases() {
         let mut root = process(1, ProcessRole::Main);
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &[root]);
         policy.set_config(Config {
@@ -973,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn clock_stepping_backwards_after_acting_does_not_block_audio_release() {
+    fn clock_back_audio_releases() {
         let mut root = process(1, ProcessRole::Main);
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 100_000, WindowState::Minimized, MemoryPressure::Normal, &[root],);
@@ -990,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_level_does_not_survive_between_episodes() {
+    fn pressure_resets_per_episode() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Low, &processes);
         assert_eq!(
@@ -1005,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn foreground_after_trim_only_releases_nothing() {
+    fn foreground_after_trim() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::High, &processes);
         assert_eq!(actions, vec![Action::Trim { id: id(1) }]);
@@ -1025,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_during_the_delay_does_not_set_the_level() {
+    fn delay_pressure_ignored() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Low, &processes);
@@ -1036,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    fn set_config_delay_change_applies_to_the_pending_episode() {
+    fn delay_change_applies_pending() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &processes);
@@ -1061,7 +1060,7 @@ mod tests {
         );
     }
     #[test]
-    fn a_new_cap_is_never_born_into_plentiful_memory() {
+    fn plentiful_no_new_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Low, &[]);
@@ -1077,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_stopping_into_plentiful_memory_only_trims() {
+    fn audio_stop_plentiful_trims() {
         let mut audio = [Process {
             id: id(1),
             role: ProcessRole::Audio,
@@ -1093,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn no_new_cap_from_visible_or_new_process_under_plentiful_memory() {
+    fn plentiful_births_no_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = {
             let mut policy = Policy::new(Config::default());
@@ -1138,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn clock_stepping_backwards_before_acting_keeps_the_delay() {
+    fn clock_back_keeps_delay() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 1_000, WindowState::Minimized, MemoryPressure::Normal, &processes);
@@ -1159,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn visible_under_plentiful_memory_releases_a_normal_cap() {
+    fn visible_plentiful_releases() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, actions) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
@@ -1190,7 +1189,7 @@ mod tests {
     }
 
     #[test]
-    fn lengthened_delay_after_empty_episode_acted_does_not_trap_new_process() {
+    fn longer_delay_new_process_acts() {
         let processes = [process(1, ProcessRole::Renderer)];
         let mut policy = Policy::new(Config::default());
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &[]);
@@ -1206,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_edit_reconciles_an_applied_cap_under_plentiful_memory() {
+    fn manual_edit_reconciles_cap() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::High, &processes)

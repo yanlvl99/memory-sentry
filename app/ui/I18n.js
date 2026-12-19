@@ -1,4 +1,3 @@
-// Localization: English source strings, automatic Brazilian Portuguese, and log translation.
 const MSS_TEXT = {
   en: {
     title: 'Memory Sentry', brandSubtitle: 'Spotify RAM tool for Windows', processesCard: 'Processes',

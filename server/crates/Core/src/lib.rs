@@ -1,4 +1,3 @@
-//! Platform-independent policy for the Memory Sentry server.
 
 pub mod episode;
 
@@ -88,7 +87,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fault_rate_divides_by_the_age_of_its_own_reading() {
+    fn fault_rate_by_reading_age() {
         assert_eq!(estimate_faults_per_second(1_000, 3_000, 2_000), Some(1_000.0));
         assert_eq!(estimate_faults_per_second(0, 500, 1_000), Some(500.0));
         assert_eq!(
@@ -100,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn cpu_estimation_rejects_invalid_intervals_and_caps_at_one_core() {
+    fn cpu_estimate_bounds() {
         assert_eq!(estimate_cpu_percent(10, 20, 0), None);
         assert_eq!(estimate_cpu_percent(20, 10, 100), None);
         assert_eq!(estimate_cpu_percent(0, 4_000, 1_000), Some(100.0));
@@ -108,7 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn role_labels_are_stable_keys_and_reject_unknown_roles() {
+    fn role_labels_stable() {
         assert_eq!(ProcessRole::Main.label(), "Main");
         assert_eq!(ProcessRole::Gpu.label(), "GPU");
         assert_eq!(ProcessRole::Renderer.label(), "Renderer");

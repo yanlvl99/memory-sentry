@@ -1,4 +1,3 @@
-// Memory Sentry dashboard core: shared constants and the MSS namespace.
 const MSSReact = typeof Spicetify !== 'undefined' ? Spicetify.React : null;
 const h = MSSReact ? MSSReact.createElement : null;
 const MSS_API = 'http://127.0.0.1:38472';

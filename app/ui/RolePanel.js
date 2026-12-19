@@ -1,4 +1,3 @@
-// The role group drawer.
 function MSSRolePanel(props) {
   const { role, processes, debug, memory, config, manualInputs, busy, manualReady, onCopy, onInput, onSchedule, onClear, onPin, onClose } = props;
   const canEdit = manualReady && config.enabled && !busy;
