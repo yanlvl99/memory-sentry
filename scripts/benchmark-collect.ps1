@@ -1,60 +1,122 @@
 <#
 .SYNOPSIS
-  Observational sampler for docs/BENCHMARKING.md. It never switches arms,
-  installs anything, changes limits or touches Spotify playback. The
-  operator sets up arm A (no tool), B (frozen rc.11) or C (current build),
-  performs the scenario, and records focus/track/glitch events in the same
-  CSV schema (see scripts/benchmark.py COLUMNS).
+  Observational sampler for docs/BENCHMARKING.md. Never switches arms,
+  installs anything, changes limits or touches playback. The operator sets
+  up arm A (no tool), B (frozen rc.11) or C (current build), performs the
+  scenario, and records focus/track/glitch events as event rows in the same
+  CSV schema (scripts/benchmark.py COLUMNS). Role/tag/capped stay empty:
+  classification comes from the server status payload, joined by
+  pid + creation_time + tick.
 .EXAMPLE
   .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
-    -Cache warm -Block 1 -Sequence 2 -DurationSeconds 120 -Out run.csv
+    -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
+    -DurationSeconds 120 -Out run.csv
 #>
 param(
   [Parameter(Mandatory)][ValidateSet('A','B','C')][string]$Arm,
-  [Parameter(Mandatory)][string]$Scenario,
+  [Parameter(Mandatory)][ValidateSet('paused-minimized','playing-minimized',
+    'playing-visible-unfocused','return-to-focus','memory-pressure',
+    'track-skip','soak','floor-sweep')][string]$Scenario,
   [Parameter(Mandatory)][ValidateSet('warm','cold')][string]$Cache,
-  [Parameter(Mandatory)][int]$Block,
-  [Parameter(Mandatory)][int]$Sequence,
-  [int]$DurationSeconds = 60,
-  [int]$IntervalMs = 1000,
-  [string]$Phase = 'episode',
+  [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Block,
+  [Parameter(Mandatory)][ValidateRange(1,100000)][int]$Sequence,
+  [Parameter(Mandatory)][string]$RunId,
+  [Parameter(Mandatory)][string]$Session,
+  [ValidateRange(1,86400)][int]$DurationSeconds = 60,
+  [ValidateRange(100,60000)][int]$IntervalMs = 1000,
+  [ValidateSet('baseline','episode','return','washout')][string]$Phase = 'episode',
+  [string]$SweepRole = '',
+  [string]$SweepLevelMb = '',
   [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
-$columns = 'timestamp_ms,arm,scenario,cache,block,sequence,phase,pid,role,tag,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
-if (-not (Test-Path $Out)) { Set-Content -Path $Out -Value $columns -Encoding utf8 }
-$watch = [Diagnostics.Stopwatch]::StartNew()
-while ($watch.Elapsed.TotalSeconds -lt $DurationSeconds) {
-  $system = Get-Counter '\Memory\Available MBytes','\Memory\Pages Input/sec','\Memory\Page Reads/sec' -ErrorAction SilentlyContinue
-  $available = $pagesIn = $pageReads = ''
-  if ($system) {
-    foreach ($sample in $system.CounterSamples) {
-      if ($sample.Path -like '*available mbytes') { $available = $sample.CookedValue }
-      if ($sample.Path -like '*pages input/sec') { $pagesIn = $sample.CookedValue }
-      if ($sample.Path -like '*page reads/sec') { $pageReads = $sample.CookedValue }
+$columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
+
+# Preflight: fail loudly before writing anything.
+$memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop
+if ($null -eq $memory.AvailableMBytes) { throw 'Memory counters unavailable.' }
+$spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue
+if (-not $spotify) { throw 'Spotify is not running; nothing to sample.' }
+if ((Test-Path $Out) -and (Get-Item $Out).Length -gt 0) {
+  $header = Get-Content $Out -TotalCount 1
+  if ($header -ne $columns) { throw "Existing $Out has a different header." }
+}
+$writer = [IO.StreamWriter]::new($Out, $true, [Text.UTF8Encoding]::new($false))
+try {
+  if ((Get-Item $Out).Length -eq 0) { $writer.WriteLine($columns) }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $tick = 0
+  while ($watch.Elapsed.TotalSeconds -lt $DurationSeconds) {
+    $tickStart = $watch.Elapsed.TotalMilliseconds
+    $timestamp = [int]$tickStart
+    $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
+    $all = Get-CimInstance Win32_Process
+    $byParent = @{}
+    foreach ($entry in $all) {
+      if (-not $byParent.ContainsKey([int]$entry.ParentProcessId)) {
+        $byParent[[int]$entry.ParentProcessId] = @()
+      }
+      $byParent[[int]$entry.ParentProcessId] += $entry
     }
-  }
-  # Spotify tree plus the two overhead witnesses. Role/tag stay empty here:
-  # classification belongs to the server status payload, recorded separately.
-  $names = 'Spotify','MemorySentry','Memory Compression'
-  foreach ($name in $names) {
-    foreach ($process in Get-Process -Name $name -ErrorAction SilentlyContinue) {
-      $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
-        -Filter "IDProcess=$($process.Id)" -ErrorAction SilentlyContinue
-      $privateWs = if ($perf) { $perf.WorkingSetPrivate / 1MB } else { '' }
-      $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)" -ErrorAction SilentlyContinue
-      $faults = if ($cim) { $cim.PageFaults } else { '' }
-      $row = @(
-        [int]$watch.Elapsed.TotalMilliseconds, $Arm, $Scenario, $Cache,
-        $Block, $Sequence, $Phase, $process.Id, $name, '',
-        $privateWs, ($process.WorkingSet64 / 1MB),
-        ($process.PrivateMemorySize64 / 1MB),
-        $process.TotalProcessorTime.TotalSeconds, $faults, '', '',
-        $available, $pagesIn, $pageReads, '', '', 0, ''
-      ) -join ','
-      Add-Content -Path $Out -Value $row -Encoding utf8
+    # Spotify tree in this session: roots whose parent is not Spotify,
+    # plus every descendant, whatever its image name.
+    $sessionId = (Get-Process -Id $PID).SessionId
+    $queue = [Collections.Queue]::new()
+    foreach ($entry in $all) {
+      if ($entry.Name -eq 'Spotify.exe' -and
+          -not ($all | Where-Object {
+            $_.ProcessId -eq $entry.ParentProcessId -and
+            $_.Name -eq 'Spotify.exe' })) {
+        $queue.Enqueue($entry)
+      }
     }
+    $targets = @()
+    while ($queue.Count -gt 0) {
+      $entry = $queue.Dequeue()
+      $targets += [pscustomobject]@{ Entry = $entry; Name = 'Spotify' }
+      foreach ($child in $byParent[[int]$entry.ProcessId]) {
+        $queue.Enqueue($child)
+      }
+    }
+    foreach ($witness in 'MemorySentry','Memory Compression') {
+      foreach ($entry in $all | Where-Object { $_.Name -eq "$witness.exe" -or $_.Name -eq $witness }) {
+        $targets += [pscustomobject]@{ Entry = $entry; Name = $witness }
+      }
+    }
+    foreach ($target in $targets) {
+      try {
+        $process = Get-Process -Id $target.Entry.ProcessId -ErrorAction Stop
+        if ($process.SessionId -ne $sessionId -and $target.Name -eq 'Spotify') { continue }
+        $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
+          -Filter "IDProcess=$($target.Entry.ProcessId)" -ErrorAction SilentlyContinue
+        $privateWs = if ($perf) { $perf.WorkingSetPrivate / 1MB } else { '' }
+        $creation = if ($target.Entry.CreationDate) {
+          [DateTimeOffset]::new($target.Entry.CreationDate).ToUnixTimeMilliseconds()
+        } else { '' }
+        $row = @(
+          $RunId, $Session, $timestamp, $tick, $Arm, $Scenario, $Cache,
+          $Block, $Sequence, $Phase, $target.Entry.ProcessId, $creation,
+          $target.Name, '', '', $SweepRole, $SweepLevelMb,
+          $privateWs, ($process.WorkingSet64 / 1MB),
+          ($process.PrivateMemorySize64 / 1MB),
+          $process.TotalProcessorTime.TotalSeconds,
+          $target.Entry.PageFaults, '', '',
+          $memory.AvailableMBytes, $memory.PagesInputPersec,
+          $memory.PageReadsPersec, '', '', 0, ''
+        ) -join ','
+        $writer.WriteLine($row)
+      } catch {
+        # Process exited mid-sweep: skip it; a missing sample is data,
+        # a dead collector is not.
+        continue
+      }
+    }
+    $writer.Flush()
+    $tick++
+    $remaining = $IntervalMs - ($watch.Elapsed.TotalMilliseconds - $tickStart)
+    if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
   }
-  Start-Sleep -Milliseconds $IntervalMs
+} finally {
+  $writer.Dispose()
 }
 Write-Host "samples appended to $Out"
