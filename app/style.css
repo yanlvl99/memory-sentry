@@ -229,6 +229,7 @@
 .mss-tag { font-size: 12px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-tag-on { color: var(--mss-accent); }
 .mss-tag-over { color: var(--mss-danger); }
+.mss-tag-warn { color: var(--mss-warn); }
 .mss-process-head,
 .mss-process {
   display: grid;

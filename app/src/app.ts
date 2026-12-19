@@ -42,11 +42,19 @@ function residentMB(status: Status, target: Target): number {
     : target.workingSetMB;
   return value ?? 0;
 }
+// State is the outcome only; Automatic/Manual mode lives in the limit column.
 function tagFor(target: Target, resident: number): { text: string; tone: string } {
   if (target.capped && target.limitMB !== null && resident > target.limitMB)
     return { text: t.overLimit, tone: "over" };
-  if (target.manual) return { text: t.manualTag, tone: "on" };
-  return target.capped ? { text: t.capped, tone: "on" } : { text: t.noLimit, tone: "" };
+  return target.capped ? { text: t.capped, tone: "on" } : { text: t.notApplied, tone: "" };
+}
+function groupTag(status: Status, processes: Target[]): { text: string; tone: string } {
+  if (processes.some((p) => tagFor(p, residentMB(status, p)).tone === "over"))
+    return { text: t.overLimit, tone: "over" };
+  const capped = processes.filter((p) => p.capped).length;
+  if (capped === processes.length) return { text: t.capped, tone: "on" };
+  if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
+  return { text: t.notApplied, tone: "" };
 }
 function countValue(count: number): string {
   return fmt(count === 1 ? t.second : t.seconds, { value: count });
@@ -745,7 +753,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
   if (!first) return h(Fragment, null);
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const pinned = first.manualCapMB !== null;
-  const tag = tagFor(first, residentMB(props.status, first));
+  const tag = groupTag(props.status, props.processes);
   const inputId = `mss-limit-${props.role}`;
   const limitText = `${pinned ? t.manual : t.automatic} · ${first.manualCapMB ?? first.defaultCapMB} MB`;
   return h(
