@@ -346,22 +346,6 @@
 .mss-role-row:hover .mss-chevron { color: #ffffff; }
 .mss-role-row[aria-expanded="true"] .mss-chevron { transform: rotate(90deg); }
 .mss-role-limit-text { grid-area: limit; white-space: nowrap; }
-.mss-role-detail {
-  margin: 0 -16px 16px;
-  padding: 16px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #ffffff 3%, transparent);
-}
-.mss-limit-controls {
-  display: grid;
-  grid-template-columns: minmax(144px, 1fr) 88px 248px 32px;
-  grid-template-areas: "name resident limit chevron";
-  align-items: center;
-  gap: 8px 16px;
-  padding: 8px 0 16px;
-}
-.mss-limit-label { grid-area: name; font-size: 14px; line-height: 20px; font-weight: 600; }
-.mss-limit-label .mss-hint { font-weight: 400; }
 .mss-input {
   min-height: 32px;
   width: 76px;
@@ -400,33 +384,8 @@
 /* One fixed track per editor (field 76 + unit 24 + origin slot 104, 8 px
    gaps = 220 px inside the 248 px limit column), so every value and origin
    lines up between the role row and its process rows, in both states. */
-.mss-limit-editor {
-  display: grid;
-  grid-template-columns: 76px 24px 104px;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 .mss-limit-value { text-align: right; font-weight: 600; }
 .mss-limit-value::placeholder { color: var(--mss-muted); font-weight: 400; opacity: 1; }
-.mss-limit-origin {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 4px 8px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--mss-muted);
-  white-space: nowrap;
-}
-.mss-limit-reset {
-  color: #ffffff;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  cursor: pointer;
-}
-.mss-limit-reset:hover { background: color-mix(in srgb, #ffffff 8%, transparent); color: #ffffff; }
 .mss-limit-error { grid-column: 1 / -1; text-align: right; }
 .mss-process-limit { grid-area: limit; display: flex; justify-content: flex-end; min-width: 0; }
 .mss-menu-btn {
@@ -727,7 +686,6 @@
   .mss-about-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 0; }
   /* Page padding drops to 16 px here; halve the panel bleed so its radius
      stays on screen instead of running edge to edge. */
-  .mss-role-detail { margin: 0 -8px 16px; padding: 16px 8px; }
   /* Diagnostics table fits instead of scrolling: CPU/Faults are the least
      useful columns and go first. */
   .mss-table { min-width: 0; }
@@ -736,7 +694,7 @@
 }
 @media (max-width: 725px) {
   .mss-role-head { display: none; }
-  .mss-role-row, .mss-process, .mss-limit-controls {
+  .mss-role-row, .mss-process {
     grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
     grid-template-areas:
       "name resident chevron"
@@ -760,3 +718,80 @@
 
 .mss-about-head { display: flex; align-items: center; gap: 12px; }
 
+
+/* Drill-in detail and limit submenu. Measures stay on the documented
+   scale: 16 px icons, 32 px controls, 40/44 px rows, 8 px gaps. */
+.mss-link-btn .mss-icon, .mss-btn .mss-icon { flex: none; }
+.mss-link-btn { gap: 8px; }
+.mss-detail { padding: 16px 0 8px; }
+.mss-breadcrumb {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 32px; color: var(--mss-muted); font-size: 14px; line-height: 20px;
+}
+.mss-breadcrumb .mss-icon { flex: none; }
+.mss-back-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 32px; padding: 4px 8px 4px 4px; margin-left: -4px;
+  border: 0; border-radius: 4px; background: transparent;
+  color: var(--mss-muted); font-weight: 600; cursor: pointer;
+}
+.mss-back-btn:hover { color: #ffffff; background: color-mix(in srgb, #ffffff 8%, transparent); }
+.mss-detail-head {
+  display: flex; align-items: center; gap: 16px;
+  padding: 8px 0 16px; border-bottom: 1px solid var(--mss-border);
+}
+.mss-detail-title {
+  display: inline-flex; align-items: center; gap: 12px;
+  margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; letter-spacing: -0.01em;
+}
+.mss-detail-total { margin-left: auto; color: var(--mss-muted); white-space: nowrap; }
+.mss-detail-section { margin: 24px 0 8px; font-size: 14px; line-height: 20px; font-weight: 700; }
+.mss-detail-list { border-top: 1px solid var(--mss-border); }
+.mss-detail-row {
+  display: grid;
+  grid-template-columns: minmax(144px, 1fr) 88px 248px 32px;
+  grid-template-areas: "name resident limit chevron";
+  align-items: center; gap: 8px 16px;
+  min-height: 48px; padding: 8px 0;
+  border-bottom: 1px solid var(--mss-border);
+}
+.mss-detail-scope { background: color-mix(in srgb, #ffffff 3%, transparent); }
+.mss-detail-name { grid-area: name; font-weight: 600; }
+.mss-subtag-strong { color: #ffffff; font-size: 14px; line-height: 20px; font-weight: 600; }
+.mss-limit-value-btn {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 16px;
+  align-items: center; gap: 8px;
+  width: 220px; min-height: 36px; padding: 6px 8px;
+  border: 1px solid var(--mss-border); border-radius: 8px;
+  background: color-mix(in srgb, #ffffff 6%, transparent);
+  color: inherit; text-align: left; cursor: pointer;
+}
+.mss-limit-value-btn:hover { background: color-mix(in srgb, #ffffff 10%, transparent); }
+.mss-limit-value-btn .mss-icon { color: var(--mss-muted); }
+.mss-limit-source { color: var(--mss-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mss-menu-item { display: flex; align-items: center; gap: 8px; }
+.mss-menu-item .mss-icon { flex: none; color: var(--mss-muted); }
+.mss-limit-menu { width: 264px; padding: 8px; }
+.mss-limit-menu .mss-menu-head { padding: 4px 8px 8px; font-weight: 600; color: #ffffff; }
+.mss-menu-choice { min-height: 40px; padding: 8px; border-radius: 6px; }
+.mss-menu-choice > span:nth-child(3) { flex: 1; min-width: 0; }
+.mss-menu-check { display: grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--mss-accent); }
+.mss-menu-check .mss-icon { color: var(--mss-accent); }
+.mss-limit-custom {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 8px;
+  margin-top: 8px; padding: 12px 8px 4px;
+  border-top: 1px solid var(--mss-border);
+}
+.mss-limit-field { display: inline-flex; align-items: center; gap: 8px; }
+.mss-limit-custom .mss-hint { grid-column: 1 / -1; }
+.mss-btn-small { height: 32px; padding: 0 16px; }
+.mss-menu-btn { display: grid; place-items: center; }
+@media (max-width: 725px) {
+  .mss-detail-row {
+    grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
+    grid-template-areas: "name resident chevron" "limit limit limit";
+  }
+  .mss-limit-value-btn { width: min(220px, 100%); }
+  .mss-detail-head { gap: 8px; }
+}
