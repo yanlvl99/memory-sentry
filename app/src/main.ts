@@ -20,7 +20,7 @@ export function render(): ReactElement | null {
       { className: "mss-page" },
       h(
         "section",
-        { className: "mss-state mss-state-panel", role: "alert" },
+        { className: "mss-state-panel", role: "alert" },
         h("h1", { className: "mss-h2" }, t.tokenMissingTitle),
         h("p", null, t.tokenMissingBody),
         h(

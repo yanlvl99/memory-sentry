@@ -676,8 +676,7 @@ export function App(): ReactElement {
               processes: entry.processes,
               expanded: expandedRole === entry.role,
               editable,
-              legacy: status.legacyServer,
-              menuPid: menu?.target?.pid ?? null,
+                            menuPid: menu?.target?.pid ?? null,
               busy,
               debug,
               manualInputs,
@@ -703,8 +702,7 @@ export function App(): ReactElement {
                   role: entry.role,
                 });
               },
-              onPin: (target: Target, tag?: string) =>
-                void applyManual(entry.role, target.limitMB ?? effectiveCapMB(target) ?? target.defaultCapMB, tag),
+              onPin: (valueMB: number, tag?: string) => void applyManual(entry.role, valueMB, tag),
               onClear: (target: Target, tag?: string) =>
                 void clearManual(entry.role, target.defaultCapMB, tag),
             }),
@@ -1381,7 +1379,7 @@ interface EditorProps {
   onInput: (key: string, value: string) => void;
   onFocusInput: (key: string, origin: string) => void;
   onCommit: (target: Target, value: string, tag?: string) => void;
-  onPin: (target: Target, tag?: string) => void;
+  onPin: (valueMB: number, tag?: string) => void;
   onClear: (target: Target, tag?: string) => void;
 }
 
@@ -1391,7 +1389,6 @@ interface RoleRowProps extends EditorProps {
   processes: Target[];
   expanded: boolean;
   editable: boolean;
-  legacy: boolean;
   busy: boolean;
   debug: boolean;
   menuPid: number | null;
@@ -1402,6 +1399,7 @@ interface RoleRowProps extends EditorProps {
 /** Automatic/Manual editor for one scope: the role, or one tag of it. */
 function LimitEditor(props: EditorProps & {
   target: Target;
+  shownMB: number;
   tag?: string;
   label: string;
   inheritedLabel: string;
@@ -1427,7 +1425,7 @@ function LimitEditor(props: EditorProps & {
         { value: "manual", label: t.manual },
       ],
       onChange: (value: string) => {
-        if (value === "manual" && !pinned) props.onPin(target, tag);
+        if (value === "manual" && !pinned) props.onPin(props.shownMB, tag);
         if (value === "automatic" && pinned) props.onClear(target, tag);
       },
     }),
@@ -1477,7 +1475,7 @@ function LimitEditor(props: EditorProps & {
       : h(
           "span",
           { className: "mss-muted mss-num" },
-          `${target.limitMB ?? effectiveCapMB(target) ?? target.defaultCapMB} MB`,
+          `${props.shownMB} MB`,
         ),
   );
 }
@@ -1499,7 +1497,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
       event.preventDefault();
-      if (!target && props.legacy) return;
+      if (!target && props.status.legacyServer) return;
       props.onMenu(event.clientX, event.clientY, target);
     };
   return h(
@@ -1543,9 +1541,17 @@ function RoleRow(props: RoleRowProps): ReactElement {
             { className: "mss-limit-controls" },
             h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
             h(LimitEditor, {
-              ...props,
+              policy: props.policy,
+              manualInputs: props.manualInputs,
+              manualInvalid: props.manualInvalid,
+              onInput: props.onInput,
+              onFocusInput: props.onFocusInput,
+              onCommit: props.onCommit,
+              onPin: props.onPin,
+              onClear: props.onClear,
               disabled: controlsDisabled,
               target: first,
+              shownMB: first.roleManualCapMB ?? first.defaultCapMB,
               label: fmt(t.manualLimit, { role: roleLabel(props.role) }),
               inheritedLabel: t.automatic,
             }),
@@ -1593,12 +1599,20 @@ function RoleRow(props: RoleRowProps): ReactElement {
                     "span",
                     { className: "mss-process-limit" },
                     h(LimitEditor, {
-                      ...props,
-                      disabled: controlsDisabled || props.legacy,
+                      policy: props.policy,
+                      manualInputs: props.manualInputs,
+                      manualInvalid: props.manualInvalid,
+                      onInput: props.onInput,
+                      onFocusInput: props.onFocusInput,
+                      onCommit: props.onCommit,
+                      onPin: props.onPin,
+                      onClear: props.onClear,
+                      disabled: controlsDisabled || props.status.legacyServer,
                       target: process,
+                      shownMB: effectiveCapMB(process) ?? process.defaultCapMB,
                       tag: process.subLabel,
                       label: fmt(t.tagLimit, { role: roleLabel(props.role), tag: process.subLabel }),
-                      inheritedLabel: t.inherited,
+                      inheritedLabel: t.roleColumn,
                     }),
                   )
                 : h(
