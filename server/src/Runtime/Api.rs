@@ -62,7 +62,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_opt_u32(current_cap),
             json_opt_u32(role_manual_cap),
             json_opt_u32(tag_manual_cap),
-            state.policy.default_cap_mb(*role, p.is_audio, state.current_pressure),
+            state.policy.default_cap_mb(*role, p.sub_label.as_deref(), p.is_audio, state.current_pressure),
         );
     }
 
