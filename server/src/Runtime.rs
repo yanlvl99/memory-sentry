@@ -881,9 +881,9 @@ mod tests {
         );
         state.snapshot_captured_at_ms = 13_001;
         maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
-        let failures = &state.last_action.as_ref().expect("trim pass").failures;
-        assert_eq!(failures.len(), 2, "one trim per process: {failures:?}");
-        assert!(failures.iter().all(|f| f.contains("Trim {")), "{failures:?}");
+        let failures = &state.last_action.as_ref().expect("cap pass").failures;
+        assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
+        assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
         let releases = vec![
             (episode::Action::Release { id: renderer_id }, 99_000),
             (episode::Action::ReleaseAll, 99_000),
