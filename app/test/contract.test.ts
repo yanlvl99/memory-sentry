@@ -170,6 +170,7 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
       ],
     }),
     "1.0.0-rc.12",
+    "x64",
   );
   assert.equal(update?.version, "1.0.0");
   assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
@@ -181,16 +182,18 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
       body: Array.from({ length: 18 }, (_, i) => `- Change ${i + 1}`).join("\n"),
     }),
     "0.9.0",
+    "x64",
   );
   assert.equal(long?.notes.length, 18);
-  assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0"), null);
+  assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0", "x64"), null);
 });
 
 test("a draft release is ignored, and notes are capped", () => {
-  assert.equal(decodeRelease(release("v9.0.0", [], { draft: true }), "1.0.0"), null);
+  assert.equal(decodeRelease(release("v9.0.0", [], { draft: true }), "1.0.0", "x64"), null);
   const many = decodeRelease(
     release("v9.0.0", [], { body: Array.from({ length: 60 }, (_, i) => `- Change ${i}`).join("\n") }),
     "1.0.0",
+    "x64",
   );
   assert.equal(many?.notes.length, 50);
 });
@@ -217,8 +220,8 @@ test("prerelease installs see prereleases, stable installs do not", () => {
     release("v0.9.0", [], { prerelease: false }),
     release("v1.0.0-rc.14", [], { prerelease: true, draft: true }),
   ];
-  assert.equal(decodeReleases(list, "1.0.0-rc.12")?.version, "1.0.0-rc.13");
-  assert.equal(decodeReleases(list, "0.9.0"), null);
+  assert.equal(decodeReleases(list, "1.0.0-rc.12", "x64")?.version, "1.0.0-rc.13");
+  assert.equal(decodeReleases(list, "0.9.0", "x64"), null);
 });
 
 test("action bodies carry scope exactly", async () => {

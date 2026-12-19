@@ -84,7 +84,7 @@ function isPrerelease(version: string): boolean {
 export function decodeRelease(
   payload: unknown,
   currentVersion: string,
-  architecture = "x64",
+  architecture: string,
 ): UpdateInfo | null {
   const release = record(payload);
   if (!release || release["draft"] === true) return null;
@@ -117,7 +117,7 @@ export function decodeRelease(
 export function decodeReleases(
   payload: unknown,
   currentVersion: string,
-  architecture = "x64",
+  architecture: string,
 ): UpdateInfo | null {
   if (!Array.isArray(payload)) return null;
   let best: UpdateInfo | null = null;
@@ -172,7 +172,7 @@ async function fetchJson(url: string): Promise<unknown> {
 
 export async function fetchLatestUpdate(
   currentVersion: string,
-  architecture = "x64",
+  architecture: string,
 ): Promise<UpdateInfo | null> {
   // /releases/latest never returns a prerelease.
   if (isPrerelease(currentVersion)) {
