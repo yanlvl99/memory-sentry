@@ -1157,6 +1157,18 @@ accept_snapshot(&mut state, Vec::new(), now);
         monitor_pass(&mut state, now + 2_000);
         assert_eq!(state.telemetry.sample_interval_ms, Some(2_000));
         assert!(state.telemetry.page_fault_delta.is_some());
+        // Inspect failure clears metrics and derived rates.
+        let mut dead = scanned(u32::MAX - 3, Some("spotify.exe"));
+        dead.info.id.creation_time = 5;
+        dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
+        state.samples.insert(episode_id(u32::MAX - 3, 5), Sample { cpu_percent: Some(9.0), page_faults_delta: Some(3), page_faults_per_sec: Some(1.5), ..Sample::default() });
+        state.processes = vec![dead];
+        state.root_pid = Some(u32::MAX - 3);
+        state.last_status_request_ms = now + 4_000;
+        monitor_pass(&mut state, now + 4_000);
+        assert!(state.processes[0].metrics.is_none(), "inspect error clears metrics");
+        let sample = state.samples[&episode_id(u32::MAX - 3, 5)];
+        assert_eq!((sample.cpu_percent, sample.page_faults_delta, sample.page_faults_per_sec), (None, None, None));
     }
     #[test]
     fn pressure_mapping_and_scale() {
@@ -1554,6 +1566,10 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":16,"manualCapMB":40,"defaultCapMB":16"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");
         assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":null"#) && payload.contains(r#""errorCode":-1"#), "unmeasured: {payload}");
+        // Mixed measurement: overall unavailable, measured target keeps its value.
+        state.processes[0].metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""privateWorkingSet":false"#) && payload.contains(r#""privateWorkingSetMB":12.000"#) && payload.contains(r#""privateWorkingSetMB":null"#), "mixed: {payload}");
         for process in &mut state.processes {
             process.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
         }

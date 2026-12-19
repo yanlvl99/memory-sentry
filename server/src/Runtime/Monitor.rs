@@ -249,7 +249,8 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
         if inspect {
             match memleash::inspect(process.info.id) {
                 Ok(stats) => process.metrics = Some(stats),
-                Err(_) => continue,
+                // Unreadable now: stale metrics must not survive.
+                Err(_) => process.metrics = None,
             }
         }
         let id = episode_id(process.info.id.pid, process.info.id.creation_time);
