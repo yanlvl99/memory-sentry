@@ -803,8 +803,6 @@ targets.iter().any(|process| process.id == id)
     }
     if applied > 0 || !failures.is_empty() {
         state.last_action = Some(LastAction {
-            time: iso_now(),
-            applied,
             failures: failures.clone(),
         });
         for failure in failures.iter().take(6) {

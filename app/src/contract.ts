@@ -45,7 +45,6 @@ export interface Target {
   workingSetMB: number | null;
   privateWorkingSetMB: number | null;
   cpuPercent: number | null;
-  pageFaultsDelta: number | null;
   pageFaultsPerSec: number | null;
   capped: boolean;
   manual: boolean;
@@ -58,9 +57,7 @@ export interface Target {
 export interface Status {
   helper: { version: string; startedAt: string; architecture: Architecture };
   spotify: {
-    rootPid: number | null;
     windowState: WindowState;
-    windowStateReason: string;
     hiddenSeconds: number;
     clientForeground: boolean;
     clientStateAgeSeconds: number | null;
@@ -73,15 +70,11 @@ export interface Status {
     pressureLevel: Pressure;
     targets: Target[];
   };
-  lastAction: { time: string; applied: number; failures: string[] } | null;
   telemetry: {
     lastRestoreDurationMs: number | null;
-    lastRestoreAt: string | null;
     lastRestoreRestored: number;
     lastRestoreFailures: number;
-    pageFaultDelta: number | null;
     pageFaultsPerSecond: number | null;
-    sampleIntervalMs: number | null;
   };
   lastError: string;
   recentEvents: { time: string; level: EventLevel; message: string }[];
@@ -225,7 +218,6 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
     workingSetMB: numOrNullIn(t["workingSetMB"], `${path}.workingSetMB`, 0, 1048576),
     privateWorkingSetMB: numOrNullIn(t["privateWorkingSetMB"], `${path}.privateWorkingSetMB`, 0, 1048576),
     cpuPercent: numOrNullIn(t["cpuPercent"], `${path}.cpuPercent`, 0, 100),
-    pageFaultsDelta: numOrNullIn(t["pageFaultsDelta"], `${path}.pageFaultsDelta`, 0, Number.MAX_SAFE_INTEGER),
     pageFaultsPerSec: numOrNullIn(t["pageFaultsPerSec"], `${path}.pageFaultsPerSec`, 0, Number.MAX_SAFE_INTEGER),
     capped: bool(t["capped"], `${path}.capped`),
     manual: bool(t["manual"], `${path}.manual`),
@@ -252,19 +244,6 @@ export function decodeStatus(payload: unknown): Status {
   const config = decodeConfig(root["config"]);
   const version = str(helper["version"], "version");
   if (!version) fail("version");
-  const lastAction =
-    root["lastAction"] === null
-      ? null
-      : (() => {
-          const a = obj(root["lastAction"], "lastAction");
-          return {
-            time: str(a["time"], "time"),
-            applied: intIn(a["applied"], "applied", 0, 100000),
-            failures: arr(a["failures"], "failures").map((f, i) =>
-              str(f, `lastAction.failures[${i}]`),
-            ),
-          };
-        })();
   const rawTargets = arr(memory["targets"], "targets");
   return {
     helper: {
@@ -273,9 +252,7 @@ export function decodeStatus(payload: unknown): Status {
       architecture: architecture(helper["architecture"]),
     },
     spotify: {
-      rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "rootPid", 1, 4294967295),
       windowState: oneOf(spotify["windowState"], WINDOW_STATES, "windowState"),
-      windowStateReason: str(spotify["windowStateReason"], "windowStateReason"),
       hiddenSeconds: numIn(spotify["hiddenSeconds"], "hiddenSeconds", 0, Number.MAX_SAFE_INTEGER),
       clientForeground: bool(spotify["clientForeground"], "clientForeground"),
       clientStateAgeSeconds: numOrNullIn(
@@ -299,7 +276,6 @@ export function decodeStatus(payload: unknown): Status {
         decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
-    lastAction,
     telemetry: {
       lastRestoreDurationMs: numOrNullIn(
         telemetry["lastRestoreDurationMs"],
@@ -307,17 +283,14 @@ export function decodeStatus(payload: unknown): Status {
         0,
         Number.MAX_SAFE_INTEGER,
       ),
-      lastRestoreAt: strOrNull(telemetry["lastRestoreAt"], "lastRestoreAt"),
       lastRestoreRestored: intIn(telemetry["lastRestoreRestored"], "lastRestoreRestored", 0, 100000),
       lastRestoreFailures: intIn(telemetry["lastRestoreFailures"], "lastRestoreFailures", 0, 100000),
-      pageFaultDelta: numOrNullIn(telemetry["pageFaultDelta"], "pageFaultDelta", 0, Number.MAX_SAFE_INTEGER),
       pageFaultsPerSecond: numOrNullIn(
         telemetry["pageFaultsPerSecond"],
         "pageFaultsPerSecond",
         0,
         Number.MAX_SAFE_INTEGER,
       ),
-      sampleIntervalMs: numOrNullIn(telemetry["sampleIntervalMs"], "sampleIntervalMs", 0, Number.MAX_SAFE_INTEGER),
     },
     lastError: str(root["lastError"], "lastError"),
     recentEvents: arr(root["recentEvents"], "recentEvents").map((value, i) => {

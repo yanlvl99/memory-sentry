@@ -50,13 +50,12 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
             json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
             json_optional_number(sample.cpu_percent),
-            json_optional_u64(sample.page_faults_delta),
             json_optional_number(sample.page_faults_per_sec),
             capped,
             record.map(|r| r.manual).unwrap_or(false),
@@ -80,26 +79,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_quote(&e.message)
         );
     }
-
-    let last_action = state
-        .last_action
-        .as_ref()
-        .map(|action| {
-            let mut failures_buf = String::new();
-            for failure in action.failures.iter() {
-                if !failures_buf.is_empty() {
-                    failures_buf.push(',');
-                }
-                let _ = write!(failures_buf, "{}", json_quote(failure));
-            }
-            format!(
-                "{{\"time\":{},\"applied\":{},\"failures\":[{}]}}",
-                json_quote(&action.time),
-                action.applied,
-                failures_buf
-            )
-        })
-        .unwrap_or_else(|| "null".to_string());
 
     let hidden_seconds = if state.hidden_since_ms > 0 {
         now_ms().saturating_sub(state.hidden_since_ms) / 1000
@@ -129,31 +108,25 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf
     );
     let telemetry = format!(
-        "{{\"lastRestoreDurationMs\":{},\"lastRestoreAt\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultDelta\":{},\"pageFaultsPerSecond\":{},\"sampleIntervalMs\":{}}}",
+        "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
         json_optional_number(state.telemetry.last_restore_duration_ms),
-        json_optional_string(state.telemetry.last_restore_at.as_deref()),
         state.telemetry.last_restore_restored,
         state.telemetry.last_restore_failures,
-        json_optional_u64(state.telemetry.page_fault_delta),
-        json_optional_number(state.telemetry.page_faults_per_second),
-        json_optional_u64(state.telemetry.sample_interval_ms)
+        json_optional_number(state.telemetry.page_faults_per_second)
     );
 
     format!(
-        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
         CONTRACT_VERSION,
         json_quote(VERSION),
         json_quote(&state.started_at),
         json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
-        state.root_pid.map(|p| p.pid.to_string()).unwrap_or_else(|| "null".to_string()),
         json_quote(window_state_label(state)),
-        json_quote(&state.window_state_reason),
         hidden_seconds,
         state.client_foreground,
         json_optional_number(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
-        last_action,
         telemetry,
         json_quote(&state.last_error),
         events_buf
@@ -189,11 +162,6 @@ pub(crate) fn json_optional_number(value: Option<f64>) -> String {
     value
         .filter(|v| v.is_finite())
         .map(json_num)
-        .unwrap_or_else(|| "null".to_string())
-}
-pub(crate) fn json_optional_u64(value: Option<u64>) -> String {
-    value
-        .map(|v| v.to_string())
         .unwrap_or_else(|| "null".to_string())
 }
 pub(crate) fn json_optional_string(value: Option<&str>) -> String {

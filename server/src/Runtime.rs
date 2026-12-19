@@ -136,8 +136,6 @@ struct Event {
 
 #[derive(Clone, Debug)]
 struct LastAction {
-    time: String,
-    applied: usize,
     failures: Vec<String>,
 }
 
@@ -1719,8 +1717,9 @@ accept_snapshot(&mut state, Vec::new(), now);
             "tag cap in payload: {payload}"
         );
         assert!(
-            payload.contains(r#""rootPid":1"#)
-                && payload.contains(r#""windowState":"minimized""#),
+            payload.contains(r#""windowState":"minimized""#)
+                && !payload.contains(r#""rootPid""#)
+                && !payload.contains(r#""lastAction""#),
             "spotify block: {payload}"
         );
         assert!(
@@ -1743,7 +1742,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         state.telemetry.sample_interval_ms = Some(2_000);
         let payload = status_payload(&state);
         assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#), "measured: {payload}");
-        assert!(payload.contains(r#""pageFaultDelta":9,"pageFaultsPerSecond":4.500,"sampleIntervalMs":2000"#), "telemetry: {payload}");
+        assert!(payload.contains(r#""pageFaultsPerSecond":4.500"#) && !payload.contains(r#""pageFaultDelta""#), "telemetry: {payload}");
         let _ = fs::remove_dir_all(base);
     }
 }

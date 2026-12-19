@@ -3,9 +3,7 @@
   "contractVersion": 2,
   "helper": { "version": "1.0.0", "startedAt": "2026-12-19T00:00:00Z", "architecture": "x64" },
   "spotify": {
-    "rootPid": 100,
     "windowState": "minimized",
-    "windowStateReason": "fixture",
     "hiddenSeconds": 12,
     "clientForeground": false,
     "clientStateAgeSeconds": 1
@@ -25,20 +23,16 @@
     "systemAvailableMB": 2048,
     "pressureLevel": "normal",
     "targets": [
-      { "pid": 100, "creation": "1", "role": "Main", "subLabel": null, "workingSetMB": 32.5, "privateWorkingSetMB": 28.5, "cpuPercent": 0.5, "pageFaultsDelta": 3, "pageFaultsPerSec": 1.5, "capped": true, "manual": false, "limitMB": 32, "roleManualCapMB": null, "tagManualCapMB": null, "defaultCapMB": 32 },
-      { "pid": 101, "creation": "2", "role": "Audio", "subLabel": null, "workingSetMB": 46, "privateWorkingSetMB": 40, "cpuPercent": null, "pageFaultsDelta": null, "pageFaultsPerSec": null, "capped": true, "manual": false, "limitMB": 46, "roleManualCapMB": null, "tagManualCapMB": null, "defaultCapMB": 46 },
-      { "pid": 102, "creation": "3", "role": "Renderer", "subLabel": "#7", "workingSetMB": 30, "privateWorkingSetMB": 25, "cpuPercent": 1, "pageFaultsDelta": 0, "pageFaultsPerSec": 0, "capped": true, "manual": true, "limitMB": 40, "roleManualCapMB": null, "tagManualCapMB": 40, "defaultCapMB": 32 }
+      { "pid": 100, "creation": "1", "role": "Main", "subLabel": null, "workingSetMB": 32.5, "privateWorkingSetMB": 28.5, "cpuPercent": 0.5, "pageFaultsPerSec": 1.5, "capped": true, "manual": false, "limitMB": 32, "roleManualCapMB": null, "tagManualCapMB": null, "defaultCapMB": 32 },
+      { "pid": 101, "creation": "2", "role": "Audio", "subLabel": null, "workingSetMB": 46, "privateWorkingSetMB": 40, "cpuPercent": null, "pageFaultsPerSec": null, "capped": true, "manual": false, "limitMB": 46, "roleManualCapMB": null, "tagManualCapMB": null, "defaultCapMB": 46 },
+      { "pid": 102, "creation": "3", "role": "Renderer", "subLabel": "#7", "workingSetMB": 30, "privateWorkingSetMB": 25, "cpuPercent": 1, "pageFaultsPerSec": 0, "capped": true, "manual": true, "limitMB": 40, "roleManualCapMB": null, "tagManualCapMB": 40, "defaultCapMB": 32 }
     ]
   },
-  "lastAction": { "time": "2026-12-19T00:00:01Z", "applied": 3, "failures": [] },
   "telemetry": {
     "lastRestoreDurationMs": null,
-    "lastRestoreAt": null,
     "lastRestoreRestored": 0,
     "lastRestoreFailures": 0,
-    "pageFaultDelta": 3,
-    "pageFaultsPerSecond": 1.5,
-    "sampleIntervalMs": 1000
+    "pageFaultsPerSecond": 1.5
   },
   "lastError": "",
   "recentEvents": [
