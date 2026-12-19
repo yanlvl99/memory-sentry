@@ -71,15 +71,20 @@ return-to-focus latency and residual caps, and for Audio also track-skip
 latency and glitches. A level that produces a residual cap, an audio
 glitch or a hang is rejected outright, whatever RAM it saves.
 
-The pilot also runs paired A/C blocks in the primary cell (same design
-as stage 2, fewer blocks) purely to estimate paired-difference variance;
-sweep variance alone cannot size stage 2. After the pilot: freeze
+The pilot also runs 12 paired A/C blocks in the primary cell
+(`benchmark.py plan --arms AC --blocks 12`, six blocks in each order)
+purely to estimate paired-difference variance; sweep variance alone
+cannot size stage 2, and 12 pairs give a crude variance, which the
+sizing simulation must not pretend is precise. After the pilot: freeze
 candidate floors, guardrail thresholds (induced CPU, faults, release
-latency, server overhead) and the meaningful effect size in this
-document, with Yan's approval, **before** stage 2 starts. Block count is
-the smallest multiple of six whose expected bootstrap interval half-width
-for the primary median difference, simulated from pilot paired
-differences, is below that effect size. Stage 2 succeeds when the
+latency, server overhead), the meaningful effect size and the analyzer
+commit hash in this document, with Yan's approval, **before** stage 2
+starts. Block count is the smallest multiple of six such that, resampling
+the pilot paired differences with replacement to that many blocks
+(10,000 simulations, recorded seed; each simulation's interval by
+percentile bootstrap of the median, 2,000 resamples), the mean interval
+half-width is below the effect size **and** at least 80% of simulations
+exclude zero in the favorable direction. Stage 2 succeeds when the
 primary interval excludes zero in the favorable direction and every
 guardrail holds; residual caps and glitches report count/denominator
 with the rule-of-three upper bound when the count is zero.
@@ -88,22 +93,32 @@ with the rule-of-three upper bound when the count is zero.
 
 Arms:
 
-- **A — no tool:** Memory Sentry not running (uninstalled or stopped
-  after a foreground release), verified by the sampler preflight, which
-  is what lets it record Spotify samples as uncapped. The disabled-but-
-  running variant is not arm A; mixing variants would mix estimands.
+- **A — no tool:** the Custom App stays installed and the server is
+  stopped after a foreground release, so no cap can exist. That single
+  variant is arm A; uninstalled and disabled-but-running are different
+  counterfactuals and are not arm A, because mixing variants mixes
+  estimands. The sampler verifies no server process exists in any
+  session, at preflight and on every tick, which is what lets it record
+  Spotify samples as uncapped. Claims scope to "server stopped, app
+  installed", never to a machine that never had the product.
 - **B — frozen rc.11:** the exact released artifact, hash recorded.
 - **C — current build:** exact commit and MSI hash recorded.
 
-Primary estimand: the paired C−A difference in attributable private
-working set and induced CPU in the playing-minimized, warm-cache cell.
-Release latency and residual-cap rate on return are co-primary safety
-outcomes for B and C (arm A has no cap to release, so no A contrast).
-Every other scenario, cache stratum, metric and contrast is secondary or
-exploratory and labelled as such; the favorable cell is never picked
-after the fact. Guardrails: audio glitches, induced faults, server
-overhead. A failed guardrail makes the result negative even if resident
-memory falls. B is the old product whole, not a floor-only variant, so
+Primary estimand, singular: the paired C−A difference in attributable
+private working set in the playing-minimized, warm-cache cell, where a
+run's private working set is the median of its per-tick tree sums and a
+CPU rate is the counter delta between first and last episode sample over
+the episode window. Induced CPU is a guardrail with a frozen threshold,
+not a co-primary: a cost that must exclude zero in the favorable
+direction would fail by construction. Release latency and residual-cap
+rate on return are co-primary safety outcomes for B and C (arm A has no
+cap to release, so no A contrast). Every other scenario, cache stratum,
+metric and contrast is secondary or exploratory and labelled as such;
+the favorable cell is never picked after the fact. Guardrails: induced
+CPU, audio glitches, induced faults, server overhead. A failed guardrail
+makes the result negative even if resident memory falls. Memory
+Compression CPU is system-wide, so its paired difference carries other
+apps' noise; that limitation is recorded with any CPU claim. B is the old product whole, not a floor-only variant, so
 C−B describes product generations, never the effect of a floor alone.
 
 ## Design
@@ -131,18 +146,32 @@ C−B describes product generations, never the effect of a floor alone.
 - **Scenarios:** paused minimized/tray; playing minimized; playing
   visible but unfocused (that trigger is opt-in, so enable it explicitly
   for this cell and record it); return to focus after a declared time
-  out; declared external memory pressure; rapid track skipping while
-  playing; long dormant soak for actions-per-episode and overhead.
+  out; memory pressure, meaning playing-minimized Spotify plus a declared
+  external allocator holding a fixed commit so available memory stays in
+  the scarce band for the whole episode, the same workload at every sweep
+  level; rapid track skipping while playing; long dormant soak for
+  actions-per-episode and overhead. Pressure in the status payload is a
+  snapshot at episode start and is the entry stratum; a sweep run whose
+  observed stratum is not the intended one lands in its own cell, is
+  reported there, does not count toward the intended cell, and is replaced
+  by another run. It is never deleted: reaching scarce depends on the
+  level tested, so deleting wrong-stratum runs would select on dose.
 - **Fixed state per run, recorded:** Spotify and Spicetify versions,
   playlist/track and position, audio quality, volume, crossfade/autoplay,
   hardware acceleration, extensions, network, audio device, selected
   triggers and delay, manual limits, update check on/off. Windows build,
   CPU, RAM, pagefile, compression on/off, power plan and pressure at run
   start go in the run record too.
-- **Exclusions declared before running:** Spotify update mid-run, crash,
-  audio-device switch, user interaction outside the script, external load
-  above the frozen threshold. Excluded runs are listed with reasons;
-  excluding silently is choosing the result.
+- **Exclusions declared before running:** Spotify update mid-run,
+  audio-device switch, user interaction outside the script. Crash, hang,
+  audio glitch and residual cap are guardrail outcomes, never exclusions,
+  and safety counts include excluded runs so nothing leaves a denominator
+  by being excluded. External load is recorded as context, not an
+  exclusion: load can be induced by the treatment itself, so excluding
+  on it would bias toward C. An excluded run is listed with its reason
+  and its block is replaced by an appended block with the same arm order
+  and a new block number, declared before stage 2, never decided after
+  seeing the paired difference.
 - **Statistics.** The paired block is the unit. Report paired differences
   (C−A, B−A, C−B) as median, IQR, p95, bootstrap 95% interval for the
   median and n, per scenario and cache stratum. Block count for stage 2
@@ -159,7 +188,11 @@ C−B describes product generations, never the effect of a floor alone.
   that does not come out of the published CSV and run record does not
   get published. Inconclusive is a result: the analyzer exits non-zero
   on incomplete blocks or missing metrics when asked to require
-  completeness, and excluded runs are listed with reasons.
+  completeness, and excluded runs are listed with reasons. Completeness
+  is judged over the cells present in the CSV; the planned block count
+  lives in the run record and is checked against it by the operator, so
+  a short file cannot pass as a finished design. Bootstrap intervals in
+  the pilot, at sweep repetition counts, are descriptive only.
 
 ## Collecting
 
@@ -186,13 +219,22 @@ python scripts/benchmark.py validate joined.csv
 python scripts/benchmark.py analyze --require-complete joined.csv
 ```
 
-One collector invocation per run and phase; `run_id` is never reused.
-Episode duration is 120 s for every arm of a block, starting after the
-background delay has elapsed and the cap state is visible in the status
-payload. Return-to-focus runs declare their time out (10 min default
-cell) in the run record. The pressure scenario records the external
-workload and the observed available-memory band; a scarcity sweep run
-only counts when the joined status payload reports `scarce`.
+One collector invocation per run and phase; `run_id` is never reused,
+and sweep repetitions need distinct sessions. The episode starts at a
+fixed offset, 10 s after the scenario action (minimize, tray, unfocus),
+the same clock in every arm including A, which has no cap to wait for;
+starting C after its trim and A whenever would mix product effect with
+clock offset while resident memory decays on its own. The configured
+background delay is fixed state, recorded, and below that offset.
+Episode duration is 120 s for every arm of a block, sampled every
+second; the analyzer marks a run incomplete when the sampled window is
+under 110 s, when a B/C background episode shows no cap, or when a sweep
+run's swept role is not capped at exactly the declared level on every
+sample (a residual tag limit beating the role limit fails there, not in
+the Pareto picture). An Audio sweep run also needs its track-skip
+latency recorded. Return-to-focus runs declare their time out (10 min
+default cell) in the run record. The pressure scenario records the
+external workload and the observed available-memory band.
 
 CI runs only the harness tests and the synthetic fixture
 (`scripts/fixtures/benchmark-synthetic.csv`, test data, not a result).
