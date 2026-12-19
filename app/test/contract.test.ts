@@ -6,6 +6,7 @@ import test from "node:test";
 import { clearManualCap, setManualCap, trimProcess, trimRole } from "../src/api";
 import {
   ApiError,
+  CONTRACT_VERSION,
   effectiveCapMB,
   scopeKey,
   decodeActionResponse,
@@ -15,8 +16,41 @@ import {
 } from "../src/contract";
 import { decodeRelease, decodeReleases, isNewerVersion } from "../src/update";
 
+type Obj = Record<string, unknown>;
+
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(join(process.cwd(), "..", "contract", "fixtures", name), "utf8"));
+}
+
+/** Mutable deep copy of the status fixture for negative cases. */
+function statusFixture(): {
+  helper: Obj;
+  config: Obj;
+  memory: { targets: Obj[] };
+  [key: string]: unknown;
+} {
+  return JSON.parse(JSON.stringify(fixture("status.json")));
+}
+
+function throwsKind(fn: () => unknown, kind: ApiError["kind"], code?: string): void {
+  assert.throws(
+    fn,
+    (err: unknown) =>
+      err instanceof ApiError && err.kind === kind && (code === undefined || err.code === code),
+  );
+}
+
+const REPO = "https://github.com/yanlvl99/memory-sentry";
+
+function release(tag: string, assets: string[] = [], extra: Obj = {}): Obj {
+  return {
+    tag_name: tag,
+    html_url: `${REPO}/releases/tag/${tag}`,
+    assets: assets.map((name) => ({
+      browser_download_url: `${REPO}/releases/download/${tag}/${name}`,
+    })),
+    ...extra,
+  };
 }
 
 test("status fixture decodes with policy values intact", () => {
@@ -35,22 +69,16 @@ test("status fixture decodes with policy values intact", () => {
 });
 
 test("a partial manual-cap shape fails closed", () => {
-  const partial = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-  };
+  const partial = statusFixture();
   delete partial.memory.targets[2]!["tagManualCapMB"];
-  assert.throws(() => decodeStatus(partial), (err: unknown) => err instanceof ApiError);
-  const outOfRange = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-  };
+  throwsKind(() => decodeStatus(partial), "decode");
+  const outOfRange = statusFixture();
   outOfRange.memory.targets[2]!["roleManualCapMB"] = 3;
-  assert.throws(() => decodeStatus(outOfRange), (err: unknown) => err instanceof ApiError);
+  throwsKind(() => decodeStatus(outOfRange), "decode");
 });
 
 test("an unknown architecture decodes instead of killing status", () => {
-  const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    helper: Record<string, unknown>;
-  };
+  const payload = statusFixture();
   payload.helper["architecture"] = "unsupported (0x0200)";
   assert.equal(decodeStatus(payload).helper.architecture, "unknown");
 });
@@ -72,34 +100,22 @@ test("error fixture becomes a typed ApiError", () => {
 test("action response decodes the nested status", () => {
   const status = decodeActionResponse({
     ok: true,
-    contractVersion: 2,
+    contractVersion: CONTRACT_VERSION,
     status: fixture("status.json"),
   });
   assert.equal(status.helper.version, "1.0.0");
 });
 
 test("a different contract version is incompatible, not a decode error", () => {
-  const payload = fixture("status.json") as Record<string, unknown>;
-  assert.throws(
-    () => decodeStatus({ ...payload, contractVersion: 1 }),
-    (err: unknown) => err instanceof ApiError && err.kind === "incompatible",
-  );
-  assert.throws(
-    () => decodeStatus({ ok: true }),
-    (err: unknown) => err instanceof ApiError && err.kind === "incompatible",
-  );
+  const payload = statusFixture();
+  throwsKind(() => decodeStatus({ ...payload, contractVersion: 1 }), "incompatible");
+  throwsKind(() => decodeStatus({ ok: true }), "incompatible");
 });
 
 test("unknown enums are incompatible, malformed fields fail closed", () => {
-  const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
-    memory: { targets: Record<string, unknown>[] };
-    config: Record<string, unknown>;
-  };
+  const payload = statusFixture();
   payload.memory.targets[0]!["role"] = "Nope";
-  assert.throws(
-    () => decodeStatus(payload),
-    (err: unknown) => err instanceof ApiError && err.kind === "incompatible",
-  );
+  throwsKind(() => decodeStatus(payload), "incompatible");
   payload.memory.targets[0]!["role"] = "Main";
   payload.config["hiddenDelaySeconds"] = 999;
   assert.throws(
@@ -110,19 +126,17 @@ test("unknown enums are incompatible, malformed fields fail closed", () => {
 });
 
 test("ok must be true on success payloads", () => {
-  const payload = fixture("status.json") as Record<string, unknown>;
-  assert.throws(
+  const payload = statusFixture();
+  throwsKind(
     () => decodeStatus({ ...payload, ok: false, error: "Nope.", errorCode: "bad_request" }),
-    (err: unknown) => err instanceof ApiError && err.kind === "http" && err.code === "bad_request",
+    "http",
+    "bad_request",
   );
-  assert.throws(
-    () => decodeStatus({ ...payload, ok: undefined }),
-    (err: unknown) => err instanceof ApiError && err.kind === "decode",
-  );
+  throwsKind(() => decodeStatus({ ...payload, ok: undefined }), "decode");
 });
 
 test("unknown fields and unknown error codes are tolerated", () => {
-  const payload = fixture("status.json") as Record<string, unknown>;
+  const payload = statusFixture();
   assert.equal(decodeStatus({ ...payload, futureField: 1 }).config.enabled, true);
   assert.equal(decodeError({ error: "x", errorCode: "future" }, 500).code, "unknown");
 });
@@ -137,43 +151,27 @@ test("update versions compare as semver, prereleases included", () => {
 
 test("a newer GitHub release decodes with the x64 MSI preferred", () => {
   const update = decodeRelease(
-    {
-      tag_name: "v1.0.0",
+    release("v1.0.0", [], {
       name: "Memory Sentry 1.0.0",
       body: "## What changed\n- Caps active audio\n- [Docs](https://example.com)\n\nFull changelog: x",
-      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
       published_at: "2026-12-20T00:00:00Z",
       assets: [
-        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-arm64.msi" },
-        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-x64.msi" },
+        { browser_download_url: `${REPO}/releases/download/v1.0.0/app-arm64.msi` },
+        { browser_download_url: `${REPO}/releases/download/v1.0.0/app-x64.msi` },
         { browser_download_url: "https://evil.example/app-x64.msi" },
       ],
-    },
+    }),
     "1.0.0-rc.12",
   );
   assert.equal(update?.version, "1.0.0");
   assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
   assert.match(update?.downloadUrl ?? "", /app-x64\.msi$/);
-  const arm = decodeRelease(
-    {
-      tag_name: "v1.0.0",
-      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
-      assets: [
-        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-x64.msi" },
-        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-arm64.msi" },
-      ],
-    },
-    "0.9.0",
-    "arm64",
-  );
+  const arm = decodeRelease(release("v1.0.0", ["app-x64.msi", "app-arm64.msi"]), "0.9.0", "arm64");
   assert.match(arm?.downloadUrl ?? "", /app-arm64\.msi$/);
   const long = decodeRelease(
-    {
-      tag_name: "v1.0.0",
+    release("v1.0.0", [], {
       body: Array.from({ length: 18 }, (_, i) => `- Change ${i + 1}`).join("\n"),
-      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
-      assets: [],
-    },
+    }),
     "0.9.0",
   );
   assert.equal(long?.notes.length, 18);
@@ -182,9 +180,9 @@ test("a newer GitHub release decodes with the x64 MSI preferred", () => {
 
 test("prerelease installs see prereleases, stable installs do not", () => {
   const list = [
-    { tag_name: "v1.0.0-rc.13", prerelease: true, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0-rc.13", assets: [] },
-    { tag_name: "v0.9.0", prerelease: false, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v0.9.0", assets: [] },
-    { tag_name: "v1.0.0-rc.14", prerelease: true, draft: true, html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0-rc.14", assets: [] },
+    release("v1.0.0-rc.13", [], { prerelease: true }),
+    release("v0.9.0", [], { prerelease: false }),
+    release("v1.0.0-rc.14", [], { prerelease: true, draft: true }),
   ];
   assert.equal(decodeReleases(list, "1.0.0-rc.12")?.version, "1.0.0-rc.13");
   assert.equal(decodeReleases(list, "0.9.0"), null);
@@ -198,7 +196,7 @@ test("action bodies carry scope exactly", async () => {
     return {
       ok: true,
       status: 200,
-      json: async () => ({ ok: true, contractVersion: 2, status: fixture("status.json") }),
+      json: async () => ({ ok: true, contractVersion: CONTRACT_VERSION, status: fixture("status.json") }),
     };
   }) as typeof fetch;
   try {

@@ -801,27 +801,24 @@ mod tests {
     }
 
     #[test]
-    fn contract_v2_fixtures_match_the_wire_shape() {
-        // Shared with the TypeScript decoder tests; both sides read the same files.
-        let status = include_str!("../../../contract/fixtures/status.json");
-        let config = include_str!("../../../contract/fixtures/config.json");
-        let error = include_str!("../../../contract/fixtures/error.json");
-        for fixture in [status, config, error] {
-            assert!(fixture.contains("\"contractVersion\": 2"), "{fixture}");
-        }
-        for key in [
-            "helper", "architecture", "spotify", "windowState", "config", "policy", "memory",
-            "targets", "defaultCapMB", "roleManualCapMB", "tagManualCapMB", "telemetry", "lastError", "recentEvents",
+    fn contract_fixtures_match_the_wire_shape() {
+        // Shared with the TypeScript decoder tests, which decode them fully;
+        // this side only pins the version both sides agree on.
+        for fixture in [
+            include_str!("../../../contract/fixtures/status.json"),
+            include_str!("../../../contract/fixtures/config.json"),
+            include_str!("../../../contract/fixtures/error.json"),
         ] {
-            assert!(status.contains(&format!("\"{key}\"")), "fixture key {key}");
+            assert!(
+                fixture.contains(&format!("\"contractVersion\": {CONTRACT_VERSION}")),
+                "{fixture}"
+            );
         }
-        for key in ["enabled", "hiddenDelaySeconds", "refreshIntervalMs", "policy", "minMB", "maxMB"] {
-            assert!(config.contains(&format!("\"{key}\"")), "config fixture key {key}");
-        }
-        assert!(error.contains("\"errorCode\": \"bad_request\""));
         assert_eq!(
             error_payload("bad_request", "Nope."),
-            r#"{"ok":false,"contractVersion":2,"error":"Nope.","errorCode":"bad_request"}"#
+            format!(
+                r#"{{"ok":false,"contractVersion":{CONTRACT_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
+            )
         );
     }
 
