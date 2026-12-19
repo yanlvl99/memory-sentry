@@ -30,6 +30,11 @@ param(
   [Parameter(Mandatory)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
+function Format-InvariantNumber($value) {
+  if ($null -eq $value -or $value -eq '') { return '' }
+  return [Convert]::ToString($value,
+    [Globalization.CultureInfo]::InvariantCulture)
+}
 $columns = 'run_id,session,timestamp_ms,tick,arm,scenario,cache,block,sequence,phase,pid,creation_time,process_name,role,tag,sweep_role,sweep_level_mb,pressure,private_ws_mb,working_set_mb,commit_mb,cpu_seconds,page_faults,capped,cap_mb,available_mb,pages_input_per_sec,page_reads_per_sec,event,event_value_ms,excluded,exclusion_reason'
 
 if ($RunId -notmatch '^[A-Za-z0-9._-]+$' -or $Session -notmatch '^[A-Za-z0-9._-]+$') {
@@ -139,15 +144,26 @@ try {
             $target.Entry.CreationDate.ToFileTimeUtc() } else { '' } }
         $capped = if ($Arm -eq 'A' -and $target.Name -eq 'Spotify') { 0 } else { '' }
         $row = @(
-          $RunId, $Session, $timestamp, $tick, $Arm, $Scenario, $Cache,
-          $Block, $Sequence, $Phase, $target.Entry.ProcessId, $creation,
-          $target.Name, '', '', $SweepRole, $(if ($SweepLevelMb) { $SweepLevelMb } else { '' }), '',
-          $privateWs, ($process.WorkingSet64 / 1MB),
-          ($process.PrivateMemorySize64 / 1MB),
-          $process.TotalProcessorTime.TotalSeconds,
-          $target.Entry.PageFaults, $capped, '',
-          $memory.AvailableMBytes, $memory.PagesInputPersec,
-          $memory.PageReadsPersec, '', '', 0, ''
+          $RunId, $Session,
+          (Format-InvariantNumber $timestamp),
+          (Format-InvariantNumber $tick), $Arm, $Scenario, $Cache,
+          (Format-InvariantNumber $Block),
+          (Format-InvariantNumber $Sequence), $Phase,
+          (Format-InvariantNumber $target.Entry.ProcessId),
+          (Format-InvariantNumber $creation),
+          $target.Name, '', '', $SweepRole,
+          $(if ($SweepLevelMb) {
+            Format-InvariantNumber $SweepLevelMb } else { '' }), '',
+          (Format-InvariantNumber $privateWs),
+          (Format-InvariantNumber ($process.WorkingSet64 / 1MB)),
+          (Format-InvariantNumber ($process.PrivateMemorySize64 / 1MB)),
+          (Format-InvariantNumber $process.TotalProcessorTime.TotalSeconds),
+          (Format-InvariantNumber $target.Entry.PageFaults),
+          (Format-InvariantNumber $capped), '',
+          (Format-InvariantNumber $memory.AvailableMBytes),
+          (Format-InvariantNumber $memory.PagesInputPersec),
+          (Format-InvariantNumber $memory.PageReadsPersec),
+          '', '', (Format-InvariantNumber 0), ''
         ) -join ','
         $writer.WriteLine($row)
       } catch {
