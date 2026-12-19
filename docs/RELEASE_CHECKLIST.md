@@ -7,8 +7,8 @@ Do not call the release stable until all required desktop tests are complete.
 - [ ] The validation commands in [DEVELOPMENT.md](DEVELOPMENT.md#validate) pass.
 - [ ] Windows x64 and ARM64 builds succeed (x86_64-pc-windows-msvc and aarch64-pc-windows-msvc).
 - [ ] The WiX toolset builds the per-user MSI in CI.
-- [ ] Only the official MSI and its SHA-256 checksum are uploaded and independently verified.
-- [ ] Setup version and the version stated in README agree; the changelog accurately describes the unreleased changes.
+- [ ] Only the official MSIs (x64 and ARM64) and their SHA-256 checksums are uploaded and independently verified.
+- [ ] The MSI file names and the server `--version` agree with the version in `server/Cargo.toml` (the MSI ProductVersion is its numeric prefix, without any prerelease suffix); the changelog accurately describes the unreleased changes.
 - [ ] Root README is valid and points at the GitHub Releases MSI as the only installation method.
 - [ ] No Node.js requirement remains for new server installations. Any remaining Node dependency is clearly documented as legacy recovery only.
 

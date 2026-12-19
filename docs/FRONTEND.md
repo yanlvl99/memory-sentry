@@ -19,7 +19,7 @@ it distinguishes instead of the server's message; any other code reads as a gene
 dashboard does not understand, or an unknown role/window state/pressure/event level, shows the
 "versions do not match" screen instead. Malformed or out-of-range values
 are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy
-range). Unknown fields are ignored. Requests time out after 5 s. The sample payloads in
+range). Unknown fields are ignored. Requests, including reading the response body, time out after 5 s. The sample payloads in
 `contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognized
 `helper.architecture` decodes as `unknown`, and the update download falls back to the release page
 instead of offering a wrong-architecture installer.
@@ -39,8 +39,7 @@ Spotify's notification (4 s for success, 8 s for errors); deactivation does not 
 the Disabled pill and the switch already show it. If the host notification is missing or throws,
 the same text falls back to the banner. No toast, success or error (copy, update check,
 reconnection), replaces or clears a save/action error banner: a failed save or action stays as
-a banner until the next save/action attempt. Validation stays inline
-in its menu. An automatic update check only adds the Update tab.
+a banner until the next save/action attempt. Validation stays inline in its menu. An automatic update check only adds the Update tab.
 
 Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says which wins).
 Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
@@ -70,7 +69,7 @@ and the automatic-check switch. A prerelease install reads the `/releases` list 
 `localStorage` for 24 h per installed version. Fresh and cached results pass the same check
 before use: the release page names that version, the download is that page or the
 matching-architecture MSI under the same tag (the page when the architecture is unknown), and
-the published date is a real date. Nothing downloads or installs by itself.
+the published date is a real date, and a cache timestamp in the future is discarded. Nothing downloads or installs by itself.
 
 ## Measured scale
 
