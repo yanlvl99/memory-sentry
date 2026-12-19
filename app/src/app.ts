@@ -16,7 +16,7 @@ import {
   trimRole,
 } from "./api";
 import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
-import { errorText, fmt, levelLabel, locale, localizeEvent, roleLabel, t, windowLabel } from "./i18n";
+import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
 import { Fragment, h, useEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { fetchLatestUpdate, type UpdateInfo } from "./update";
 
@@ -709,7 +709,7 @@ export function App(): ReactElement {
                     width: `${Math.max(1.5, (mb / totalMB) * 100)}%`,
                     background: ROLE_COLORS[target.role],
                   },
-                  "aria-label": `${roleLabel(target.role)}${target.subLabel ? ` ${target.subLabel}` : ""} · ${formatMB(mb)} MB · ${pct}%`,
+                  "aria-label": `${target.role}${target.subLabel ? ` ${target.subLabel}` : ""} · ${formatMB(mb)} MB · ${pct}%`,
                   onClick: () => setExpandedRole(target.role),
                 });
               }),
@@ -900,14 +900,14 @@ export function App(): ReactElement {
             onClose: closeMenu,
           },
             h("div", { className: "mss-menu-head" },
-              menu.target?.subLabel ?? roleLabel(menu.role)),
+              menu.target?.subLabel ?? menu.role),
             menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
               : null,
             h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item",
                   onClick: () => { void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
-                  fmt(t.trimAllRole, { role: roleLabel(menu.role) })),
+                  fmt(t.trimAllRole, { role: menu.role })),
             menu.target
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
@@ -941,33 +941,26 @@ const ICON_PATHS: Record<string, string[]> = {
   "copy": ["M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z", "M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"],
   "download": ["M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z", "M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"],
   "link-external": ["M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"],
+  // Official Octicons mark-github (MIT), drawn at 20px in a 32px target.
+  "github": ["M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11"],
 };
-function Icon(props: { name: keyof typeof ICON_PATHS }): ReactElement {
-  return h(
-    "svg",
-    { className: "mss-icon", width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": "true", focusable: "false" },
-    (ICON_PATHS[props.name] ?? []).map((d) => h("path", { key: d, d })),
-  );
-}
-
-// Official Octicons mark-github path (MIT), drawn at 20px in a 32px target.
-function GitHubIcon(): ReactElement {
+function Icon(props: { name: keyof typeof ICON_PATHS; size?: number }): ReactElement {
+  const size = props.size ?? 16;
   return h(
     "svg",
     {
       className: "mss-icon",
-      width: 20,
-      height: 20,
-      viewBox: "0 0 24 24",
+      width: size,
+      height: size,
+      viewBox: props.name === "github" ? "0 0 24 24" : "0 0 16 16",
       fill: "currentColor",
       "aria-hidden": "true",
       focusable: "false",
     },
-    h("path", {
-      d: "M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436c.55.096.756-.233.756-.522c0-.262-.013-1.128-.013-2.049c-2.764.509-3.479-.674-3.699-1.292c-.124-.317-.66-1.293-1.127-1.554c-.385-.207-.936-.715-.014-.729c.866-.014 1.485.797 1.691 1.128c.99 1.663 2.571 1.196 3.204.907c.096-.715.385-1.196.701-1.471c-2.448-.275-5.005-1.224-5.005-5.432c0-1.196.426-2.186 1.128-2.956c-.111-.275-.496-1.402.11-2.915c0 0 .921-.288 3.024 1.128a10.2 10.2 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371c2.104-1.43 3.025-1.128 3.025-1.128c.605 1.513.221 2.64.111 2.915c.701.77 1.127 1.747 1.127 2.956c0 4.222-2.571 5.157-5.019 5.432c.399.344.743 1.004.743 2.035c0 1.471-.014 2.654-.014 3.025c0 .289.206.618.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11",
-    }),
+    (ICON_PATHS[props.name] ?? []).map((d) => h("path", { key: d, d })),
   );
 }
+
 
 // The product mark is its own composition bar on a 32-unit grid: a #252525
 // tile (rx 7) with four segments at y 11, height 10, rx 1, widths 8/6/4/2
@@ -1164,7 +1157,7 @@ function Header(props: {
             title: `${t.contact} · ${t.issues}`,
             label: `${t.contact}: ${t.issues}`,
           },
-          h(GitHubIcon, null),
+          h(Icon, { name: "github", size: 20 }),
         ),
       ),
   );
@@ -1496,7 +1489,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
         type: "button",
         id: `mss-role-${props.role}`,
         className: "mss-role-row",
-        "aria-label": `${roleLabel(props.role)} · ${formatMB(total)} MB · ${limitText}`,
+        "aria-label": `${props.role} · ${formatMB(total)} MB · ${limitText}`,
         onClick: props.onToggle,
         onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
           event.preventDefault();
@@ -1507,7 +1500,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
         "span",
         { className: "mss-role-name" },
         h("span", { className: "mss-role-dot", "aria-hidden": "true", style: { background: ROLE_COLORS[props.role] } }),
-        h("span", null, roleLabel(props.role)),
+        h("span", null, props.role),
         tags.map((tag) => h("span", { className: "mss-subtag", key: tag }, tag)),
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
@@ -1541,7 +1534,7 @@ function RoleDetail(props: RoleRowProps & {
     return h(LimitValue, {
       valueMB: pinned ?? inherited,
       source: pinned !== null ? "manual" : tag && target.roleManualCapMB !== null ? "role" : "automatic",
-      label: tag ? fmt(t.tagLimit, { role: roleLabel(props.role), tag }) : fmt(t.manualLimit, { role: roleLabel(props.role) }),
+      label: tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role }),
       disabled: controlsDisabled,
       onOpen: (x: number, y: number) => props.onLimitMenu(x, y, target, tag),
     });
@@ -1566,7 +1559,7 @@ function RoleDetail(props: RoleRowProps & {
         "h2",
         { id: "mss-detail-title", className: "mss-detail-title" },
         h("span", { className: "mss-role-dot", "aria-hidden": "true", style: { background: ROLE_COLORS[props.role] } }),
-        roleLabel(props.role),
+        props.role,
       ),
       h("span", { className: "mss-detail-total mss-num" },
         `${formatMB(total)} MB${state.tone === "on" ? "" : ` · ${state.text}`}`),
@@ -1575,7 +1568,7 @@ function RoleDetail(props: RoleRowProps & {
         {
           type: "button",
           className: "mss-menu-btn",
-          "aria-label": `${t.processActions} · ${roleLabel(props.role)}`,
+          "aria-label": `${t.processActions} · ${props.role}`,
           "aria-haspopup": "menu",
           onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
             const rect = event.currentTarget.getBoundingClientRect();
@@ -1606,7 +1599,7 @@ function RoleDetail(props: RoleRowProps & {
             { className: "mss-process-pid" },
             process.subLabel
               ? h("span", { className: "mss-subtag mss-subtag-strong" }, process.subLabel)
-              : h("span", null, roleLabel(process.role)),
+              : h("span", null, process.role),
             props.debug && process.cpuPercent !== null
               ? h("span", { className: "mss-muted mss-num" },
                   `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`)
@@ -1623,7 +1616,7 @@ function RoleDetail(props: RoleRowProps & {
             {
               type: "button",
               className: "mss-menu-btn",
-              "aria-label": `${t.processActions} · ${roleLabel(props.role)}${process.subLabel ? ` ${process.subLabel}` : ""}`,
+              "aria-label": `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
               "aria-haspopup": "menu",
               "aria-expanded": props.menuPid === process.pid,
               onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
@@ -1734,7 +1727,7 @@ function Settings(props: {
 function SettingRow(props: {
   id: string;
   label: string;
-  description?: string;
+  description: string;
   children?: ReactElement;
 }): ReactElement {
   return h(
@@ -1744,9 +1737,7 @@ function SettingRow(props: {
       "div",
       { className: "mss-setting-label" },
       h("span", null, props.label),
-      props.description
-        ? h("span", { id: `mss-setting-${props.id}-desc`, className: "mss-hint" }, props.description)
-        : null,
+      h("span", { id: `mss-setting-${props.id}-desc`, className: "mss-hint" }, props.description),
     ),
     props.children,
   );
@@ -1822,6 +1813,18 @@ function Diagnostics(props: {
       : status.memory.pressureLevel === "plentiful"
         ? t.pressurePlentiful
         : t.pressureNormal;
+  const num1 = (value: number | null, suffix = ""): string =>
+    value === null
+      ? "—"
+      : `${value.toLocaleString(locale, { maximumFractionDigits: 1 })}${suffix}`;
+  const columns: [string, boolean, (target: Target) => string][] = [
+    [t.roleColumn, false, (x) => `${x.role}${x.subLabel ? ` ${x.subLabel}` : ""}`],
+    ["PID", true, (x) => String(x.pid)],
+    [t.memoryColumn, true, (x) => `${formatMB(residentMB(status, x))} MB`],
+    [t.limitColumn, true, (x) => (x.capped && x.limitMB !== null ? `${x.limitMB} MB` : "—")],
+    [t.cpu, true, (x) => num1(x.cpuPercent, "%")],
+    [t.faultsPerSec, true, (x) => num1(x.pageFaultsPerSec)],
+  ];
 
   return h(
     "section",
@@ -1919,12 +1922,9 @@ function Diagnostics(props: {
                     h(
                       "tr",
                       null,
-                      h("th", { scope: "col" }, t.roleColumn),
-                      h("th", { scope: "col", className: "mss-num" }, "PID"),
-                      h("th", { scope: "col", className: "mss-num" }, t.memoryColumn),
-                      h("th", { scope: "col", className: "mss-num" }, t.limitColumn),
-                      h("th", { scope: "col", className: "mss-num" }, t.cpu),
-                      h("th", { scope: "col", className: "mss-num" }, t.faultsPerSec),
+                      columns.map(([label, num]) =>
+                        h("th", { key: label, scope: "col", className: num ? "mss-num" : undefined }, label),
+                      ),
                     ),
                   ),
                   h(
@@ -1934,23 +1934,8 @@ function Diagnostics(props: {
                       h(
                         "tr",
                         { key: `${target.pid}:${target.creation}` },
-                        h("td", null, `${roleLabel(target.role)}${target.subLabel ? ` ${target.subLabel}` : ""}`),
-                        h("td", { className: "mss-num" }, String(target.pid)),
-                        h("td", { className: "mss-num" }, `${formatMB(residentMB(status, target))} MB`),
-                        h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${target.limitMB} MB` : "—"),
-                        h(
-                          "td",
-                          { className: "mss-num" },
-                          target.cpuPercent === null
-                            ? "—"
-                            : `${target.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`,
-                        ),
-                        h(
-                          "td",
-                          { className: "mss-num" },
-                          target.pageFaultsPerSec === null
-                            ? "—"
-                            : target.pageFaultsPerSec.toLocaleString(locale, { maximumFractionDigits: 1 }),
+                        columns.map(([label, num, value]) =>
+                          h("td", { key: label, className: num ? "mss-num" : undefined }, value(target)),
                         ),
                       ),
                     ),
@@ -2079,7 +2064,7 @@ function WarningDialog(props: {
       h(
         "h2",
         { id: "mss-warning-title", className: "mss-h2" },
-        fmt(t.lowLimitTitle, { role: roleLabel(props.warning.role) }),
+        fmt(t.lowLimitTitle, { role: props.warning.role }),
       ),
       h(
         "p",

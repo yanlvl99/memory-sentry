@@ -1,7 +1,7 @@
 // Typed UI strings. English is the shape; Portuguese must match it key for key,
 // so a missing translation is a compile error instead of a fallback at runtime.
 
-import { ApiError, type EventLevel, type Role, type WindowState } from "./contract";
+import { ApiError, type EventLevel, type WindowState } from "./contract";
 
 const en = {
   title: "Memory Sentry",
@@ -333,10 +333,6 @@ export function fmt(template: string, vars: Record<string, string | number>): st
   let out = template;
   for (const [name, value] of Object.entries(vars)) out = out.replaceAll(`{${name}}`, String(value));
   return out;
-}
-
-export function roleLabel(role: Role): string {
-  return role;
 }
 
 export function windowLabel(state: WindowState): string {

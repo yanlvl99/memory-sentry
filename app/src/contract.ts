@@ -128,9 +128,6 @@ function num(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) fail(path);
   return value as number;
 }
-function numOrNull(value: unknown, path: string): number | null {
-  return value === null ? null : num(value, path);
-}
 function numIn(value: unknown, path: string, min: number, max: number): number {
   const n = num(value, path);
   if (n < min || n > max) fail(path);
@@ -239,6 +236,13 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
   };
 }
 
+/** An unrecognised architecture only loses the matching-MSI shortcut
+ * (update falls back to the release page); it must not kill status. */
+function architecture(value: unknown): Architecture {
+  const arch = str(value, "architecture");
+  return arch === "x64" || arch === "arm64" ? arch : "unknown";
+}
+
 export function decodeStatus(payload: unknown): Status {
   const root = checkContract(payload);
   const helper = obj(root["helper"], "helper");
@@ -266,13 +270,7 @@ export function decodeStatus(payload: unknown): Status {
     helper: {
       version,
       startedAt: str(helper["startedAt"], "startedAt"),
-      // An unrecognised architecture only loses the matching-MSI shortcut
-      // (update falls back to the release page); it must not kill status.
-      architecture: (["x64", "arm64"] as const).includes(
-        str(helper["architecture"], "architecture") as "x64" | "arm64",
-      )
-        ? (helper["architecture"] as Architecture)
-        : "unknown",
+      architecture: architecture(helper["architecture"]),
     },
     spotify: {
       rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "rootPid", 1, 4294967295),
