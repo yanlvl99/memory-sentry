@@ -94,10 +94,11 @@ See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for more details.
 
 ## Development
 
-The project uses Rust for the Windows server and JavaScript for the Spicetify Custom App.
+The project uses Rust for the Windows server and TypeScript for the Spicetify Custom App.
 
 Requirements:
 - Stable Rust toolchain.
+- Node.js 22+ for the Custom App build.
 
 Run the main checks from the repository root:
 
@@ -115,6 +116,7 @@ See the [Development Guide](docs/DEVELOPMENT.md) for build, packaging, and testi
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Benchmarking Guide](docs/BENCHMARKING.md)
 - [Development Guide](docs/DEVELOPMENT.md)
+- [Frontend](docs/FRONTEND.md)
 - [Privacy Policy](PRIVACY.md)
 - [Security Policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

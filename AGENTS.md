@@ -15,9 +15,11 @@ experimental.
 
 Two parts, never conflated:
 
-- **Spicetify Custom App** (`app/`): the JavaScript dashboard rendered inside Spotify. Modular
-  PascalCase components under `app/ui/` (Core, I18n, Api, Adapters, Widgets, TopBar, Hero, RolePanel,
-  Settings, Diagnostics, Footer, App). It talks to the server over a loopback HTTP API.
+- **Spicetify Custom App** (`app/`): the TypeScript dashboard rendered inside Spotify, bundled by
+  esbuild into a single `index.js` (zero runtime dependencies; React comes from the Spicetify host).
+  Source under `app/src/` (contract decoder, API client, typed i18n, UI); see `docs/FRONTEND.md`.
+  It talks to the server over the versioned loopback HTTP API (contract v1, shared fixtures in
+  `contract/fixtures/`).
 - **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the Windows
   memory operations. It is a Cargo workspace:
   - `crates/Core` (`memory-sentry-core`): platform-independent episode policy and unit tests. No
@@ -47,6 +49,7 @@ From the repository root:
 ```
 cargo test --manifest-path server/Cargo.toml --locked
 cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
+npm --prefix app ci --ignore-scripts && npm --prefix app run typecheck && npm --prefix app test && npm --prefix app run build
 ```
 
 Packaging: `scripts/build-package.ps1`. Safe, non-mutating binary checks: `--version`, `--self-test`.
@@ -68,7 +71,7 @@ Keep each document to its own purpose; do not duplicate the episode policy acros
 ## Documentation conventions
 
 - Project docs are written in English. Portuguese exists only as runtime UI localization in
-  `app/ui/I18n.js`; do not add translated docs.
+  `app/src/i18n.ts`; do not add translated docs.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
 - Write like a developer explaining their own software: direct, accurate, active voice, no marketing
   filler, no decorative emojis or badges, no invented quotes or numbers.

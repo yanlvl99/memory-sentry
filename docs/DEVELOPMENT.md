@@ -4,7 +4,7 @@
 
 - Stable Rust toolchain.
 - Windows 10/11 x64 or ARM64 desktop for full runtime verification.
-- Node.js 22+ only if needed for recovery of an earlier Node-based installation.
+- Node.js 22+ to build the TypeScript Custom App (and, temporarily, for recovery of an earlier Node-based installation).
 - WiX v5 (`wix` .NET global tool plus the `WixToolset.UI.wixext` and `WixToolset.Util.wixext` extensions) to build the per-user MSI.
 
 ## Validate
@@ -49,9 +49,9 @@ The script builds the release binary (pass `-SkipBuild` to reuse the last build)
 
 ## Architecture
 
-The server is implemented in Rust; the Custom App is JavaScript served to Spotify.
+The server is implemented in Rust; the Custom App is TypeScript bundled to one JavaScript file served to Spotify.
 
-- app/index.js: Spicetify plugin installed by the official per-user MSI; automatic English/Brazilian Portuguese localization and missing-server help.
+- app/src/: TypeScript Custom App (contract decoder, API client, typed English/Brazilian Portuguese strings, UI), bundled by app/build.mjs into app/index.js; see [FRONTEND.md](FRONTEND.md).
 - server/crates/Core/src/lib.rs plus episode.rs: platform-independent episode policy and unit tests.
 - server/crates/Windows/src/lib.rs: the Win32 pieces that stay local — Windows version gate, arch check, token generation and per-user single-instance lock. Process discovery and classification (including the installer's `find_by_name` enumeration, `image_path` match and identity-revalidated `terminate`), command lines, memory counters, working-set caps, trims, fixed-limit pinning, release to the Windows defaults, window enumeration and classification, foreground and audio-session detection, and system memory/pressure readings come from the MemLeash library, pinned by commit in `server/Cargo.toml`.
 - server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the episode monitor. The Spotify profile is MemLeash's Chromium preset, classification only, in Monitor.rs.

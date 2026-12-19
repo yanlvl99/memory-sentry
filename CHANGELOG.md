@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dashboard rebuilt in TypeScript with a versioned local API contract (v1, typed errors, shared Rust/TypeScript fixtures), a single bundled `index.js` built into the MSI, clearer hierarchy with an always-visible GitHub issues contact and redacted copy-diagnostic, and explicit loading/offline/incompatible states. Endpoints, settings and the episode policy are unchanged.
+
 - Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in every selected trigger state, including visible-but-unfocused and plentiful memory, with lower floors under scarcity (housekeeping first), active audio capped at 46 MB (36 MB under scarcity), full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB; no automatic cap passes 46 MB).
 - Manual limits are per role (4-256 MB) and only set the cap value when a selected trigger applies; per-process pins and dead settings fields from older files are dropped on read. At least one trigger always stays selected.
 - MemLeash (pinned `f7bec6a`) now provides discovery, classification, window state, pin/trim/release, pressure and installer process handling; the local equivalents are removed. Installer termination revalidates PID + creation time and fails closed on unreadable same-name processes.
