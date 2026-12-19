@@ -133,13 +133,28 @@ class CollectorSchemaTest(unittest.TestCase):
             "'', '', (Format-InvariantNumber 0), ''"))
         # Sources feeding the cells, each assigned exactly once.
         for assignment in (
-                "$process = Get-Process -Id $target.Entry.ProcessId",
-                '-Filter "IDProcess=$($target.Entry.ProcessId)"',
-                "$privateWs = if ($perf) "
-                "{ $perf.WorkingSetPrivate / 1MB } else { '' }",
+                "$process = Get-Process -Id $target.Entry.ProcessId "
+                "-ErrorAction Stop",
+                "Win32_PerfFormattedData_PerfProc_Process",
+                "$perfByPid[[int]$instance.IDProcess] = $instance",
+                "$perf = $perfByPid[[int]$target.Entry.ProcessId]",
+                "$privateWs = if ($perf -and "
+                "$null -ne $perf.WorkingSetPrivate)",
+                "$perf.WorkingSetPrivate / 1MB } else { '' }",
+                "$creation = ''",
                 "$creation = try { $process.StartTime.ToFileTimeUtc() }",
-                "$target.Entry.CreationDate.ToFileTimeUtc()"):
-            self.assertEqual(text.count(assignment), 1, assignment)
+                "if ($target.Entry.CreationDate)",
+                "$target.Entry.CreationDate.ToFileTimeUtc()",
+                "$capped = if ($Arm -eq 'A' -and "
+                "$target.Name -eq 'Spotify') { 0 } else { '' }",
+                "if (-not $still) { continue }",
+                "if (-not $creation) { throw }",
+                "$stillCreation = try { $still.StartTime.ToFileTimeUtc() }",
+                "if ([Math]::Abs($stillCreation - $creation) -le 10) "
+                "{ throw }"):
+            self.assertIn(assignment, text)
+        self.assertEqual(text.count("$privateWs ="), 1)
+        self.assertEqual(text.count("$creation = try"), 1)
 
 
 class IntegrityTest(unittest.TestCase):
