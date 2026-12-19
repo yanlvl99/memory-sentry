@@ -262,7 +262,7 @@ fn clean_spicetify_output(output: &str) -> String {
             [b'-' | b'\\' | b'|' | b'/', b' ', ..] => &line[2..],
             _ => line,
         };
-        if lines.last() != Some(&line) {
+        if !line.is_empty() && lines.last() != Some(&line) {
             lines.push(line);
         }
     }
