@@ -21,15 +21,17 @@ type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 
 const ROLE_ORDER: Role[] = ["Main", "Audio", "Renderer", "GPU", "Utility", "Helper", "Crashpad"];
-// Muted, distinguishable role colours; the text label always carries the meaning.
+// Neutral lightness scale, not a rainbow: adjacent segments differ in
+// lightness, the text label carries the meaning, and the only saturated
+// colour on the page is the system accent.
 const ROLE_COLORS: Record<Role, string> = {
-  Main: "#3d9970",
-  Audio: "#c08a3e",
-  Renderer: "#5b8db8",
-  GPU: "#8578b8",
-  Utility: "#7d8894",
-  Helper: "#5f6b76",
-  Crashpad: "#b06a6a",
+  Main: "#9aa39d",
+  Audio: "#767e78",
+  Renderer: "#8b9296",
+  GPU: "#6e7479",
+  Utility: "#5f656a",
+  Helper: "#52585d",
+  Crashpad: "#454a4e",
 };
 
 function formatMB(value: number | null): string {
