@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- License changed from GPL-3.0 to MPL-2.0 for new releases; releases already published remain under the license they shipped with. The MSI license dialog now shows the MPL-2.0 text.
+- Security reports now go through GitHub private vulnerability reporting, enabled on the repository; `SECURITY.md` links it directly, with issues plus the redacted copy-diagnostic for everything else.
+- ARM64 wording corrected across the docs: the ARM64 installer is published but has not been tested on real ARM64 hardware and is not a supported configuration. A Brazilian Portuguese README (`README.pt-BR.md`) was added.
 - Dashboard rewritten in TypeScript and bundled into the MSI as one `index.js`: Overview, Settings and Diagnostics screens, per-tag limits, manual trim, and a redacted copy-diagnostic for bug reports.
 - Update check: the dashboard asks GitHub Releases whether a newer version exists (automatic check can be turned off in Settings > About, where a manual check stays available), shows the release notes, and links the installer matching the machine architecture, or the release page when that asset is missing. Nothing downloads or installs by itself.
 - Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in every selected trigger state, including visible-but-unfocused and plentiful memory, with lower floors under scarcity (housekeeping first), active audio capped at 46 MB (36 MB under scarcity), full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB; no automatic cap passes 46 MB).
