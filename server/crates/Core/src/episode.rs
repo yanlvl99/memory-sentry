@@ -87,7 +87,7 @@ impl Triggers {
         self.on_tray
     }
 
-    fn includes(self, state: WindowState) -> bool {
+    pub fn includes(self, state: WindowState) -> bool {
         match state {
             WindowState::VisibleBackground => self.on_unfocus,
             WindowState::Minimized => self.on_minimize,
@@ -141,6 +141,11 @@ impl Config {
         }
     }
 
+    /// Whether this configuration starts an episode in `window`.
+    pub fn triggered(&self, window: WindowState) -> bool {
+        self.enabled && self.triggers.includes(window)
+    }
+
     /// Sets or clears the manual limit for a role. Values below the technical
     /// floor are raised to it, so a manual limit can never be degenerate. The
     /// manual value replaces the automatic floor whenever a cap applies; it
@@ -168,7 +173,7 @@ fn role_index(role: ProcessRole) -> usize {
 }
 
 /// Provisional automatic floor per role under normal pressure.
-pub(crate) fn provisional_floor_mb(role: ProcessRole) -> u32 {
+pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
     match role {
         ProcessRole::Main | ProcessRole::Renderer => 16,
         ProcessRole::Gpu => 12,
@@ -312,6 +317,36 @@ impl Policy {
     /// episode's original start time.
     pub fn set_config(&mut self, config: Config) {
         self.config = config;
+    }
+
+    /// Cap this episode currently wants on `id`, if any. The caller uses it
+    /// to retry a failed cap only while the same value is still desired;
+    /// a changed desire reconciles through `observe` instead.
+    pub fn desired_cap(&self, id: ProcessId) -> Option<u32> {
+        self.episode.capped.get(&id).copied()
+    }
+
+    /// Release caps on processes now playing audio without a full
+    /// observation, for passes where the caller's process list is too
+    /// stale to feed as targets but a release can only lift a limit.
+    /// Bookkeeping drops the released caps, so a later observation does
+    /// not re-emit them and a stopped session can cap again.
+    pub fn release_active_audio(&mut self, processes: &[Process]) -> Vec<Action> {
+        processes
+            .iter()
+            .filter(|process| process.audio_active)
+            .filter(|process| self.episode.capped.remove(&process.id).is_some())
+            .map(|process| Action::Release { id: process.id })
+            .collect()
+    }
+
+    /// Forget every applied cap after the caller released them outside the
+    /// policy (an installer shutdown request that only partly succeeded and
+    /// left the server running). The episode and its single trim stand, so
+    /// the next observation re-applies a still-desired cap as `Cap`, never
+    /// a second trim, instead of believing a released cap is still on.
+    pub fn forget_caps(&mut self) {
+        self.episode.capped.clear();
     }
 
     pub fn observe(&mut self, observation: Observation<'_>) -> Vec<Action> {
@@ -1189,6 +1224,45 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn release_active_audio_without_observation_drops_the_cap() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(policy.desired_cap(id(1)), Some(16));
+        // Inactive audio releases nothing and keeps the desired cap.
+        assert!(policy.release_active_audio(&processes).is_empty());
+        assert_eq!(policy.desired_cap(id(1)), Some(16));
+        let mut audio = processes[0];
+        audio.audio_active = true;
+        assert_eq!(
+            policy.release_active_audio(&[audio]),
+            vec![Action::Release { id: id(1) }]
+        );
+        assert_eq!(policy.desired_cap(id(1)), None);
+        // Not re-emitted, and the stopped session caps again without a trim.
+        assert!(policy.release_active_audio(&[audio]).is_empty());
+        assert_eq!(
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
+            vec![Action::Cap { id: id(1), cap_mb: 16 }]
+        );
+    }
+
+    #[test]
+    fn forget_caps_recaps_without_a_second_trim() {
+        let processes = [process(1, ProcessRole::Renderer)];
+        let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
+        assert_eq!(policy.desired_cap(id(1)), Some(16));
+        // Released outside the policy: desire drops, the trim stands, and
+        // the next observation re-applies the cap alone.
+        policy.forget_caps();
+        assert_eq!(policy.desired_cap(id(1)), None);
+        assert_eq!(
+            observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
+            vec![Action::Cap { id: id(1), cap_mb: 16 }]
+        );
+        assert_eq!(policy.desired_cap(id(1)), Some(16));
     }
 
     #[test]

@@ -4,7 +4,7 @@ version = "1.0.0-rc.11"
 edition = "2021"
 rust-version = "1.75"
 publish = false
-description = "Platform-independent adaptive policy for the Memory Sentry server"
+description = "Platform-independent episode policy for the Memory Sentry server"
 
 [lib]
 name = "memory_sentry_core"
