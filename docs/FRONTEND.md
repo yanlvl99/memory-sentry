@@ -16,7 +16,7 @@ From `app/` (Node.js 22+):
     npm run build
 
 `npm run build` writes `app/index.js` (git-ignored; the MSI build regenerates
-it) and fails if the bundle exceeds 60 KB, if the installer's token
+it) and fails if the bundle exceeds 64 KB, if the installer's token
 placeholder is not present exactly once in its declaration line, or if the
 top-level `render()` Spicetify calls is missing. `scripts/build-package.ps1`
 runs the same build and stages only `index.js`, `manifest.json` and
@@ -55,9 +55,13 @@ tabular numbers right-aligned in fixed columns).
 Three screens share one header: Overview (summary, composition bar and
 roles), Settings (background triggers, delay/refresh, safety, About and
 update check) and Diagnostics (measurements, process table, activity).
-Limits are set per role: the Overview table shows each role's resident
-total next to its role limit, and the expanded panel states that the
-limit applies to each process in that role. Navigation is underlined tabs rendered inside the page — the
+Limits are set per role or per tag: the Overview table shows each role's
+resident total next to its limit, the expanded panel edits the role limit
+and, on each tagged process row (`#7`, `network`), that tag's own limit,
+which wins over the role limit. Processes are identified by tag, not PID;
+the PID, copy, trim-this-process and trim-all-of-role actions live in the
+right-click / ⋯ menu. A manual trim frees resident pages only, applies no
+cap and needs no trigger. Navigation is underlined tabs rendered inside the page — the
 pattern Spicetify's Marketplace and Stats use, and the one Marketplace
 moved to after Spotify 1.3.3 removed the topbar wrapper its tabs used to
 portal into. No second sidebar (Spotify already has one), no segmented

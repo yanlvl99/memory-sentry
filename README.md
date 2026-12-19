@@ -51,7 +51,7 @@ Open Memory Sentry from Spotify's sidebar.
 
 The main memory mode has two states:
 
-- **Enabled:** Runs the episode policy and allows manual cap values per role.
+- **Enabled:** Runs the episode policy and allows manual cap values per role or per process tag.
 - **Disabled:** Stops applying new limits and releases the caps already applied.
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
