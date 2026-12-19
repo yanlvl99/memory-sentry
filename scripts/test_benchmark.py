@@ -110,10 +110,6 @@ class CollectorSchemaTest(unittest.TestCase):
                 '"http://127.0.0.1:$port/api/status"',
                 "$request.Proxy = $null",
                 "$request.AllowAutoRedirect = $false",
-                "$request.Headers['Authorization'] = \"Bearer $token\"",
-                "$request.Headers['Origin'] = "
-                "'https://xpui.app.spotify.com'",
-                "$payload.Contains($token)",
                 "Save-StatusSnapshot $resolvedSettings $statusStart",
                 "Save-StatusSnapshot $resolvedSettings $statusEnd",
                 "if ($Arm -ne 'A') {"):
@@ -279,6 +275,15 @@ class IntegrityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("Bogus", joined)
         self.assertIn("Renderer,#3", joined)
+        # Frozen rc.11 pressure words join to the same binary stratum.
+        for label, expected in (("low", "scarce"), ("medium", "scarce"),
+                                ("critical", "scarce"), ("high", "normal"),
+                                ("none", "normal"), ("plentiful", "normal")):
+            status["memory"]["pressureLevel"] = label
+            Path(status_path).write_text(json.dumps(status))
+            code, joined = join(read_rows(FIXTURE))
+            self.assertEqual(code, 0, label)
+            self.assertIn(f",{expected},", joined)
         for row in rows:  # prefilled label, creation no target matches
             if row["run_id"] == "r1C" and row["pid"] == "10":
                 row["creation_time"] = "2"

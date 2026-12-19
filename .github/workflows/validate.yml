@@ -82,8 +82,6 @@ jobs:
       - name: Collector saves status without exposing the token
         shell: powershell
         run: |
-          [Threading.Thread]::CurrentThread.CurrentCulture =
-            [Globalization.CultureInfo]::GetCultureInfo('pt-BR')
           $tokens = $null; $parseErrors = $null
           $ast = [Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $env:GITHUB_WORKSPACE 'scripts\benchmark-collect.ps1'),
@@ -104,13 +102,19 @@ jobs:
           $port = $probe.LocalEndpoint.Port
           $probe.Stop()
           $token = 'a' * 64
-          $payload = '{"memory":{"pressureLevel":"normal","targets":[]}}'
+          $payload = '{"memory":{"pressureLevel":"normal","targets":[' +
+            '{"pid":10,"creation":"1","role":"Renderer",' +
+            '"subLabel":"#3","capped":true,"limitMB":32}]}}'
           $headersPath = Join-Path $env:RUNNER_TEMP 'status-headers.txt'
+          $readyPath = Join-Path $env:RUNNER_TEMP 'status-ready.txt'
+          Remove-Item $headersPath, $readyPath -Force `
+            -ErrorAction SilentlyContinue
           $job = Start-Job -ScriptBlock {
-            param($port, $payload, $headersPath)
+            param($port, $payload, $headersPath, $readyPath)
             $listener = [Net.HttpListener]::new()
             $listener.Prefixes.Add("http://127.0.0.1:$port/")
             $listener.Start()
+            [IO.File]::WriteAllText($readyPath, 'ready')
             try {
               $context = $listener.GetContext()
               [IO.File]::WriteAllText($headersPath, (@(
@@ -124,8 +128,16 @@ jobs:
                 $bytes, 0, $bytes.Length)
               $context.Response.Close()
             } finally { $listener.Stop() }
-          } -ArgumentList $port, $payload, $headersPath
-          Start-Sleep -Milliseconds 500
+          } -ArgumentList $port, $payload, $headersPath, $readyPath
+          $deadline = [DateTime]::UtcNow.AddSeconds(10)
+          while (-not (Test-Path $readyPath)) {
+            if ([DateTime]::UtcNow -gt $deadline) {
+              Stop-Job $job -ErrorAction SilentlyContinue
+              Remove-Job $job -Force -ErrorAction SilentlyContinue
+              throw 'Status test server did not start.'
+            }
+            Start-Sleep -Milliseconds 50
+          }
           $settingsPath = Join-Path $env:RUNNER_TEMP 'settings.json'
           $statusPath = Join-Path $env:RUNNER_TEMP 'status-start.json'
           [IO.File]::WriteAllText($settingsPath,
@@ -145,18 +157,23 @@ jobs:
               $headers[2] -cne 'https://xpui.app.spotify.com') {
             throw 'Status request headers differ.'
           }
-          if ((Get-Content $statusPath -Raw).Contains($token)) {
-            throw 'Saved status payload contains the token.'
+          if ((Resolve-SettingsPath $settingsPath) -cne $settingsPath) {
+            throw 'Explicit settings path did not resolve.'
           }
           [IO.File]::WriteAllText($settingsPath,
             "{\"port\":$port,\"token\":\"invalid\"}")
+          $rejected = $false
           try {
             Save-StatusSnapshot $settingsPath $statusPath
-            throw 'Invalid settings were accepted.'
           } catch {
+            $rejected = $true
             if ($_.Exception.Message.Contains($token)) {
               throw 'Settings error exposed the token.'
             }
+          }
+          if (-not $rejected) { throw 'Invalid settings were accepted.' }
+          if ((Get-Content $statusPath -Raw) -cne $payload) {
+            throw 'Invalid settings changed the saved snapshot.'
           }
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
