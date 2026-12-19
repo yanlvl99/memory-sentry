@@ -377,12 +377,12 @@ export function App(): ReactElement {
     );
   }
 
-  function clearManual(role: Role, defaultMB: number, tag?: string): Promise<void> {
+  function clearManual(role: Role, tag?: string): Promise<void> {
     const key = scopeKey(role, tag);
     return runAction(
       () => clearManualCap(role, tag),
       () => {
-        setManualInputs((prev) => ({ ...prev, [key]: String(defaultMB) }));
+        setManualInputs((prev) => ({ ...prev, [key]: "" }));
         return t.limitCleared;
       },
     );
@@ -393,7 +393,7 @@ export function App(): ReactElement {
     const key = scopeKey(role, tag);
     const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
     if (!config || busy || connection !== "online" || !config.enabled) return;
-    const origin = origins.current.get(key) ?? String(currentCap ?? first.defaultCapMB);
+    const origin = origins.current.get(key) ?? (currentCap === null ? "" : String(currentCap));
     origins.current.delete(key);
     if (!value.trim()) {
       setMessage(null);
@@ -688,9 +688,8 @@ export function App(): ReactElement {
                   role: entry.role,
                 });
               },
-              onPin: (valueMB: number, tag?: string) => void applyManual(entry.role, valueMB, tag),
               onClear: (target: Target, tag?: string) =>
-                void clearManual(entry.role, target.defaultCapMB, tag),
+                void clearManual(entry.role, tag),
             }),
           ),
         ),
@@ -863,7 +862,6 @@ function Segmented(props: {
   idKey?: string;
   value: string;
   disabled: boolean;
-  small?: boolean;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
 }): ReactElement {
@@ -881,7 +879,7 @@ function Segmented(props: {
   return h(
     "div",
     {
-      className: `mss-mode${props.small ? " mss-mode-sm" : ""}`,
+      className: "mss-mode",
       role: "radiogroup",
       "aria-label": props.label,
       "aria-disabled": props.disabled || undefined,
@@ -1299,7 +1297,6 @@ interface EditorProps {
   onInput: (key: string, value: string) => void;
   onFocusInput: (key: string, origin: string) => void;
   onCommit: (target: Target, value: string, tag?: string) => void;
-  onPin: (valueMB: number, tag?: string) => void;
   onClear: (target: Target, tag?: string) => void;
 }
 
@@ -1316,13 +1313,18 @@ interface RoleRowProps extends EditorProps {
   onMenu: (x: number, y: number, target: Target | null) => void;
 }
 
-/** Automatic/Manual editor for one scope: the role, or one tag of it. */
+/** Limit editor for one scope: the role, or one tag of it. There is no
+ * Automatic/Manual mode to pick: a manual limit is an override value, and
+ * without one the inherited limit shows as the placeholder. Typing pins an
+ * override for this scope; the origin slot names where the shown value
+ * comes from and, when pinned, resets back to it. */
 function LimitEditor(props: EditorProps & {
   target: Target;
-  shownMB: number;
+  inheritedMB: number;
   tag?: string;
   label: string;
   inheritedLabel: string;
+  resetLabel: string;
   disabled: boolean;
 }): ReactElement {
   const { target, tag } = props;
@@ -1331,73 +1333,75 @@ function LimitEditor(props: EditorProps & {
   const pinned = pinnedCap !== null;
   const inputId = `mss-limit-${key.replace(/[^A-Za-z0-9_-]/g, "-")}-${target.pid}`;
   const invalid = props.manualInvalid[key] ?? false;
+  const draft = pinned ? String(pinnedCap) : "";
   return h(
     "span",
     { className: "mss-limit-editor" },
-    h(Segmented, {
-      label: props.label,
-      idKey: inputId,
-      value: pinned ? "manual" : "automatic",
-      disabled: props.disabled,
-      small: true,
-      options: [
-        { value: "automatic", label: props.inheritedLabel },
-        { value: "manual", label: t.manual },
-      ],
-      onChange: (value: string) => {
-        if (value === "manual" && !pinned) props.onPin(props.shownMB, tag);
-        if (value === "automatic" && pinned) props.onClear(target, tag);
+    h("label", { className: "mss-sr-only", htmlFor: inputId }, props.label),
+    h("input", {
+      id: inputId,
+      className: `mss-input mss-limit-value${invalid ? " mss-input-invalid" : ""}`,
+      type: "number",
+      min: props.policy.minMB,
+      max: props.policy.maxMB,
+      step: 1,
+      value: props.manualInputs[key] ?? draft,
+      placeholder: String(props.inheritedMB),
+      readOnly: props.disabled,
+      "aria-disabled": props.disabled || undefined,
+      "aria-invalid": invalid || undefined,
+      "aria-describedby": invalid ? `${inputId}-error` : `${inputId}-source`,
+      onFocus: () => props.onFocusInput(key, draft),
+      onChange: (event: { target: { value: string } }) => {
+        if (!props.disabled) props.onInput(key, event.target.value);
+      },
+      onBlur: (event: { target: { value: string } }) =>
+        props.onCommit(target, event.target.value, tag),
+      onKeyDown: (event: {
+        key: string;
+        target: { value: string; blur: () => void };
+        preventDefault: () => void;
+      }) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          props.onCommit(target, event.target.value, tag);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.target.value = draft;
+          props.onInput(key, draft);
+          event.target.blur();
+        }
       },
     }),
+    h("span", { className: "mss-muted" }, "MB"),
     pinned
       ? h(
-          "span",
-          { className: "mss-limit-input" },
-          h("label", { className: "mss-sr-only", htmlFor: inputId }, props.label),
-          h("input", {
-            id: inputId,
-            className: `mss-input${invalid ? " mss-input-invalid" : ""}`,
-            type: "number",
-            min: props.policy.minMB,
-            max: props.policy.maxMB,
-            step: 1,
-            value: props.manualInputs[key] ?? String(pinnedCap),
-            readOnly: props.disabled,
+          "button",
+          {
+            type: "button",
+            id: `${inputId}-source`,
+            className: `mss-limit-origin mss-limit-reset${props.disabled ? " mss-disabled" : ""}`,
+            "aria-label": `${props.resetLabel} · ${props.inheritedMB} MB`,
             "aria-disabled": props.disabled || undefined,
-            "aria-invalid": invalid || undefined,
-            "aria-describedby": invalid ? `${inputId}-error` : undefined,
-            onFocus: () => props.onFocusInput(key, String(pinnedCap)),
-            onChange: (event: { target: { value: string } }) => {
-              if (!props.disabled) props.onInput(key, event.target.value);
+            title: `${props.resetLabel} · ${props.inheritedMB} MB`,
+            onClick: () => {
+              if (!props.disabled) props.onClear(target, tag);
             },
-            onBlur: (event: { target: { value: string } }) =>
-              props.onCommit(target, event.target.value, tag),
-            onKeyDown: (event: {
-              key: string;
-              target: { value: string };
-              preventDefault: () => void;
-            }) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                props.onCommit(target, event.target.value, tag);
-              }
-            },
-          }),
-          h("span", { className: "mss-muted" }, "MB"),
-          invalid
-            ? h(
-                "span",
-                { id: `${inputId}-error`, className: "mss-hint mss-error-text", role: "alert" },
-                fmt(t.limitRange, { min: props.policy.minMB, max: props.policy.maxMB }),
-              )
-            : null,
+          },
+          `↺ ${props.inheritedLabel}`,
         )
       : h(
           "span",
-          { className: "mss-limit-input" },
-          h("span", { className: "mss-muted mss-num mss-limit-static" }, String(props.shownMB)),
-          h("span", { className: "mss-muted" }, "MB"),
+          { id: `${inputId}-source`, className: "mss-limit-origin" },
+          props.inheritedLabel,
         ),
+    invalid
+      ? h(
+          "span",
+          { id: `${inputId}-error`, className: "mss-hint mss-error-text mss-limit-error", role: "alert" },
+          fmt(t.limitRange, { min: props.policy.minMB, max: props.policy.maxMB }),
+        )
+      : null,
   );
 }
 
@@ -1459,17 +1463,26 @@ function RoleRow(props: RoleRowProps): ReactElement {
           h(
             "div",
             { className: "mss-limit-controls" },
-            h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
-            h(LimitEditor, {
-              ...props,
-              disabled: controlsDisabled,
-              target: first,
-              shownMB: first.roleManualCapMB ?? first.defaultCapMB,
-              label: fmt(t.manualLimit, { role: roleLabel(props.role) }),
-              inheritedLabel: t.automatic,
-            }),
-            h("span", { className: "mss-hint mss-num" },
-              fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB })),
+            h(
+              "span",
+              { className: "mss-limit-label" },
+              fmt(t.roleLimit, { role: roleLabel(props.role) }),
+              h("span", { className: "mss-hint mss-num" },
+                ` ${fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB })} MB`),
+            ),
+            h(
+              "span",
+              { className: "mss-process-limit" },
+              h(LimitEditor, {
+                ...props,
+                disabled: controlsDisabled,
+                target: first,
+                inheritedMB: first.defaultCapMB,
+                label: fmt(t.manualLimit, { role: roleLabel(props.role) }),
+                inheritedLabel: t.automatic,
+                resetLabel: t.useAutomatic,
+              }),
+            ),
           ),
           props.processes.map((process) => {
             const mb = residentMB(props.status, process);
@@ -1505,10 +1518,11 @@ function RoleRow(props: RoleRowProps): ReactElement {
                       ...props,
                       disabled: controlsDisabled || props.status.legacyServer,
                       target: process,
-                      shownMB: effectiveCapMB(process) ?? process.defaultCapMB,
+                      inheritedMB: process.roleManualCapMB ?? process.defaultCapMB,
                       tag: process.subLabel,
                       label: fmt(t.tagLimit, { role: roleLabel(props.role), tag: process.subLabel }),
-                      inheritedLabel: t.roleColumn,
+                      inheritedLabel: process.roleManualCapMB !== null ? t.fromRole : t.automatic,
+                      resetLabel: t.useRoleLimit,
                     }),
                   )
                 : h(
