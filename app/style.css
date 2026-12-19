@@ -217,6 +217,7 @@
 .mss-summary-meta { margin-top: 8px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
 
 .mss-mode {
+  position: relative;
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
   margin-top: 24px;
@@ -225,7 +226,23 @@
   border-radius: 999px;
   background: color-mix(in srgb, #ffffff 10%, transparent);
 }
+/* Sliding thumb: half the track (6px = padding 2 + gap 2 + padding 2),
+   moved by its own width plus the 2px gap. Transform only, no layout. */
+.mss-mode::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 160ms ease;
+}
+.mss-mode:has(.mss-seg-btn:last-child.mss-on)::before { transform: translateX(calc(100% + 2px)); }
 .mss-seg-btn {
+  position: relative;
+  z-index: 1;
   min-height: 32px;
   padding: 4px 16px;
   border-radius: 999px;
@@ -234,14 +251,12 @@
   color: #ffffff;
   font-size: 14px;
   line-height: 20px;
-  cursor: pointer;
-}
-.mss-seg-btn:hover { background: color-mix(in srgb, #ffffff 8%, transparent); }
-.mss-seg-btn.mss-on {
-  background: #ffffff;
-  color: #121212;
   font-weight: 700;
+  cursor: pointer;
+  transition: color 160ms ease;
 }
+.mss-seg-btn:hover:not(.mss-on) { background: color-mix(in srgb, #ffffff 8%, transparent); }
+.mss-seg-btn.mss-on { color: #121212; }
 
 .mss-composition-wrap { padding-bottom: 16px; }
 .mss-composition { display: flex; gap: 2px; height: 24px; }
@@ -675,6 +690,7 @@
 @media (prefers-reduced-motion: reduce) {
   .mss-spinner { animation: none; }
   .mss-switch-knob { transition: none; }
+  .mss-mode::before, .mss-seg-btn { transition: none; }
 }
 
 @media (max-width: 767px) {
