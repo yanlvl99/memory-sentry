@@ -42,8 +42,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let tag_manual_cap = p.sub_label.as_ref().and_then(|tag| {
             state.settings.manual_role_caps.get(&(*role, Some(tag.clone()))).copied()
         });
-        let manual_cap = tag_manual_cap.or(role_manual_cap);
-        let manual_scope = if tag_manual_cap.is_some() { "\"tag\"" } else if role_manual_cap.is_some() { "\"role\"" } else { "null" };
+
         let sample = state
             .samples
             .get(&episode_id(p.info.id))
@@ -54,7 +53,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         }
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"manualCapMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"manualScope\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
@@ -65,10 +64,8 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             role_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
             tag_manual_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            manual_scope,
             episode::provisional_floor_mb(*role),
         );
     }
@@ -358,6 +355,9 @@ fn manual_cap_key(
         .and_then(|value| ProcessRole::from_label(&value))
         .ok_or_else(|| "A valid process role is required.".to_string())?;
     let tag = parse_json_string(body, "tag");
+    if tag.is_none() && body.contains("\"tag\"") {
+        return Err("A valid process tag is required.".to_string());
+    }
     if let Some(tag) = &tag {
         if !valid_tag(tag) {
             return Err("A valid process tag is required.".to_string());
@@ -375,6 +375,11 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
         return Err(format!(
             "Manual limits must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."
         ));
+    }
+    if !state.settings.manual_role_caps.contains_key(&key)
+        && state.settings.manual_role_caps.len() >= MAX_MANUAL_CAPS
+    {
+        return Err("Too many manual limits.".to_string());
     }
     let previous = state.settings.manual_role_caps.insert(key.clone(), cap_mb);
     save_manual_cap(state, key, previous)
@@ -817,7 +822,7 @@ mod tests {
         }
         for key in [
             "helper", "architecture", "spotify", "windowState", "config", "policy", "memory",
-            "targets", "defaultCapMB", "telemetry", "lastError", "recentEvents",
+            "targets", "defaultCapMB", "roleManualCapMB", "tagManualCapMB", "telemetry", "lastError", "recentEvents",
         ] {
             assert!(status.contains(&format!("\"{key}\"")), "fixture key {key}");
         }

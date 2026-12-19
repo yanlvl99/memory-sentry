@@ -557,8 +557,19 @@ pub(crate) fn trim_manual(
     role: Option<ProcessRole>,
     id: Option<episode::ProcessId>,
 ) -> Result<usize, String> {
+    if !state.settings.enabled || state.shutdown_requested {
+        return Err("Memory Sentry is off.".to_string());
+    }
     if !snapshot_fresh(state, now_ms()) {
         return Err("Process list is stale; try again.".to_string());
+    }
+    // The tree root must be in the fresh snapshot, not a stale pid.
+    if !state
+        .processes
+        .iter()
+        .any(|p| Some(p.info.id.pid) == state.root_pid && p.is_main)
+    {
+        return Err("Spotify is not running.".to_string());
     }
     let targets: Vec<episode::ProcessId> = descendants(state)
         .iter()

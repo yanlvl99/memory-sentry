@@ -1515,6 +1515,45 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
+    fn tag_cap_api_and_round_trip() {
+        let base = std::env::temp_dir().join(format!("mss-tag-api-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#7","capMB":80}"##);
+        assert_eq!(status, 200);
+        assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        let loaded = load_settings(&state.settings_path).expect("reload");
+        assert_eq!(loaded.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
+        // Malformed tag must not widen to the role scope.
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#);
+        assert_eq!(status, 400);
+        assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
+        let (status, _, _) = api_action(&mut state, r##"{"action":"clearManualCap","role":"Renderer","tag":"#7"}"##);
+        assert_eq!(status, 200);
+        assert!(state.settings.manual_role_caps.is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trim_manual_refusals() {
+        let base = std::env::temp_dir().join(format!("mss-trim-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        let caps_before = state.active_caps.len();
+        // Reused pid: same pid, different creation.
+        assert!(trim_manual(&mut state, None, Some(episode::ProcessId { pid: 2, creation_time: 999 })).is_err());
+        // Stale snapshot.
+        state.snapshot_captured_at_ms = 1;
+        assert!(trim_manual(&mut state, Some(ProcessRole::Renderer), None).is_err());
+        state.snapshot_captured_at_ms = now_ms();
+        // Disabled is the kill switch.
+        state.settings.enabled = false;
+        assert!(trim_manual(&mut state, Some(ProcessRole::Renderer), None).is_err());
+        state.settings.enabled = true;
+        assert_eq!(state.active_caps.len(), caps_before, "trim never applies a cap");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn status_payload_contract() {
         let base = std::env::temp_dir().join(format!("mss-status-contract-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
