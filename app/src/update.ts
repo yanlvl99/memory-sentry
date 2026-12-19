@@ -108,7 +108,7 @@ function boundUrls(version: string, architecture: string, url: string, downloadU
   const prefix = `${REPO_URL}/releases/download/${tag}/`;
   const file = downloadUrl.startsWith(prefix) ? downloadUrl.slice(prefix.length) : "";
   return file.length > architecture.length + 5 &&
-    file.endsWith(`-${architecture}.msi`) && !/[/?#]/.test(file);
+    file.endsWith(`-${architecture}.msi`) && !/[%/?#]/.test(file);
 }
 
 function validPublishedAt(value: string): boolean {

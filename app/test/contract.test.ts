@@ -256,6 +256,11 @@ test("cached updates are revalidated before use", () => {
     validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/1.0.0/app-x64.msi` }, "0.9.0", "x64"),
     null,
   );
+  // No percent-encoding in the installer filename.
+  assert.equal(
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/releases/download/v1.0.0/app%20-x64.msi` }, "0.9.0", "x64"),
+    null,
+  );
 });
 
 test("update URLs cannot traverse out of the repository", () => {
@@ -402,6 +407,7 @@ test("a fresh release is bound like a cached one", () => {
     `${REPO}/releases/download/v1.0.0/app-arm64.msi`,
     `${REPO}/releases/download/v1.0.0/app-x64.msi?x=1`,
     `${REPO}/releases/download/v1.0.0/sub/app-x64.msi`,
+    `${REPO}/releases/download/v1.0.0/app%2f..-x64.msi`,
     `${REPO}/releases/download/v1.0.0/-x64.msi`,
   ]) {
     const update = fallback([asset]);
