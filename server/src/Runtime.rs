@@ -1100,37 +1100,28 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn status_payload_exposes_the_per_process_fault_rate() {
-        let mut settings = test_settings();
-        settings.enabled = false;
-        let mut state = build_state(std::env::temp_dir().join("mss-status-payload-test"), settings);
+    fn sampler_derives_cpu_and_fault_rate_for_the_payload() {
+        let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
         state.root_pid = Some(10);
-        let mut row = process_row(10, "spotify.exe");
-        row.info.id.creation_time = 5;
-        row.metrics = Some(memleash::ProcessMetrics {
-            working_set_mb: 20.0,
-            private_working_set_mb: None,
-            private_mb: None,
-            page_fault_count: 100,
-            cpu_time_ms: 0.0,
-        });
-        state.samples.insert(
-            episode::ProcessId { pid: 10, creation_time: 5 },
-            Sample {
-                derived: Derived { cpu_percent: Some(0.0), page_faults_delta: Some(30), page_faults_per_sec: Some(15.5) },
-                ..Sample::default()
-            },
-        );
-        state.processes.push(row);
+        let row = |cpu_time_ms, page_fault_count| {
+            let mut row = process_row(10, "spotify.exe");
+            row.info.id.creation_time = 5;
+            row.metrics = Some(memleash::ProcessMetrics {
+                working_set_mb: 20.0,
+                private_working_set_mb: None,
+                private_mb: None,
+                page_fault_count,
+                cpu_time_ms,
+            });
+            row
+        };
+        accept_snapshot(&mut state, vec![row(0.0, 100)], 10_000);
+        accept_snapshot(&mut state, vec![row(1_000.0, 130)], 12_000);
+        let derived = state.samples[&episode::ProcessId { pid: 10, creation_time: 5 }].derived;
+        assert_eq!((derived.cpu_percent, derived.page_faults_delta, derived.page_faults_per_sec), (Some(50.0), Some(30), Some(15.0)));
         let payload = status_payload(&state);
-        assert!(
-            payload.contains("\"pageFaultsPerSec\":15.500"),
-            "payload must expose the per-process fault rate: {payload}"
-        );
-        assert!(
-            !payload.contains("demandP95MB") && !payload.contains("adaptive"),
-            "payload must not carry adaptive fields: {payload}"
-        );
+        assert!(payload.contains("\"pageFaultsPerSec\":15.000"), "{payload}");
+        assert!(!payload.contains("demandP95MB") && !payload.contains("adaptive"), "{payload}");
     }
     #[test]
     fn memory_pressure_mapping_fallback_thresholds_and_payload_scale() {

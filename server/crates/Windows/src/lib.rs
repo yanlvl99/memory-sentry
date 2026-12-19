@@ -253,6 +253,8 @@ mod tests {
         assert!(found.iter().all(|id| id.pid != std::process::id()));
         assert!(force_terminate_installed_process(Path::new(r"C:\MemorySentryTest\no-such-server.exe")).is_ok());
         assert!(installed_processes(Path::new("..")).is_err());
+        // The System process cannot be identified/read: discovery fails closed.
+        assert!(installed_processes(Path::new(r"C:\Windows\System32\System")).is_err());
     }
 
     #[test]
