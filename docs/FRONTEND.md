@@ -101,18 +101,16 @@ all items with icons or none, and a gear beside "Settings" only repeats
 the label. There is no footer.
 
 When GitHub Releases has a newer version than the installed server, an
-update bar appears under the navigation on every screen and an Update tab
-joins the tab strip; the check never switches screens or moves focus by
-itself; its button opens the update screen and is labelled as such, not
-"View release". The update screen follows the Sparkle/GitHub Desktop
+Update tab with a dot joins the tab strip - one signal, no banner
+repeating it; the check never switches screens or moves focus by itself. The update screen follows the Sparkle/GitHub Desktop
 shape: the product mark once (no name - the host already names the app),
 the new version as the only title, the installed-to-new jump and date as
-one muted line, plain-text release notes on a raised surface, then
+one muted line, plain-text release notes as published on GitHub, on a raised surface spanning the page column, then
 Download MSI (the installer matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
 wrong-architecture installer) as the primary action, View release
-secondary and Later as a quiet link. Later dismisses that version: bar
-and tab go away, About still shows it. Settings >
+secondary and Later as a quiet link. Later dismisses that version: the tab
+goes away, About still shows it. Settings >
 About always shows the installed and latest versions, a manual check, and
 the automatic-check switch. A prerelease install reads the `/releases`
 list (so the next release candidate is visible) and falls back to
