@@ -32,6 +32,9 @@ Process discovery, classification, command lines, memory counters and the workin
 - A cap trims first, then pins floor and ceiling at the same value — trimming after pinning would
   empty the working set past the hard floor. If pinning fails with a Win32 error, the server falls
   back to a ceiling-only cap at the same value and logs it as such.
+- The status payload reports the build commit as `helper.commit`, embedded from CI
+  (`GITHUB_SHA`) at build time; a local build reports it empty. The dashboard uses it to tell
+  two builds of the same version apart.
 
 ## Safety model
 
