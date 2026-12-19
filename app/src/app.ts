@@ -1113,7 +1113,7 @@ function About(props: {
   return h(
     "section",
     { className: "mss-section", "aria-labelledby": "mss-about-title" },
-    h("h2", { id: "mss-about-title", className: "mss-h3 mss-about-title" }, t.about),
+    h("h2", { id: "mss-about-title", className: "mss-h2" }, t.about),
     h(
       "div",
       { className: "mss-about" },
