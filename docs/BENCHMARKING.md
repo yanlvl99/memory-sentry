@@ -41,14 +41,27 @@ floor; they are experimental levels, not claims:
 
 | Role | Candidate levels (MB) |
 |---|---|
-| Main, GPU, Renderer | 16, 24, 32, 40, 48 |
-| Utility, Helper | 4, 8, 12, 16 |
+| Main | 16, 24, 32, 40 |
+| GPU | 16, 24, 32, 40 |
+| Renderer | 16, 24, 32, 40 |
+| Utility | 4, 8, 12, 16 |
+| Helper | 4, 8, 12, 16 |
 | Crashpad | 4, 8 |
-| Audio (active session) | 36, 40, 46, 52, 60 |
+| Audio (active session) | 28, 36, 40, 46 |
 
-Scarcity floors are swept second, only under the declared pressure
-scenario, and only for roles whose normal floor moved or whose cost was
-unclear. Per level, record episode CPU/faults for that role and the tree,
+Levels above the automatic ceiling (46 MB) are not candidates: adopting
+one would reopen that decision, so the sweep does not test them. Each
+level runs in the playing-minimized and paused-minimized scenarios, warm
+cache, at least three repetitions per level in randomized order. The
+pilot output is a Pareto picture per role (resident saved against induced
+CPU/faults and return cost), not an automatic choice: Yan freezes the
+acceptable trade-off margins after seeing pilot variance, the candidate
+combination is then run as a whole, and only that combination enters
+stage 2. One-role-at-a-time results alone never freeze a floor.
+
+Scarcity floors are swept second, under the declared pressure scenario,
+for every role; conditional selection on pilot outcomes would bias the
+choice. Per level, record episode CPU/faults for that role and the tree,
 return-to-focus latency and residual caps, and for Audio also track-skip
 latency and glitches. A level that produces a residual cap, an audio
 glitch or a hang is rejected outright, whatever RAM it saves.
@@ -66,29 +79,40 @@ Arms:
 - **B — frozen rc.11:** the exact released artifact, hash recorded.
 - **C — current build:** exact commit and MSI hash recorded.
 
-Primary outcomes: attributable private working set, induced CPU outside
-focus, release latency and residual-cap rate on return. Guardrails: audio
-glitches, induced faults, server overhead. A failed guardrail makes the
-result negative even if resident memory falls.
+Primary estimand: the paired C−A difference in attributable private
+working set and induced CPU in the playing-minimized, warm-cache cell.
+Release latency and residual-cap rate on return are co-primary safety
+outcomes for B and C (arm A has no cap to release, so no A contrast).
+Every other scenario, cache stratum, metric and contrast is secondary or
+exploratory and labelled as such; the favorable cell is never picked
+after the fact. Guardrails: audio glitches, induced faults, server
+overhead. A failed guardrail makes the result negative even if resident
+memory falls. B is the old product whole, not a floor-only variant, so
+C−B describes product generations, never the effect of a floor alone.
 
 ## Design
 
 - **Blocks and counterbalancing.** A block is one run of each arm in the
-  same scenario and cache stratum. Arm order inside a block is a
-  permutation drawn from the recorded seed
-  (`scripts/benchmark.py plan`); never all A, then all B, then all C.
-  Installing B and C is itself a disturbance, so B/C swaps happen between
-  sessions whose order is also counterbalanced across days; A runs inside
-  each session with the tool disabled and release verified.
+  same scenario and cache stratum, each run in its own session
+  (`session` column) so install swaps never share a run identity. Arm
+  order cycles through all six permutations, shuffled by the recorded
+  seed (`scripts/benchmark.py plan`), so each arm occupies each position
+  equally over six blocks; cells interleave instead of running scenario
+  by scenario. A is one variant per dataset (disabled-and-verified or
+  uninstalled, declared in the run record), never mixed.
 - **Cache strata, never mixed.** Warm: Spotify already open and used in
-  the scenario state. Cold: freshly started Spotify process, first
-  playback, no standby purge (purging would move the platform to flatter
-  the number). Warm and cold are analyzed separately.
-- **Washout between runs.** Foreground return, release confirmed uncapped,
-  arm for the next run in place, then settle until the tree's resident
-  memory is back in the pre-registered band or the declared minimum wait
-  passes, whichever the frozen protocol states. A baseline sample with a
-  cap applied makes the run inconclusive, not a baseline.
+  the scenario state. Cold: Spotify process restarted before the run,
+  first playback of that process, no standby purge (purging would move
+  the platform to flatter the number); OS cache staying warm is recorded
+  as a limit of the stratum, not hidden. Warm and cold are analyzed
+  separately.
+- **Washout between runs, fixed now for the pilot too.** Foreground
+  return, release confirmed uncapped, arm for the next run in place,
+  Spotify restarted when the next run is cold, then a fixed 60 s settle
+  in the foreground. Fixed time, never "wait until resident memory looks
+  normal": conditioning on the outcome variable selects runs. A baseline
+  sample with a cap applied makes the run inconclusive, not a baseline;
+  the validator rejects it.
 - **Scenarios:** paused minimized/tray; playing minimized; playing
   visible but unfocused (that trigger is opt-in, so enable it explicitly
   for this cell and record it); return to focus after a declared time
@@ -105,15 +129,22 @@ result negative even if resident memory falls.
   above the frozen threshold. Excluded runs are listed with reasons;
   excluding silently is choosing the result.
 - **Statistics.** The paired block is the unit. Report paired differences
-  (C−A, B−A, C−B) as median, IQR, p95 and n, per scenario and cache
-  stratum. No mean alone, no best run, no outlier removal without a
-  pre-registered rule. Residual caps and glitches are counts with
-  denominators, never averaged away.
+  (C−A, B−A, C−B) as median, IQR, p95, bootstrap 95% interval for the
+  median and n, per scenario and cache stratum. Block count for stage 2
+  comes from pilot paired-difference variance: enough blocks that the
+  interval half-width is below the frozen meaningful effect, computed
+  and recorded before stage 2. No mean alone, no best run, no outlier
+  removal without a pre-registered rule. Residual caps and glitches are
+  counts with denominators per arm, never averaged away. CPU and faults
+  are per-minute rates over the episode window; a process without two
+  samples makes the run's rate missing, not zero.
 - **Raw data.** One CSV in the schema owned by `scripts/benchmark.py`,
-  plus the plan seed, artifact hashes and the analysis command. A number
-  that does not come out of the published CSV does not get published.
-  Inconclusive is a result: the analyzer exits non-zero on incomplete
-  blocks when asked to require completeness.
+  plus a run-record JSON beside it carrying plan seed, artifact hashes,
+  versions, fixed state and environment for every `run_id`. A number
+  that does not come out of the published CSV and run record does not
+  get published. Inconclusive is a result: the analyzer exits non-zero
+  on incomplete blocks or missing metrics when asked to require
+  completeness, and excluded runs are listed with reasons.
 
 ## Collecting
 
@@ -125,7 +156,7 @@ switches arms, installs anything, changes limits or touches playback; the
 operator sets up the arm and the scenario. Focus, release, residual-cap,
 glitch and track-skip events are recorded as event rows in the same CSV
 (`event`/`event_value_ms`); role/tag classification comes from the server
-status payload, not from the sampler.
+status payload saved beside the run, joined by pid + creation_time + tick.
 
 ```powershell
 .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
