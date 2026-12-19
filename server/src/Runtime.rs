@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn retry_decision_table() {
-        use episode::Action::{Cap, Release, ReleaseAll, Trim, TrimAndCap};
+        use episode::Action::{Cap, Release, ReleaseAll, TrimAndCap};
         use RetryDecision::{Drop, Execute, Keep};
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
         // action, triggered, fresh, still_target, desired -> decision
@@ -452,13 +452,6 @@ mod tests {
             (Release { id }, true, true, true, Some(16), Drop),
             (ReleaseAll, false, false, false, None, Execute(ReleaseAll)),
             (ReleaseAll, true, true, false, None, Execute(ReleaseAll)),
-            (Trim { id }, true, false, true, None, Keep),
-            (Trim { id }, false, true, true, None, Drop),
-            (Trim { id }, false, false, true, None, Drop),
-            (Trim { id }, true, true, false, None, Drop),
-            (Trim { id }, true, true, true, None, Execute(Trim { id })),
-            (Trim { id }, true, true, true, Some(16), Drop),
-            (Trim { id }, true, false, true, Some(16), Drop),
             (TrimAndCap { id, cap_mb: 16 }, true, true, true, Some(16), Execute(Cap { id, cap_mb: 16 })),
             (TrimAndCap { id, cap_mb: 16 }, true, true, true, Some(8), Drop),
             (TrimAndCap { id, cap_mb: 16 }, true, true, true, None, Drop),
@@ -525,7 +518,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-retry-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
-        let trim = episode::Action::Trim { id };
+        let trim = episode::Action::TrimAndCap { id, cap_mb: 32 };
         let cap = episode::Action::Cap { id, cap_mb: 16 };
         let release = episode::Action::Release { id };
         queue_retry(&mut state, trim, 1_000);
@@ -540,7 +533,7 @@ mod tests {
             vec![trim, cap, release],
             "due retries keep queue order"
         );
-        let decision = retry_decision(trim, true, false, true, None);
+        let decision = retry_decision(trim, true, false, true, Some(32));
         assert_eq!(decision, RetryDecision::Keep);
         queue_retry(&mut state, trim, 10_000);
         assert!(take_due_retries(&mut state, 10_000 + ACTION_RETRY_DELAY_MS - 1).is_empty());
@@ -549,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn trim_retry_skips_active_audio() {
+    fn cap_retry_skips_active_audio() {
         let base = std::env::temp_dir().join(format!("mss-audio-retry-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
@@ -562,7 +555,7 @@ mod tests {
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         state.snapshot_captured_at_ms = 10_000;
-        state.pending_actions.push((episode::Action::Trim { id: episode::ProcessId { pid: 2, creation_time: 100 } }, 10_000));
+        state.pending_actions.push((episode::Action::TrimAndCap { id: episode::ProcessId { pid: 2, creation_time: 100 }, cap_mb: 32 }, 10_000));
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
         assert!(state.pending_actions.is_empty() && state.last_action.is_none());
         let _ = fs::remove_dir_all(base);
@@ -575,7 +568,6 @@ mod tests {
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
         let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
         let targets = vec![episode::Process { id, role: ProcessRole::Renderer, audio_active: false }];
-        execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
         assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
@@ -586,7 +578,6 @@ mod tests {
         execute_action(&mut state, episode::Action::Release { id }, &targets).expect("release");
         assert!(state.active_caps.is_empty());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
-        assert!(execute_action(&mut state, episode::Action::Trim { id: fake }, &targets).is_err());
         assert!(execute_action(
             &mut state,
             episode::Action::TrimAndCap { id: fake, cap_mb: 16 },
@@ -850,7 +841,7 @@ mod tests {
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.pending_actions = vec![
-            (episode::Action::Trim { id: renderer_id }, 12_500),
+            (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 32 }, 12_500),
             (episode::Action::Cap { id: renderer_id, cap_mb: 32 }, 12_500),
             (episode::Action::TrimAndCap { id: main_id, cap_mb: 32 }, 12_500),
             (episode::Action::Release { id: renderer_id }, 99_000),
@@ -881,9 +872,9 @@ mod tests {
         );
         state.snapshot_captured_at_ms = 13_001;
         maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
-        let failures = &state.last_action.as_ref().expect("trim pass").failures;
-        assert_eq!(failures.len(), 2, "one trim per process: {failures:?}");
-        assert!(failures.iter().all(|f| f.contains("Trim {")), "{failures:?}");
+        let failures = &state.last_action.as_ref().expect("cap pass").failures;
+        assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
+        assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
         let releases = vec![
             (episode::Action::Release { id: renderer_id }, 99_000),
             (episode::Action::ReleaseAll, 99_000),
@@ -893,7 +884,7 @@ mod tests {
             (episode::WindowState::Minimized, false, 15_000),
         ] {
             state.pending_actions = vec![
-                (episode::Action::Trim { id: renderer_id }, 99_000),
+                (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 32 }, 99_000),
                 (episode::Action::Cap { id: renderer_id, cap_mb: 32 }, 99_000),
                 (episode::Action::TrimAndCap { id: main_id, cap_mb: 32 }, 99_000),
             ];

@@ -554,16 +554,6 @@ pub(crate) fn execute_action(
             .unwrap_or(ProcessRole::Helper)
     };
     match action {
-        episode::Action::Trim { id } => {
-            memleash::empty_working_set(memleash_id(id))
-                .map_err(|error| error.to_string())?;
-            log_event(
-                state,
-                format!("Trimmed {} PID {}.", role_of(id).label(), id.pid),
-                "info",
-            );
-            Ok(())
-        }
         episode::Action::TrimAndCap { id, cap_mb } => {
             apply_episode_cap(state, id, role_of(id), cap_mb, true)
         }
@@ -643,18 +633,6 @@ pub(crate) fn retry_decision(
         }
         // Selective release-all is safe mid-episode.
         episode::Action::ReleaseAll => RetryDecision::Execute(action),
-        episode::Action::Trim { .. } => {
-            if !triggered || desired_cap.is_some() {
-                // Desired cap owns the process.
-                RetryDecision::Drop
-            } else if !fresh {
-                RetryDecision::Keep
-            } else if still_target {
-                RetryDecision::Execute(action)
-            } else {
-                RetryDecision::Drop
-            }
-        }
         // Retry as Cap: never a second trim.
         episode::Action::TrimAndCap { id, cap_mb } | episode::Action::Cap { id, cap_mb } => {
             if !triggered {
@@ -757,8 +735,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     let due = take_due_retries(state, now);
     for action in due {
         let id = match action {
-            episode::Action::Trim { id }
-            | episode::Action::TrimAndCap { id, .. }
+            episode::Action::TrimAndCap { id, .. }
             | episode::Action::Cap { id, .. }
             | episode::Action::Release { id } => Some(id),
             episode::Action::ReleaseAll => None,
