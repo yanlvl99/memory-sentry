@@ -25,6 +25,7 @@ SCENARIOS = (
     "return-to-focus", "memory-pressure", "track-skip", "soak",
 )
 PHASES = ("baseline", "episode", "return", "washout")
+ROLES = ("Main", "GPU", "Renderer", "Utility", "Helper", "Crashpad", "Audio")
 EVENTS = ("", "trim", "cap", "trim-and-cap", "release", "residual-cap",
           "audio-glitch", "track-skip", "error")
 COLUMNS = [
@@ -112,6 +113,8 @@ def read_rows(path):
             fail("baseline sample is capped")
         if row["pressure"] not in ("", "normal", "scarce"):
             fail("pressure must be normal, scarce or empty")
+        if row["role"] and row["role"] not in ROLES:
+            fail(f"role must be one of {ROLES} or empty")
         if bool(row["sweep_role"]) != bool(row["sweep_level_mb"]):
             fail("sweep_role and sweep_level_mb come together")
         if row["sweep_role"] and row["arm"] != "C":
@@ -137,6 +140,8 @@ def read_rows(path):
             if row["scenario"] == "memory-pressure" \
                     and row["pressure"] != "scarce":
                 fail("scarcity sweep needs scarce pressure")
+            if not row["pressure"]:
+                fail("sweep row needs joined pressure")
         if row["arm"] == "A" and row["process_name"] == "MemorySentry":
             fail("arm A has no Memory Sentry server")
         if row["phase"] == "episode" and row["pid"]:
