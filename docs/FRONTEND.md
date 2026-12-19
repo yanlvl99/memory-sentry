@@ -92,7 +92,7 @@ date, and a cache timestamp in the future is discarded. Nothing downloads or ins
 | Rows | 45 px role pitch, 49 px detail pitch, 33 px table header, 44 px About | Desktop data-table density |
 | Settings rows | 16 px vertical padding, 240 px label column | Spotify settings rows on the 4 px grid |
 | Radius | 2 px segments/dots, 4 px fields/bar/role row, 8 px surfaces/dialog, pill buttons/chips/switch | Fluent radius ramp; Spotify pills and 8 px cards |
-| Slider | 80 px end labels, 100 px value, shared track | Longest values measured: "10,5 segundos" 97.5 px, end label 75.2 px; ceil4 with slack |
+| Slider | 80 px end labels, 100 px value, shared track; ends drop below 332 px slider width (container query, pane not viewport) | Longest values measured: "10,5 segundos" 97.5 px, end label 75.2 px; ceil4 with slack. Min = 80+48 track+80+100+3×8 gaps = 332 |
 | Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Drawn in `app.ts` as its own composition bar |
 | Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px, summary stacks ≤400 px | Each follows the content that stops fitting; tabs wrap, never scroll |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle |
