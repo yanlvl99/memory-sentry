@@ -1243,7 +1243,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"identity":"Renderer:#7","capMB":40}"#,
             r#"{"role":"Browser","capMB":40}"#,
             r#"{"role":"Renderer","capMB":3}"#,
-            r#"{"role":"Renderer","capMB":65}"#,
+            r#"{"role":"Renderer","capMB":257}"#,
         ] {
             assert!(set_manual_cap(&mut state, body).is_err(), "{body} must be rejected");
         }
@@ -1317,7 +1317,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(persisted.manual_role_caps.is_empty());
         for body in [
             r#"{"action":"setManualCap","role":"Renderer:#7","capMB":40}"#,
-            r#"{"action":"setManualCap","role":"Renderer","capMB":65}"#,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":257}"#,
             r#"{"action":"clearManualCap","role":"Browser"}"#,
         ] {
             let (status, _, payload) = api_action(&mut state, body);
