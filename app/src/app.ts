@@ -964,39 +964,8 @@ function Header(props: {
     : t.unavailable;
   const tone = props.connection === "online" ? "on" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
-    Fragment,
-    null,
-    h(
-      "header",
-      { className: "mss-header" },
-      h(
-        "div",
-        { className: "mss-header-actions" },
-        h(
-          "span",
-          { className: `mss-status mss-status-${tone}`, role: "status" },
-          h("span", { className: "mss-dot", "aria-hidden": "true" }),
-          label,
-        ),
-        h(
-          "button",
-          { type: "button", className: "mss-link-btn", onClick: props.onCopyDiagnostic },
-          t.copyDiagnostic,
-        ),
-        h(
-          "a",
-          {
-            className: "mss-icon-btn",
-            href: ISSUES_URL,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            title: `${t.contact} · ${t.issues}`,
-            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
-          },
-          h(GitHubIcon, null),
-        ),
-      ),
-    ),
+    "header",
+    { className: "mss-header" },
     h(
       "nav",
       { className: "mss-nav", role: "tablist", "aria-label": t.title },
@@ -1041,6 +1010,33 @@ function Header(props: {
         );
       })(),
     ),
+    h(
+        "div",
+        { className: "mss-header-actions" },
+        h(
+          "span",
+          { className: `mss-status mss-status-${tone}`, role: "status" },
+          h("span", { className: "mss-dot", "aria-hidden": "true" }),
+          label,
+        ),
+        h(
+          "button",
+          { type: "button", className: "mss-link-btn", onClick: props.onCopyDiagnostic },
+          t.copyDiagnostic,
+        ),
+        h(
+          "a",
+          {
+            className: "mss-icon-btn",
+            href: ISSUES_URL,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            title: `${t.contact} · ${t.issues}`,
+            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
+          },
+          h(GitHubIcon, null),
+        ),
+      ),
   );
 }
 
@@ -1452,7 +1448,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
         tags.map((tag) => h("span", { className: "mss-subtag", key: tag }, tag)),
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.tone === "ok" ? "" : state.text),
+      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.tone === "on" ? "" : state.text),
       h("span", { className: "mss-num mss-role-limit-text" }, limitText),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
@@ -1500,7 +1496,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                   : null,
               ),
               h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.tone === "ok" ? "" : processState.text),
+              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.tone === "on" ? "" : processState.text),
               process.subLabel
                 ? h(
                     "span",

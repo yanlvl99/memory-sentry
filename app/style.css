@@ -57,9 +57,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px 16px;
-  padding: 16px 0 8px;
+  padding: 16px 0 0;
+  border-bottom: 1px solid var(--mss-border);
 }
 .mss-brand-mark { flex: none; }
 .mss-icon { flex: none; }
@@ -116,7 +117,6 @@
   flex-wrap: nowrap;
   gap: 8px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--mss-border);
   scrollbar-width: none;
 }
 .mss-nav::-webkit-scrollbar { display: none; }
@@ -465,7 +465,7 @@
   background: #ffffff;
   font-weight: 600;
 }
-.mss-chip-on /* Fixed 76 px end/value columns so both slider tracks start and end aligned
+/* Fixed 76 px end/value columns so both slider tracks start and end aligned
    and the longest end labels ("60 segundos", "10.000 ms") fit untruncated. */
 .mss-slider {
   display: grid;
@@ -722,10 +722,7 @@
 @media (max-width: 560px) {
   .mss-nav { gap: 4px; }
   .mss-tab { padding: 0 8px; gap: 6px; }
-  /* pt-BR labels are longer; icons go so all four tabs fit without scroll. */
-  .mss-tab .mss-icon { display: none; }
-  .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
-    .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
+  .mss-header { gap: 4px 12px; }
       .mss-summary { padding: 24px 0 16px; }
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
