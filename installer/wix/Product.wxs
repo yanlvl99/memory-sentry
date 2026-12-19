@@ -166,11 +166,8 @@
     </ComponentGroup>
 
     <ComponentGroup Id="DocsComponents" Directory="DocsFolder">
-      <Component Id="DocsReadme" Guid="{5D2C1A70-0B31-4A6E-9E1F-0A1B2C3D4E50}">
-        <File Id="DocReadme" Source="..\..\dist\stage\README.md" KeyPath="yes" />
-        <File Id="DocLicense" Source="..\..\dist\stage\LICENSE" />
-        <File Id="DocPrivacy" Source="..\..\dist\stage\PRIVACY.md" />
-        <File Id="DocSecurity" Source="..\..\dist\stage\SECURITY.md" />
+      <Component Id="Docs" Guid="{4C09B656-0C0B-4EF0-B3F2-C932A48E1F4C}">
+        <File Id="DocLicense" Source="..\..\dist\stage\LICENSE" KeyPath="yes" />
         <File Id="DocInstallation" Source="..\..\dist\stage\docs\INSTALLATION.md" />
         <File Id="DocTroubleshooting" Source="..\..\dist\stage\docs\TROUBLESHOOTING.md" />
         <File Id="DocBenchmarking" Source="..\..\dist\stage\docs\BENCHMARKING.md" />
