@@ -170,13 +170,21 @@ struct Telemetry {
     sample_interval_ms: Option<u64>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Derived {
+    cpu_percent: Option<f64>,
+    page_faults_delta: Option<u64>,
+    page_faults_per_sec: Option<f64>,
+}
+
 pub(crate) struct AppState {
     settings_path: PathBuf,
     backup_path: PathBuf,
     log_path: PathBuf,
     settings: Settings,
     started_at: String,
-    snapshot: windows::Snapshot,
+    processes: Vec<memleash::ScannedProcess>,
+    snapshot_captured_at_ms: u64,
     snapshot_ok: bool,
     root_pid: Option<u32>,
     window_title: String,
@@ -199,8 +207,9 @@ pub(crate) struct AppState {
     /// policy never re-emits, so retrying is the caller's job; a queued
     /// trim/cap only runs while its trigger still holds.
     pending_actions: Vec<(episode::Action, u64)>,
-    page_fault_baselines: BTreeMap<(u32, u64), (u64, u64)>,
-    cpu_baselines: BTreeMap<(u32, u64), (u64, u64)>,
+    page_fault_baselines: BTreeMap<episode::ProcessId, (u64, u64)>,
+    cpu_baselines: BTreeMap<episode::ProcessId, (u64, u64)>,
+    derived: BTreeMap<episode::ProcessId, Derived>,
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,
@@ -320,8 +329,8 @@ mod tests {
         }
     }
 
-    fn process_row(pid: u32, cmd: &str) -> windows::ProcessRow {
-        row_from_scanned(scanned(pid, Some(cmd)))
+    fn process_row(pid: u32, cmd: &str) -> memleash::ScannedProcess {
+        scanned(pid, Some(cmd))
     }
 
     /// A minimized episode already capped at the role floors, with the
@@ -334,13 +343,13 @@ mod tests {
         state.window_state_label = "minimized";
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         for now in [10_000, 20_000] {
-            state.snapshot.captured_at_ms = now;
+            state.snapshot_captured_at_ms = now;
             maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         }
         for (pid, role) in [(1, ProcessRole::Main), (2, ProcessRole::Renderer)] {
@@ -348,7 +357,7 @@ mod tests {
             record.record_applied_cap(role, 16, false);
             state.active_caps.insert(pid, record);
         }
-        state.snapshot.captured_at_ms = now_ms();
+        state.snapshot_captured_at_ms = now_ms();
         state
     }
 
@@ -399,46 +408,26 @@ mod tests {
         audio.role = "Audio".to_string();
         audio.identity = "Audio".to_string();
         audio.sub_label = None;
-        let audio = row_from_scanned(audio);
         assert_eq!((audio.identity.as_str(), audio.sub_label.as_deref()), ("Audio", None));
-        // Missing metrics derive the row error code; the command line defaults empty.
-        let unreadable = row_from_scanned(scanned(7, None));
-        assert_eq!(unreadable.error_code, -1);
-        assert!(unreadable.cmd.is_empty());
-        // Present metrics land on the row field by field.
-        let mut measured = scanned(8, Some("spotify.exe --type=renderer"));
-        measured.metrics = Some(memleash::ProcessMetrics {
-            working_set_mb: 120.5,
-            private_working_set_mb: Some(80.25),
-            private_mb: Some(200.75),
-            page_fault_count: 4242,
-            cpu_time_ms: 9000.0,
-        });
-        let measured = row_from_scanned(measured);
-        assert_eq!(measured.working_set_mb, Some(120.5));
-        assert_eq!(measured.private_working_set_mb, Some(80.25));
-        assert_eq!(measured.private_mb, Some(200.75));
-        assert_eq!(measured.cpu_time_ms, 9000.0);
-        assert_eq!(measured.page_fault_count, Some(4242));
-        assert_eq!(measured.error_code, 0);
+        assert!(scanned(7, None).metrics.is_none());
     }
 
     #[test]
     fn scan_guard_rejects_partial_and_broad_discovery_failures() {
         // Complete discovery, including Spotify simply not running, is accepted.
-        assert!(adapt_scan(app_snapshot(vec![], 0)).is_ok());
-        assert!(adapt_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0)).is_ok());
+        assert!(guard_scan(app_snapshot(vec![], 0)).is_ok());
+        assert!(guard_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0)).is_ok());
         // Any skipped process is partial discovery, even with readable siblings.
-        assert!(adapt_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 1)).is_err());
-        assert!(adapt_scan(app_snapshot(vec![], 2)).is_err());
+        assert!(guard_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 1)).is_err());
+        assert!(guard_scan(app_snapshot(vec![], 2)).is_err());
         // Every command line unreadable collapses identities to bare roles.
-        assert!(adapt_scan(app_snapshot(vec![scanned(1, None), scanned(2, None)], 0)).is_err());
+        assert!(guard_scan(app_snapshot(vec![scanned(1, None), scanned(2, None)], 0)).is_err());
         // Audio sessions unreadable: the audio process would lose its protection.
         let mut no_audio = app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0);
         no_audio.audio_available = false;
-        assert!(adapt_scan(no_audio).is_err());
+        assert!(guard_scan(no_audio).is_err());
         // One unreadable command line among readable ones stays a degraded row.
-        assert!(adapt_scan(app_snapshot(
+        assert!(guard_scan(app_snapshot(
             vec![scanned(1, Some("spotify.exe")), scanned(2, None)],
             0
         ))
@@ -722,9 +711,7 @@ mod tests {
         // cap is released again at the end.
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
         let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
-        let mut row = process_row(me.pid, "spotify.exe --type=renderer");
-        row.creation = me.creation_time;
-        let targets = vec![(row, ProcessRole::Renderer)];
+        let targets = vec![episode::Process { id, role: ProcessRole::Renderer, audio_active: false }];
         execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
@@ -795,13 +782,13 @@ mod tests {
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         // First pass only starts the background delay.
-        state.snapshot.captured_at_ms = 10_000;
+        state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         assert!(state.pending_actions.is_empty());
         assert!(state.last_action.is_none());
@@ -813,7 +800,7 @@ mod tests {
         denied.record_applied_cap(ProcessRole::Renderer, 16, false);
         state.active_caps.insert(4, denied);
         state.pending_actions.push((episode::Action::ReleaseAll, 20_000));
-        state.snapshot.captured_at_ms = 20_000;
+        state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         let failures = &state.last_action.as_ref().expect("pass acted").failures;
         assert_eq!(failures.len(), 3, "{failures:?}");
@@ -838,14 +825,14 @@ mod tests {
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
-        state.snapshot.captured_at_ms = 10_000;
+        state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
-        state.snapshot.captured_at_ms = 20_000;
+        state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }), Some(16));
         state.pending_actions.clear();
@@ -853,10 +840,10 @@ mod tests {
         // appears. Only the audio release may run; the stale tree must
         // not feed the policy (no desired cap for the new row), and a
         // due cap retry stays queued instead of executing or dropping.
-        state.snapshot.processes[1].audio_active = true;
+        state.processes[1].is_audio = true;
         let mut utility = process_row(3, "spotify.exe --type=utility");
-        utility.ppid = 1;
-        state.snapshot.processes.push(utility);
+        utility.info.parent_pid = 1;
+        state.processes.push(utility);
         let cap_retry = episode::Action::Cap {
             id: episode::ProcessId { pid: 1, creation_time: 100 },
             cap_mb: 16,
@@ -895,15 +882,15 @@ mod tests {
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
-        state.snapshot.captured_at_ms = 10_000;
+        state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
-        state.snapshot.captured_at_ms = 20_000;
+        state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
         state.pending_actions.clear();
@@ -933,7 +920,7 @@ mod tests {
             "partial shutdown queues a release retry for the failed record: {:?}",
             state.pending_actions
         );
-        state.snapshot.captured_at_ms = 21_000;
+        state.snapshot_captured_at_ms = 21_000;
         maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
         let failures = &state.last_action.as_ref().expect("re-cap pass").failures;
         assert_eq!(failures.len(), 2, "{failures:?}");
@@ -943,7 +930,7 @@ mod tests {
         // the pass's set_config: the next pass re-caps that role at the
         // new value and leaves the other role alone.
         state.settings.manual_role_caps.insert("Renderer".to_string(), 40);
-        state.snapshot.captured_at_ms = 21_500;
+        state.snapshot_captured_at_ms = 21_500;
         maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
         let failures = &state.last_action.as_ref().expect("manual pass").failures;
         assert_eq!(failures.len(), 1, "{failures:?}");
@@ -959,7 +946,7 @@ mod tests {
         assert_eq!(status, 200);
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
-        state.snapshot.captured_at_ms = 22_000;
+        state.snapshot_captured_at_ms = 22_000;
         maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
         assert_eq!(state.pending_actions, pending_before, "no pass re-caps after shutdown");
         let _ = fs::remove_dir_all(base);
@@ -971,25 +958,25 @@ mod tests {
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
-        state.snapshot.captured_at_ms = 10_000;
+        state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         // A stale beacon does not outrank the minimized window: the
         // episode caps as usual.
         state.client_foreground = true;
         state.client_state_at_ms = 10_000;
-        state.snapshot.captured_at_ms = 20_000;
+        state.snapshot_captured_at_ms = 20_000;
         maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16), "stale beacon still caps");
         // A fresh beacon is foreground even though the window
         // enumeration still says minimized: everything releases.
         state.client_state_at_ms = 21_000;
-        state.snapshot.captured_at_ms = 21_000;
+        state.snapshot_captured_at_ms = 21_000;
         maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), None);
         // A fresh beacon that says NOT focused is the normal reporting
@@ -997,10 +984,10 @@ mod tests {
         // caps again after its delay.
         state.client_foreground = false;
         state.client_state_at_ms = 22_000;
-        state.snapshot.captured_at_ms = 22_000;
+        state.snapshot_captured_at_ms = 22_000;
         maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Normal);
         state.client_state_at_ms = 24_001;
-        state.snapshot.captured_at_ms = 24_001;
+        state.snapshot_captured_at_ms = 24_001;
         maybe_episode_optimize(&mut state, 24_001, MemoryPressure::Normal);
         assert_eq!(
             state.policy.desired_cap(renderer_id),
@@ -1016,14 +1003,14 @@ mod tests {
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(1);
         let mut main = process_row(1, "spotify.exe");
-        main.ppid = 0;
+        main.info.parent_pid = 0;
         let mut renderer = process_row(2, "spotify.exe --type=renderer");
-        renderer.ppid = 1;
-        state.snapshot.processes = vec![main, renderer];
+        renderer.info.parent_pid = 1;
+        state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         // Plentiful memory: the episode action is a trim alone, after
         // the delay.
-        state.snapshot.captured_at_ms = 10_000;
+        state.snapshot_captured_at_ms = 10_000;
         maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
         assert!(state.pending_actions.is_empty());
         // A trim failed and its retry is due at 12_500; cap retries and
@@ -1040,7 +1027,7 @@ mod tests {
         // Foreground before the retry is due ends the episode: trim/cap
         // retries are purged, release retries stay.
         state.window_state = episode::WindowState::Foreground;
-        state.snapshot.captured_at_ms = 10_500;
+        state.snapshot_captured_at_ms = 10_500;
         maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
         assert_eq!(
             state.pending_actions,
@@ -1053,9 +1040,9 @@ mod tests {
         // new episode's delay, and the episode then trims exactly once
         // each (refused for these fake instances, so both queue).
         state.window_state = episode::WindowState::Minimized;
-        state.snapshot.captured_at_ms = 11_000;
+        state.snapshot_captured_at_ms = 11_000;
         maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
-        state.snapshot.captured_at_ms = 12_500;
+        state.snapshot_captured_at_ms = 12_500;
         maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
         assert!(
             state.pending_actions.iter().all(|(action, _)| matches!(
@@ -1065,7 +1052,7 @@ mod tests {
             "no retry trim inside the delay: {:?}",
             state.pending_actions
         );
-        state.snapshot.captured_at_ms = 13_001;
+        state.snapshot_captured_at_ms = 13_001;
         maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
         let failures = &state.last_action.as_ref().expect("trim pass").failures;
         assert_eq!(failures.len(), 2, "one trim per process: {failures:?}");
@@ -1088,7 +1075,7 @@ mod tests {
             state.pending_actions.extend(releases.iter().copied());
             state.window_state = window;
             state.settings.enabled = enabled;
-            state.snapshot.captured_at_ms = now;
+            state.snapshot_captured_at_ms = now;
             maybe_episode_optimize(&mut state, now, MemoryPressure::High);
             assert_eq!(state.pending_actions, releases, "purge on {window:?} enabled={enabled}");
         }
@@ -1098,7 +1085,7 @@ mod tests {
     fn execute_action_release_and_release_all_report_failure() {
         let base = std::env::temp_dir().join(format!("mss-release-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        let targets: Vec<(windows::ProcessRow, ProcessRole)> = Vec::new();
+        let targets: Vec<episode::Process> = Vec::new();
         let run = |state: &mut AppState, action| execute_action(state, action, &targets);
         // The System process denies the release: Err, and the record (and
         // so its retry) survives — for Release and ReleaseAll alike.
@@ -1212,15 +1199,9 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         let now = now_ms();
         // Captured long ago, accepted now: stale, however fresh acceptance is.
-        accept_snapshot(&mut state, windows::Snapshot {
-            processes: Vec::new(),
-            captured_at_ms: now - SNAPSHOT_STALE_MS - 1,
-        });
+accept_snapshot(&mut state, Vec::new(), now - SNAPSHOT_STALE_MS - 1);
         assert!(!snapshot_fresh(&state, now));
-        accept_snapshot(&mut state, windows::Snapshot {
-            processes: Vec::new(),
-            captured_at_ms: now,
-        });
+accept_snapshot(&mut state, Vec::new(), now);
         assert!(snapshot_fresh(&state, now));
         assert!(snapshot_fresh(&state, now + SNAPSHOT_STALE_MS));
         assert!(!snapshot_fresh(&state, now + SNAPSHOT_STALE_MS + 1));
@@ -1367,13 +1348,19 @@ mod tests {
         let mut state = build_state(std::env::temp_dir().join("mss-status-payload-test"), settings);
         state.root_pid = Some(10);
         let mut row = process_row(10, "spotify.exe");
-        row.creation = 5;
-        row.cpu_percent = Some(0.0);
-        row.working_set_mb = Some(20.0);
-        row.page_fault_count = Some(100);
-        row.page_faults_delta = Some(30);
-        row.page_faults_per_sec = Some(15.5);
-        state.snapshot.processes.push(row);
+        row.info.id.creation_time = 5;
+        row.metrics = Some(memleash::ProcessMetrics {
+            working_set_mb: 20.0,
+            private_working_set_mb: None,
+            private_mb: None,
+            page_fault_count: 100,
+            cpu_time_ms: 0.0,
+        });
+        state.derived.insert(
+            episode::ProcessId { pid: 10, creation_time: 5 },
+            Derived { cpu_percent: Some(0.0), page_faults_delta: Some(30), page_faults_per_sec: Some(15.5) },
+        );
+        state.processes.push(row);
         let payload = status_payload(&state);
         // The debug surface reports the same rate the sampler computed.
         assert!(
@@ -1429,10 +1416,10 @@ mod tests {
         let mut state = build_state(base.clone(), test_settings());
         let row = |pid, ppid, cmd| {
             let mut row = process_row(pid, cmd);
-            row.ppid = ppid;
+            row.info.parent_pid = ppid;
             row
         };
-        state.snapshot.processes = vec![
+        state.processes = vec![
             row(1, 0, "spotify.exe"),
             row(2, 1, "spotify.exe --type=renderer"),
             row(3, 2, "spotify.exe --type=utility"),
@@ -1444,7 +1431,7 @@ mod tests {
         ];
         state.root_pid = Some(1);
         let targets: Vec<(u32, ProcessRole)> =
-            descendants(&state).iter().map(|(p, role)| (p.pid, *role)).collect();
+            descendants(&state).iter().map(|(p, role)| (p.info.id.pid, *role)).collect();
         assert_eq!(
             targets,
             vec![
@@ -1454,7 +1441,7 @@ mod tests {
             ]
         );
         state.root_pid = Some(10);
-        let targets: Vec<u32> = descendants(&state).iter().map(|(p, _)| p.pid).collect();
+        let targets: Vec<u32> = descendants(&state).iter().map(|(p, _)| p.info.id.pid).collect();
         assert_eq!(targets, vec![10, 11]);
         // No root, no targets, however populated the snapshot is.
         state.root_pid = None;
@@ -1625,7 +1612,7 @@ mod tests {
         assert_eq!((window, label), (episode::WindowState::Unknown, "not-running"));
         assert_eq!(state.root_pid, None);
         // Processes that own no window: unknown, not a trigger state.
-        state.snapshot.processes = vec![
+        state.processes = vec![
             process_row(u32::MAX - 3, "spotify.exe"),
             process_row(u32::MAX - 7, "spotify.exe --type=utility"),
         ];
@@ -1653,13 +1640,13 @@ mod tests {
         // rows own no window, so the pass observes unknown.
         apply_snapshot_result(
             &mut state,
-            Ok(windows::Snapshot {
-                processes: vec![
+            Ok((
+                vec![
                     process_row(u32::MAX - 3, "spotify.exe"),
                     process_row(u32::MAX - 7, "spotify.exe --type=renderer"),
                 ],
-                captured_at_ms: 10_000,
-            }),
+                10_000,
+            )),
         );
         assert!(state.snapshot_ok);
         assert!(state.last_error.is_empty());
@@ -1783,8 +1770,8 @@ mod tests {
             .settings
             .manual_role_caps
             .insert("Renderer".to_string(), 40);
-        state.snapshot.captured_at_ms = now_ms();
-        let now = state.snapshot.captured_at_ms;
+        state.snapshot_captured_at_ms = now_ms();
+        let now = state.snapshot_captured_at_ms;
         maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         let (status, _, payload) = api_action(
@@ -1812,8 +1799,8 @@ mod tests {
         // A utility row whose record belongs to another instance of the
         // same PID: not capped, and not counted.
         let mut utility = process_row(3, "spotify.exe --type=utility");
-        utility.ppid = 1;
-        state.snapshot.processes.push(utility);
+        utility.info.parent_pid = 1;
+        state.processes.push(utility);
         let mut recycled = BackupRecord::new(3, 999, ProcessRole::Utility, false);
         recycled.record_applied_cap(ProcessRole::Utility, 8, false);
         state.active_caps.insert(3, recycled);

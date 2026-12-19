@@ -26,44 +26,15 @@ pub(crate) fn spotify_profile() -> &'static memleash::AppProfile {
     PROFILE.get_or_init(|| memleash::AppProfile::chromium("Spotify.exe").classification_only())
 }
 
-/// One scanned process as a dashboard/monitor row. Role, identity, sub-label and the
-/// principal marker come from the scan's classification.
-pub(crate) fn row_from_scanned(process: memleash::ScannedProcess) -> windows::ProcessRow {
-    let metrics = process.metrics;
-    windows::ProcessRow {
-        pid: process.info.id.pid,
-        ppid: process.info.parent_pid,
-        cmd: process.command_line.unwrap_or_default(),
-        role: process.role,
-        identity: process.identity,
-        sub_label: process.sub_label,
-        creation: process.info.id.creation_time,
-        cpu_time_ms: metrics.map(|m| m.cpu_time_ms).unwrap_or(0.0),
-        cpu_percent: None,
-        working_set_mb: metrics.map(|m| m.working_set_mb),
-        private_working_set_mb: metrics.and_then(|m| m.private_working_set_mb),
-        private_mb: metrics.and_then(|m| m.private_mb),
-        page_fault_count: metrics.map(|m| m.page_fault_count),
-        page_faults_delta: None,
-        page_faults_per_sec: None,
-        error_code: if metrics.is_none() { -1 } else { 0 },
-        audio_active: process.is_audio,
-        is_main: process.is_main,
-    }
+/// Discovery through MemLeash's scan, fail-closed: partial discovery is an
+/// error, never an accepted snapshot (see guard_scan).
+fn scan_snapshot() -> Result<Vec<memleash::ScannedProcess>, String> {
+    guard_scan(memleash::scan(spotify_profile()).map_err(|error| error.to_string())?)
 }
 
-/// Discovery through MemLeash's scan, fail-closed: a partial or broad failure is a discovery
-/// error, never an accepted snapshot. Any skipped process means the tree may be missing its
-/// root or a capped child, and accepting it would release or mis-attribute caps; a process
-/// that merely exited mid-scan costs one rejected pass. Unreadable audio sessions would strip
-/// the audio process of its protection, and every command line unreadable is the broad failure
-/// the old PowerShell fallback covered: identities would collapse to bare roles.
-fn scan_snapshot() -> Result<windows::Snapshot, String> {
-    let scan = memleash::scan(spotify_profile()).map_err(|error| error.to_string())?;
-    adapt_scan(scan)
-}
-
-pub(crate) fn adapt_scan(scan: memleash::AppSnapshot) -> Result<windows::Snapshot, String> {
+pub(crate) fn guard_scan(
+    scan: memleash::AppSnapshot,
+) -> Result<Vec<memleash::ScannedProcess>, String> {
     if !scan.audio_available {
         return Err("audio sessions could not be read during discovery".to_string());
     }
@@ -73,15 +44,10 @@ pub(crate) fn adapt_scan(scan: memleash::AppSnapshot) -> Result<windows::Snapsho
             scan.skipped_processes
         ));
     }
-    if !scan.processes.is_empty()
-        && scan.processes.iter().all(|p| p.command_line.is_none())
-    {
+    if !scan.processes.is_empty() && scan.processes.iter().all(|p| p.command_line.is_none()) {
         return Err("no Spotify command line could be read during discovery".to_string());
     }
-    Ok(windows::Snapshot {
-        processes: scan.processes.into_iter().map(row_from_scanned).collect(),
-        captured_at_ms: 0,
-    })
+    Ok(scan.processes)
 }
 
 pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
@@ -92,7 +58,8 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         log_path: base.join("logs").join("helper.log"),
         settings,
         started_at: iso_now(),
-        snapshot: windows::Snapshot::default(),
+        processes: Vec::new(),
+        snapshot_captured_at_ms: 0,
         snapshot_ok: false,
         root_pid: None,
         window_title: String::new(),
@@ -109,6 +76,7 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         pending_actions: Vec::new(),
         page_fault_baselines: BTreeMap::new(),
         cpu_baselines: BTreeMap::new(),
+        derived: BTreeMap::new(),
         telemetry: Telemetry::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
@@ -148,17 +116,14 @@ pub fn run_monitor() -> Result<(), String> {
         let _ = fs::remove_file(&pid_file);
         return Err(error);
     }
-    let (tx, rx) = mpsc::channel::<Result<windows::Snapshot, String>>();
+    let (tx, rx) = mpsc::channel::<Result<(Vec<memleash::ScannedProcess>, u64), String>>();
     let snapshot_shared = Arc::clone(&shared);
     thread::spawn(move || loop {
         let result = scan_snapshot();
         // Stamp the observation instant before handing the snapshot over: the main loop drains the
         // channel up to a poll interval later, and CPU windows measured from that acceptance time
         // would be too short, inflating the next percentage.
-        let result = result.map(|mut snapshot| {
-            snapshot.captured_at_ms = now_ms();
-            snapshot
-        });
+let result = result.map(|processes| (processes, now_ms()));
         if tx.send(result).is_err() {
             break;
         }
@@ -245,10 +210,10 @@ pub(crate) fn shutdown_recovery(state: &mut AppState) {
 /// not-ok (so no pass trusts the stale tree) and logs once per error.
 pub(crate) fn apply_snapshot_result(
     state: &mut AppState,
-    snapshot_result: Result<windows::Snapshot, String>,
+    snapshot_result: Result<(Vec<memleash::ScannedProcess>, u64), String>,
 ) {
     match snapshot_result {
-        Ok(snapshot) => accept_snapshot(state, snapshot),
+        Ok((processes, captured_at_ms)) => accept_snapshot(state, processes, captured_at_ms),
         Err(error) => {
             state.snapshot_ok = false;
             let message = format!("Process discovery failed: {error}");
@@ -265,7 +230,7 @@ pub(crate) fn apply_snapshot_result(
 pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     let is_foreground = spotify_process_is_foreground(
         memleash::foreground_pid(),
-        state.snapshot.processes.iter().map(|process| process.pid),
+        state.processes.iter().map(|process| process.info.id.pid),
     );
     let (current_window_state, label, reason) = observe_window_state(state, is_foreground);
     if current_window_state != state.window_state || label != state.window_state_label {
@@ -290,71 +255,74 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     state.shutdown_requested
 }
 
-pub(crate) fn accept_snapshot(state: &mut AppState, mut snapshot: windows::Snapshot) {
-    let sampled_at = now_ms();
-    // Baselines pair with the moment the counters were captured, not with this acceptance time: the
-    // channel can hold a snapshot for up to a full poll interval, and stamping it late would shrink
-    // the window the next writer divides against and inflate its percentage.
-    let observed_at = if snapshot.captured_at_ms > 0 { snapshot.captured_at_ms } else { sampled_at };
-    for process in &mut snapshot.processes {
-        let key = target_key(process.pid, process.creation);
-        // The percentage divides by the exact age of the shared cpu baseline, never by the nominal
-        // snapshot window. refresh_memory advances that baseline on its own (faster) cadence, so
-        // reusing the previous snapshot's accumulated cpu_time over this wider window would dilute
-        // every reading. Both writers store (cpu ms, observed at) so each delta pairs with its own
-        // elapsed time.
-        process.cpu_percent = state
-            .cpu_baselines
-            .get(&key)
-            .copied()
-            .and_then(|(previous_cpu, previous_at)| {
-                estimate_cpu_percent(
-                    previous_cpu,
-                    process.cpu_time_ms as u64,
-                    observed_at.saturating_sub(previous_at),
-                )
-            })
-            .map(|value| (value * 10.0).round() / 10.0);
-        state
-            .cpu_baselines
-            .insert(key, (process.cpu_time_ms as u64, observed_at));
-        // Page faults follow the same contract as the cpu percentage above: the delta and the rate are
-        // taken against the exact baseline this snapshot read, and the baseline carries when it was
-        // captured so the next reader - whichever cadence it runs on - divides by its own window.
-        let previous_faults = state.page_fault_baselines.get(&key).copied();
-        process.page_faults_delta = previous_faults
-            .zip(process.page_fault_count)
-            .map(|((previous, _), current)| faults_since(previous, current));
-        process.page_faults_per_sec = previous_faults
-            .zip(process.page_fault_count)
-            .and_then(|((previous, previous_at), current)| {
-                estimate_faults_per_second(
-                    previous,
-                    current,
-                    observed_at.saturating_sub(previous_at),
-                )
-            });
-        if let Some(current) = process.page_fault_count {
+pub(crate) fn accept_snapshot(
+    state: &mut AppState,
+    processes: Vec<memleash::ScannedProcess>,
+    captured_at_ms: u64,
+) {
+    // Baselines pair with capture time, not acceptance: the channel can hold a snapshot
+    // for a poll interval, and stamping it late would shrink the next window.
+    let observed_at = if captured_at_ms > 0 { captured_at_ms } else { now_ms() };
+    state.derived.clear();
+    for process in &processes {
+        let id = episode::ProcessId {
+            pid: process.info.id.pid,
+            creation_time: process.info.id.creation_time,
+        };
+        let metrics = process.metrics;
+        let cpu_percent = metrics.and_then(|metrics| {
             state
-                .page_fault_baselines
-                .insert(key, (current, observed_at));
+                .cpu_baselines
+                .get(&id)
+                .copied()
+                .and_then(|(previous_cpu, previous_at)| {
+                    estimate_cpu_percent(
+                        previous_cpu,
+                        metrics.cpu_time_ms as u64,
+                        observed_at.saturating_sub(previous_at),
+                    )
+                })
+                .map(|value| (value * 10.0).round() / 10.0)
+        });
+        if let Some(metrics) = metrics {
+            state.cpu_baselines.insert(id, (metrics.cpu_time_ms as u64, observed_at));
+        }
+        let previous_faults = state.page_fault_baselines.get(&id).copied();
+        let faults = metrics.map(|metrics| metrics.page_fault_count);
+        state.derived.insert(
+            id,
+            Derived {
+                cpu_percent,
+                page_faults_delta: previous_faults
+                    .zip(faults)
+                    .map(|((previous, _), current)| faults_since(previous, current)),
+                page_faults_per_sec: previous_faults.zip(faults).and_then(
+                    |((previous, previous_at), current)| {
+                        estimate_faults_per_second(
+                            previous,
+                            current,
+                            observed_at.saturating_sub(previous_at),
+                        )
+                    },
+                ),
+            },
+        );
+        if let Some(current) = faults {
+            state.page_fault_baselines.insert(id, (current, observed_at));
         }
     }
-
-    state.snapshot = snapshot;
-    state.snapshot_ok = true;
-    // Window state is observed once per cycle in the monitor loop, which also logs transitions;
-    // observing here too would consume the transition before the loop could report it.
-    state.last_error.clear();
-    let active: std::collections::BTreeMap<u32, u64> = state
-        .snapshot
-        .processes
+    let active: BTreeSet<episode::ProcessId> = processes
         .iter()
-        .map(|p| (p.pid, p.creation))
+        .map(|p| episode::ProcessId {
+            pid: p.info.id.pid,
+            creation_time: p.info.id.creation_time,
+        })
         .collect();
-    state
-        .cpu_baselines
-        .retain(|(pid, creation), _| active.get(pid).copied() == Some(*creation));
+    state.cpu_baselines.retain(|id, _| active.contains(id));
+    state.processes = processes;
+    state.snapshot_captured_at_ms = captured_at_ms;
+    state.snapshot_ok = true;
+    state.last_error.clear();
 }
 
 pub(crate) fn spotify_process_is_foreground(
@@ -366,28 +334,20 @@ pub(crate) fn spotify_process_is_foreground(
         .unwrap_or(false)
 }
 
-pub(crate) fn descendants(state: &AppState) -> Vec<(windows::ProcessRow, ProcessRole)> {
+pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, ProcessRole)> {
     let Some(root_pid) = state.root_pid else {
         return Vec::new();
     };
     let ids = memleash::descendant_pids(
-        state.snapshot.processes.iter().map(|p| (p.pid, p.ppid)),
+        state.processes.iter().map(|p| (p.info.id.pid, p.info.parent_pid)),
         root_pid,
     );
     state
-        .snapshot
         .processes
         .iter()
-        .filter(|p| ids.contains(&p.pid))
-        .filter_map(|p| ProcessRole::from_label(&p.role).map(|role| (p.clone(), role)))
+        .filter(|p| ids.contains(&p.info.id.pid))
+        .filter_map(|p| ProcessRole::from_label(&p.role).map(|role| (p, role)))
         .collect()
-}
-
-// In-memory bookkeeping key for one concrete process instance. The tuple is Copy, so the hot paths
-// (every focus poll while hidden, every snapshot accept, every memory refresh) can key retry timers
-// and fault baselines without allocating a String per process per pass.
-pub(crate) fn target_key(pid: u32, creation: u64) -> (u32, u64) {
-    (pid, creation)
 }
 
 pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
@@ -645,8 +605,8 @@ pub(crate) fn snapshot_fresh(state: &AppState, now: u64) -> bool {
     // Freshness is the capture instant, not when the loop accepted the
     // snapshot: a snapshot held in the channel is already that old.
     state.snapshot_ok
-        && state.snapshot.captured_at_ms > 0
-        && now.saturating_sub(state.snapshot.captured_at_ms) <= SNAPSHOT_STALE_MS
+        && state.snapshot_captured_at_ms > 0
+        && now.saturating_sub(state.snapshot_captured_at_ms) <= SNAPSHOT_STALE_MS
 }
 
 /// Settings as an episode-policy configuration. The delay and the three
@@ -678,13 +638,13 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
 pub(crate) fn execute_action(
     state: &mut AppState,
     action: episode::Action,
-    targets: &[(windows::ProcessRow, ProcessRole)],
+    targets: &[episode::Process],
 ) -> Result<(), String> {
     let role_of = |id: episode::ProcessId| {
         targets
             .iter()
-            .find(|(p, _)| p.pid == id.pid && p.creation == id.creation_time)
-            .map(|(_, role)| *role)
+            .find(|process| process.id == id)
+            .map(|process| process.role)
             .unwrap_or(ProcessRole::Helper)
     };
     match action {
@@ -876,33 +836,38 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     // known rows, since lifting a limit is always the safe direction.
     let (targets, actions) = if triggered && !fresh {
         let audio: Vec<episode::Process> = state
-            .snapshot
             .processes
             .iter()
-            .filter(|process| process.audio_active)
-            .map(|process| episode::Process {
-                id: episode::ProcessId {
-                    pid: process.pid,
-                    creation_time: process.creation,
-                },
-                role: ProcessRole::from_label(&process.role).unwrap_or(ProcessRole::Helper),
-                audio_active: true,
+            .filter(|process| process.is_audio)
+            .filter_map(|process| {
+                ProcessRole::from_label(&process.role).map(|role| episode::Process {
+                    id: episode::ProcessId {
+                        pid: process.info.id.pid,
+                        creation_time: process.info.id.creation_time,
+                    },
+                    role,
+                    audio_active: true,
+                })
             })
             .collect();
         (Vec::new(), state.policy.release_active_audio(&audio))
     } else {
-        let targets = if triggered { descendants(state) } else { Vec::new() };
-        let processes: Vec<episode::Process> = targets
-            .iter()
-            .map(|(process, role)| episode::Process {
-                id: episode::ProcessId {
-                    pid: process.pid,
-                    creation_time: process.creation,
-                },
-                role: *role,
-                audio_active: process.audio_active,
-            })
-            .collect();
+        let targets: Vec<episode::Process> = if triggered {
+            descendants(state)
+                .iter()
+                .map(|(process, role)| episode::Process {
+                    id: episode::ProcessId {
+                        pid: process.info.id.pid,
+                        creation_time: process.info.id.creation_time,
+                    },
+                    role: *role,
+                    audio_active: process.is_audio,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let processes = targets.clone();
         let actions = state.policy.observe(episode::Observation {
             now_ms: now,
             window,
@@ -936,11 +901,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             episode::Action::ReleaseAll => None,
         };
         let still_target = id.is_some_and(|id| {
-            targets.iter().any(|(process, _)| {
-                process.pid == id.pid
-                    && process.creation == id.creation_time
-                    && !process.audio_active
-            })
+targets.iter().any(|process| process.id == id && !process.audio_active)
         });
         let desired_cap = id.and_then(|id| state.policy.desired_cap(id));
         match retry_decision(
@@ -976,7 +937,7 @@ pub(crate) fn observe_window_state(
     state: &mut AppState,
     is_foreground: bool,
 ) -> (episode::WindowState, &'static str, String) {
-    let pids: Vec<u32> = state.snapshot.processes.iter().map(|p| p.pid).collect();
+    let pids: Vec<u32> = state.processes.iter().map(|p| p.info.id.pid).collect();
     if pids.is_empty() {
         state.root_pid = None;
         state.window_title.clear();
@@ -993,11 +954,10 @@ pub(crate) fn observe_window_state(
     // "hidden" from leftover garbage. An unreadable command line is not principal, so an
     // orphan helper cannot mask a tray-hidden main window.
     let main_pids: Vec<u32> = state
-        .snapshot
         .processes
         .iter()
         .filter(|process| process.is_main)
-        .map(|process| process.pid)
+        .map(|process| process.info.id.pid)
         .collect();
     let (classified, chosen) =
         memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
@@ -1038,84 +998,63 @@ pub(crate) fn observe_window_state(
 
 pub(crate) fn refresh_memory(state: &mut AppState, now: u64) {
     let previous = state.last_memory_sample_at_ms;
-    let interval = if previous > 0 {
-        Some(now.saturating_sub(previous))
-    } else {
-        None
-    };
+    let interval = if previous > 0 { Some(now.saturating_sub(previous)) } else { None };
     let mut fault_delta = 0u64;
     let mut fault_rate = 0.0f64;
     let mut measured = 0u64;
-    for process in &mut state.snapshot.processes {
-        if let Ok(stats) = memleash::inspect(memleash::ProcessId {
-            pid: process.pid,
-            creation_time: process.creation,
-        }) {
-            process.working_set_mb = Some(stats.working_set_mb);
-            // The dashboard shows the private working set whenever Windows provides it, so the
-            // fast refresh must update that field too, not just working_set_mb.
-            process.private_working_set_mb = stats.private_working_set_mb;
-            process.private_mb = stats.private_mb;
-            // Native CPU on the cheap memory cadence: the percentage divides the cpu-time delta by
-            // the exact age of the shared baseline (now - sampled at), not by this loop's nominal
-            // interval, and both writers refresh it - so the snapshot path and this one can never
-            // dilute each other's windows.
-            let key = target_key(process.pid, process.creation);
-            if let Some((previous_cpu, previous_at)) = state.cpu_baselines.get(&key).copied() {
-                let elapsed = now.saturating_sub(previous_at);
-                if elapsed > 0 {
-                    if let Some(percent) =
-                        estimate_cpu_percent(previous_cpu, stats.cpu_time_ms as u64, elapsed)
-                    {
-                        process.cpu_percent = Some((percent * 10.0).round() / 10.0);
-                    }
+    for process in &mut state.processes {
+        let id = episode::ProcessId {
+            pid: process.info.id.pid,
+            creation_time: process.info.id.creation_time,
+        };
+        if let Ok(stats) = memleash::inspect(process.info.id) {
+            let derived = state.derived.entry(id).or_default();
+            if let Some((previous_cpu, previous_at)) = state.cpu_baselines.get(&id).copied() {
+                if let Some(percent) = estimate_cpu_percent(
+                    previous_cpu,
+                    stats.cpu_time_ms as u64,
+                    now.saturating_sub(previous_at),
+                ) {
+                    derived.cpu_percent = Some((percent * 10.0).round() / 10.0);
                 }
             }
-            state
-                .cpu_baselines
-                .insert(key, (stats.cpu_time_ms as u64, now));
-            process.cpu_time_ms = stats.cpu_time_ms;
+            state.cpu_baselines.insert(id, (stats.cpu_time_ms as u64, now));
             if let Some((previous_faults, previous_at)) =
-                state.page_fault_baselines.get(&key).copied()
+                state.page_fault_baselines.get(&id).copied()
             {
                 let delta = faults_since(previous_faults, stats.page_fault_count);
-                process.page_faults_delta = Some(delta);
+                derived.page_faults_delta = Some(delta);
                 if let Some(rate) = estimate_faults_per_second(
                     previous_faults,
                     stats.page_fault_count,
                     now.saturating_sub(previous_at),
                 ) {
-                    process.page_faults_per_sec = Some(rate);
+                    derived.page_faults_per_sec = Some(rate);
                     fault_rate += rate;
                 }
                 fault_delta = fault_delta.saturating_add(delta);
                 measured += 1;
             }
-            process.page_fault_count = Some(stats.page_fault_count);
-            process.error_code = 0;
-            state
-                .page_fault_baselines
-                .insert(key, (stats.page_fault_count, now));
+            process.metrics = Some(stats);
+            state.page_fault_baselines.insert(id, (stats.page_fault_count, now));
         }
     }
     if let Some(interval_ms) = interval.filter(|_| measured > 0) {
         state.telemetry.page_fault_delta = Some(fault_delta);
-        // Aggregate of each row's own rate, so rows whose baseline a snapshot advanced are still
-        // counted over their real window instead of the refresh loop's nominal one.
         state.telemetry.page_faults_per_second = Some(fault_rate);
         state.telemetry.sample_interval_ms = Some(interval_ms);
     }
     state.last_memory_sample_at_ms = now;
-    // Clear fault baselines only for process identities no longer present.
-    let active_keys: BTreeSet<(u32, u64)> = state
-        .snapshot
+    let active: BTreeSet<episode::ProcessId> = state
         .processes
         .iter()
-        .map(|p| target_key(p.pid, p.creation))
+        .map(|p| episode::ProcessId {
+            pid: p.info.id.pid,
+            creation_time: p.info.id.creation_time,
+        })
         .collect();
-    state
-        .page_fault_baselines
-        .retain(|key, _| active_keys.contains(key));
+    state.page_fault_baselines.retain(|id, _| active.contains(id));
+    state.derived.retain(|id, _| active.contains(id));
 }
 
 pub(crate) fn start_background_copy() -> Result<(), String> {

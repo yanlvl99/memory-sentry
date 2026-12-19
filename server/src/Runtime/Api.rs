@@ -2,7 +2,6 @@
 //! the status/config payload serializers and the per-connection handler. It reads and mutates the
 //! shared state and delegates to the persistence and monitor helpers that remain in the parent.
 
-use memory_sentry_windows as windows;
 use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -20,26 +19,22 @@ pub(crate) fn public_config(settings: &Settings) -> String {
 
 pub(crate) fn status_payload(state: &AppState) -> String {
     let targets = descendants(state);
-    let process_count = state.snapshot.processes.len();
+    let process_count = state.processes.len();
     let private_working_set_available = process_count > 0
         && state
-            .snapshot
             .processes
             .iter()
-            .all(|p| p.private_working_set_mb.is_some());
-    let displayed_memory_mb = |process: &windows::ProcessRow| {
-        if private_working_set_available {
-            process.private_working_set_mb
-        } else {
-            process.working_set_mb
-        }
+            .all(|p| p.metrics.and_then(|m| m.private_working_set_mb).is_some());
+    let displayed_memory_mb = |process: &memleash::ScannedProcess| {
+        process.metrics.and_then(|metrics| {
+            if private_working_set_available {
+                metrics.private_working_set_mb
+            } else {
+                Some(metrics.working_set_mb)
+            }
+        })
     };
-    let spotify_total_mb: f64 = state
-        .snapshot
-        .processes
-        .iter()
-        .filter_map(displayed_memory_mb)
-        .sum();
+    let spotify_total_mb: f64 = state.processes.iter().filter_map(displayed_memory_mb).sum();
     let target_total_mb: f64 = targets
         .iter()
         .filter_map(|(p, _)| displayed_memory_mb(p))
@@ -49,10 +44,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         .values()
         .filter(|r| {
             state
-                .snapshot
                 .processes
                 .iter()
-                .any(|p| p.pid == r.pid && p.creation == r.creation)
+                .any(|p| p.info.id.pid == r.pid && p.info.id.creation_time == r.creation)
         })
         .count();
 
@@ -61,7 +55,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     // scales with the Spotify process count, so avoiding the O(n) intermediate allocations matters.
     let mut targets_buf = String::new();
     for (p, role) in targets.iter() {
-        let record = state.active_caps.get(&p.pid).filter(|r| r.creation == p.creation);
+        let record = state.active_caps.get(&p.info.id.pid).filter(|r| r.creation == p.info.id.creation_time);
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
         let manual_cap = state.settings.manual_role_caps.get(role.label()).copied();
@@ -71,17 +65,17 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let _ = write!(
             targets_buf,
             "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"identity\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"privateMB\":{},\"cpuPercent\":{},\"pageFaultCount\":{},\"pageFaultsDelta\":{},\"pageFaultsPerSec\":{},\"errorCode\":{},\"capped\":{},\"manual\":{},\"included\":true,\"limitMB\":{},\"manualCapMB\":{},\"defaultCapMB\":{}}}",
-            p.pid, json_quote(&p.creation.to_string()), json_quote(role.label()),
+            p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_optional_string(p.sub_label.as_deref()),
             json_quote(&p.identity),
-            json_optional_number(p.working_set_mb),
-            json_optional_number(p.private_working_set_mb),
-            json_optional_number(p.private_mb),
-            json_optional_number(p.cpu_percent),
-            json_optional_u64(p.page_fault_count),
-            json_optional_u64(p.page_faults_delta),
-            json_optional_number(p.page_faults_per_sec),
-            p.error_code,
+            json_optional_number(p.metrics.map(|m| m.working_set_mb)),
+            json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
+            json_optional_number(p.metrics.and_then(|m| m.private_mb)),
+            json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.cpu_percent)),
+            json_optional_u64(p.metrics.map(|m| m.page_fault_count)),
+            json_optional_u64(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_delta)),
+            json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_per_sec)),
+            if p.metrics.is_none() { -1 } else { 0 },
             capped,
             record.map(|r| r.manual).unwrap_or(false),
             current_cap.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),

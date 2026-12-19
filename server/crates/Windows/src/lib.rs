@@ -73,46 +73,6 @@ extern "system" {
     fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
 }
 
-#[derive(Clone, Debug)]
-pub struct ProcessRow {
-    pub pid: u32,
-    pub ppid: u32,
-    pub cmd: String,
-    pub role: String,
-    pub identity: String,
-    pub sub_label: Option<String>,
-    pub creation: u64,
-    pub cpu_time_ms: f64,
-    pub cpu_percent: Option<f64>,
-    pub working_set_mb: Option<f64>,
-    pub private_working_set_mb: Option<f64>,
-    pub private_mb: Option<f64>,
-    pub page_fault_count: Option<u64>,
-    pub page_faults_delta: Option<u64>,
-    // Faults per second for the exact window this row's delta was taken over, stamped by whichever
-    // sampler advanced the baseline. Keeping the rate next to the delta stops a later consumer from
-    // dividing it by a different (wider) window.
-    pub page_faults_per_sec: Option<f64>,
-    pub error_code: i32,
-    /// Live audio session on this process at scan time. The episode policy
-    /// never trims or caps it; role alone does not say this, since the
-    /// audio-service tokens classify Audio without a session.
-    pub audio_active: bool,
-    /// Principal process (command line without a `--type` switch) at scan
-    /// time; its window decides the window state. An unreadable command
-    /// line is not principal.
-    pub is_main: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Snapshot {
-    pub processes: Vec<ProcessRow>,
-    // Wall-clock ms when the producer captured these counters. CPU percentages must divide by the age
-    // of the instant the values were OBSERVED, not the moment the main loop drained the channel, so the
-    // capture thread stamps this once per snapshot before sending it.
-    pub captured_at_ms: u64,
-}
-
 fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
