@@ -63,10 +63,10 @@ jobs:
           $fns = @($ast.FindAll({
             param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
-              $node.Name -eq 'Format-InvariantNumber'
+              $node.Name -in 'Format-InvariantNumber', 'Get-CpuSeconds'
           }, $true))
-          if ($fns.Count -ne 1) { throw 'Format-InvariantNumber must exist once.' }
-          . ([scriptblock]::Create($fns[0].Extent.Text))
+          if ($fns.Count -ne 2) { throw 'Collector helpers must exist once each.' }
+          foreach ($fn in $fns) { . ([scriptblock]::Create($fn.Extent.Text)) }
           function Assert-Formatted($value, $expected) {
             $result = Format-InvariantNumber $value
             if ($result -isnot [string] -or $result -cne $expected) {
@@ -79,6 +79,25 @@ jobs:
           Assert-Formatted 0 '0'
           Assert-Formatted 0.0 '0'
           Assert-Formatted ([int64]133000000000000000) '133000000000000000'
+          # Memory Compression: TotalProcessorTime is null without
+          # elevation, so CPU must come from Win32_Process times.
+          $entry = [pscustomobject]@{
+            KernelModeTime = [uint64]15000000
+            UserModeTime = [uint64]5000000 }
+          $system = [pscustomobject]@{ TotalProcessorTime = $null }
+          if ((Get-CpuSeconds $entry $system) -ne 2) {
+            throw 'Win32_Process CPU fallback is wrong.'
+          }
+          $own = [pscustomobject]@{
+            TotalProcessorTime = [TimeSpan]::FromSeconds(3) }
+          if ((Get-CpuSeconds $entry $own) -ne 3) {
+            throw 'TotalProcessorTime must win when present.'
+          }
+          $blind = [pscustomobject]@{
+            KernelModeTime = $null; UserModeTime = $null }
+          if ($null -ne (Get-CpuSeconds $blind $system)) {
+            throw 'Unreadable CPU must stay null, never zero.'
+          }
       - name: Collector saves status without exposing the token
         shell: powershell
         run: |

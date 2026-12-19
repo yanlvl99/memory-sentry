@@ -139,8 +139,7 @@ class CollectorSchemaTest(unittest.TestCase):
             "(Format-InvariantNumber $privateWs), "
             "(Format-InvariantNumber ($process.WorkingSet64 / 1MB)), "
             "(Format-InvariantNumber ($process.PrivateMemorySize64 / 1MB)), "
-            "(Format-InvariantNumber "
-            "$process.TotalProcessorTime.TotalSeconds), "
+            "(Format-InvariantNumber $cpuSeconds), "
             "(Format-InvariantNumber $target.Entry.PageFaults), "
             "(Format-InvariantNumber $capped), '', "
             "(Format-InvariantNumber $memory.AvailableMBytes), "
@@ -187,6 +186,16 @@ class CollectorSchemaTest(unittest.TestCase):
                 "working set is unreadable.' }",
                 "if (-not $creation) { throw 'Target creation time "
                 "is unreadable.' }",
+                "$cpuSeconds = Get-CpuSeconds $target.Entry $process",
+                "if ($null -eq $cpuSeconds) {",
+                "throw 'Target CPU time is unreadable; run elevated.'",
+                "function Get-CpuSeconds($entry, $process) {",
+                "if ($null -ne $process.TotalProcessorTime) {",
+                "$entry.KernelModeTime",
+                "$entry.UserModeTime) / 10000000",
+                "Get-CpuSeconds $compressionEntry $compression",
+                "throw 'Memory Compression CPU counters unreadable; "
+                "run elevated.'",
                 "$target.Entry.CreationDate.ToFileTimeUtc()) -gt 10) { "
                 "continue"):
             self.assertIn(" ".join(assignment.split()), " ".join(text.split()))
