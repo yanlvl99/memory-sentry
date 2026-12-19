@@ -7,6 +7,17 @@ use std::thread;
 use std::time::Duration;
 use super::*;
 
+pub(crate) const CONTRACT_VERSION: u32 = 1;
+
+pub(crate) fn error_payload(code: &str, message: &str) -> String {
+    format!(
+        "{{\"ok\":false,\"contractVersion\":{},\"error\":{},\"errorCode\":{}}}",
+        CONTRACT_VERSION,
+        json_quote(message),
+        json_quote(code)
+    )
+}
+
 pub(crate) fn public_config(settings: &Settings) -> String {
     format!(
         "{{\"enabled\":{},\"hiddenDelaySeconds\":{},\"refreshIntervalMs\":{},\"optimizeWhenBackground\":{},\"optimizeWhenMinimized\":{},\"optimizeWhenHidden\":{},\"policy\":{{\"minMB\":{},\"maxMB\":{}}}}}",
@@ -127,7 +138,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
 
     format!(
-        "{{\"ok\":true,\"helper\":{{\"version\":{},\"startedAt\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":1,\"helper\":{{\"version\":{},\"startedAt\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
         json_quote(VERSION),
         json_quote(&state.started_at),
         state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
@@ -444,12 +455,12 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
                 Ok(()) => (
                     200,
                     "OK",
-                    format!("{{\"ok\":true,\"status\":{}}}", status_payload(state)),
+                    format!("{{\"ok\":true,\"contractVersion\":1,\"status\":{}}}", status_payload(state)),
                 ),
                 Err(error) => (
                     400,
                     "Bad Request",
-                    format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error)),
+                    error_payload("bad_request", &error),
                 ),
             }
         }
@@ -463,7 +474,11 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
             } else {
                 state.shutdown_requested = true;
             }
-            let payload = format!("{{\"ok\":{}}}", result.1 == 0);
+            let payload = if result.1 == 0 {
+                "{\"ok\":true,\"contractVersion\":1}".to_string()
+            } else {
+                error_payload("restore_incomplete", "Some process limits could not be released yet.")
+            };
             if result.1 == 0 {
                 (200, "OK", payload)
             } else {
@@ -473,7 +488,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         _ => (
             400,
             "Bad Request",
-            r#"{"ok":false,"error":"Unknown action."}"#.to_string(),
+            error_payload("unknown_action", "Unknown action."),
         ),
     }
 }
@@ -496,7 +511,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
                 stream,
                 400,
                 "Bad Request",
-                &format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error)),
+                &error_payload("bad_request", &error),
                 None,
             );
             return;
@@ -522,7 +537,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Host is not allowed."}"#,
+            &error_payload("host_not_allowed", "Host is not allowed."),
             None,
         );
         return;
@@ -532,7 +547,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Origin is not allowed."}"#,
+            &error_payload("origin_not_allowed", "Origin is not allowed."),
             None,
         );
         return;
@@ -549,7 +564,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
                 stream,
                 500,
                 "Internal Server Error",
-                r#"{"ok":false,"error":"State unavailable."}"#,
+                &error_payload("state_unavailable", "State unavailable."),
                 Some(origin),
             );
             return;
@@ -567,7 +582,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             403,
             "Forbidden",
-            r#"{"ok":false,"error":"Invalid local token."}"#,
+            &error_payload("invalid_token", "Invalid local token."),
             Some(origin),
         );
         return;
@@ -581,18 +596,18 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
         }
         ("POST", "/api/window-state") => {
             apply_window_state(&mut state, &request.body, now_ms());
-            write_http_response(stream, 200, "OK", r#"{"ok":true}"#, Some(origin));
+            write_http_response(stream, 200, "OK", r#"{"ok":true,"contractVersion":1}"#, Some(origin));
         }
         ("POST", "/api/config") => match update_config(&mut state, &request.body) {
             Ok(()) => {
                 let payload = format!(
-                    "{{\"ok\":true,\"config\":{}}}",
+                    "{{\"ok\":true,\"contractVersion\":1,\"config\":{}}}",
                     public_config(&state.settings)
                 );
                 write_http_response(stream, 200, "OK", &payload, Some(origin));
             }
             Err(error) => {
-                let payload = format!("{{\"ok\":false,\"error\":{}}}", json_quote(&error));
+                let payload = error_payload("bad_request", &error);
                 write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
             }
         },
@@ -604,7 +619,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             stream,
             404,
             "Not Found",
-            r#"{"ok":false,"error":"Endpoint not found."}"#,
+            &error_payload("not_found", "Endpoint not found."),
             Some(origin),
         ),
     }
@@ -739,6 +754,26 @@ mod tests {
         assert!(!constant_time_equals(&token, "b".repeat(64).as_str()));
         assert!(!constant_time_equals(&token, &token[..63]));
         assert!(constant_time_equals("", ""));
+    }
+
+    #[test]
+    #[test]
+    fn contract_v1_fixtures_match_the_wire_shape() {
+        // Shared with the TypeScript decoder tests; both sides read the same files.
+        let status = include_str!("../../../contract/fixtures/status.json");
+        let config = include_str!("../../../contract/fixtures/config.json");
+        let error = include_str!("../../../contract/fixtures/error.json");
+        for fixture in [status, config, error] {
+            assert!(fixture.contains("\"contractVersion\": 1"), "{fixture}");
+        }
+        for key in ["helper", "spotify", "config", "memory", "telemetry", "recentEvents"] {
+            assert!(status.contains(&format!("\"{key}\"")), "fixture key {key}");
+        }
+        assert!(error.contains("\"errorCode\": \"bad_request\""));
+        assert_eq!(
+            error_payload("bad_request", "Nope."),
+            r#"{"ok":false,"contractVersion":1,"error":"Nope.","errorCode":"bad_request"}"#
+        );
     }
 
     #[test]
