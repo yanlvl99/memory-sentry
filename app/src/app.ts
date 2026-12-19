@@ -393,10 +393,15 @@ export function App(): ReactElement {
     return () => document.removeEventListener("keydown", onKey);
   }, [limitMenu !== null, limitMenu?.custom]);
   useEffect(() => {
-    const gone = (pid: number, creation: string): boolean =>
-      !!status && !status.memory.targets.some((x) => x.pid === pid && x.creation === creation);
-    if ((menu?.target && gone(menu.target.pid, menu.target.creation)) ||
-        (limitMenu && gone(limitMenu.pid, limitMenu.creation))) {
+    const targets = status?.memory.targets;
+    if (!targets) return;
+    const gone = (opened: { pid: number; creation: string }): boolean =>
+      !targets.some((x) => x.pid === opened.pid && x.creation === opened.creation);
+    // The role menu (no target) closes when the role's last process exits.
+    if ((menu && (menu.target
+          ? gone(menu.target)
+          : !targets.some((x) => x.role === menu.role))) ||
+        (limitMenu && gone(limitMenu))) {
       setMenu(null);
       setLimitMenu(null);
       (document.getElementById("mss-detail-back") ??
