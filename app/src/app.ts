@@ -584,7 +584,6 @@ export function App(): ReactElement {
   async function setMode(enabled: boolean): Promise<void> {
     if (!config || busy || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
-    setMessage(null);
     // Deactivation is not announced: the Disabled pill and the switch
     // already show it.
     if ((await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating)) && enabled)
@@ -654,7 +653,6 @@ export function App(): ReactElement {
     const origin = origins.current.get(key) ?? (currentCap === null ? "" : String(currentCap));
     origins.current.delete(key);
     if (!value.trim()) {
-      setMessage(null);
       setInput(key, origin);
       setInvalid(key, false);
       return false;
@@ -665,7 +663,6 @@ export function App(): ReactElement {
       return false;
     }
     setInvalid(key, false);
-    setMessage(null);
     if (capMB === currentCap) return true;
     // The warning compares against the scope's highest automatic floor,
     // so it does not depend on which process opened the menu.
