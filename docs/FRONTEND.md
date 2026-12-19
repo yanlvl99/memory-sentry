@@ -37,8 +37,9 @@ pill in the header, and a settings save then reads "Saved." in the same pill for
 copy, a manual update check, activation and reconnection after a lost connection announce through
 Spotify's notification (4 s for success, 8 s for errors); deactivation does not announce, because
 the Disabled pill and the switch already show it. If the host notification is missing or throws,
-the same text falls back to the banner — except that a success never replaces a save/action error
-banner. A failed save or action stays as a banner until the next attempt; validation stays inline
+the same text falls back to the banner. No toast, success or error (copy, update check,
+reconnection), replaces or clears a save/action error banner: a failed save or action stays as
+a banner until the next save/action attempt. Validation stays inline
 in its menu. An automatic update check only adds the Update tab.
 
 Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says which wins).

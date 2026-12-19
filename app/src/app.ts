@@ -327,7 +327,8 @@ export function App(): ReactElement {
   // each other and disable the same controls; activity names the work.
   const [busy, setBusy] = useState(false);
   const [activity, setActivity] = useState("");
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  // sticky: a save/action error banner, which no toast may erase.
+  const [message, setMessage] = useState<{ text: string; error: boolean; sticky?: boolean } | null>(null);
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [manualInvalid, setManualInvalid] = useState<Record<string, boolean>>({});
   const setInput = (key: string, value: string): void =>
@@ -506,9 +507,10 @@ export function App(): ReactElement {
   }, []);
 
   function announce(text: string, error = false): void {
-    // A success toast never erases a save/action error banner.
+    // No toast, success or error, erases a save/action error banner;
+    // it stays until the next save/action attempt.
     const shown = notify(text, error);
-    setMessage((prev) => (!error && prev?.error ? prev : shown ? null : { text, error }));
+    setMessage((prev) => (prev?.sticky ? prev : shown ? null : { text, error }));
   }
 
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
@@ -571,7 +573,7 @@ export function App(): ReactElement {
       return true;
     } catch (err) {
       setConfig(previous);
-      setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true });
+      setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true, sticky: true });
       return false;
     } finally {
       setBusy(false);
@@ -611,7 +613,7 @@ export function App(): ReactElement {
       setStatus(updated);
       announce(done(updated));
     } catch (err) {
-      setMessage({ text: errorText(err), error: true });
+      setMessage({ text: errorText(err), error: true, sticky: true });
     } finally {
       setBusy(false);
       setActivity("");
