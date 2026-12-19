@@ -36,6 +36,10 @@ if ($RunId -notmatch '^[A-Za-z0-9._-]+$' -or $Session -notmatch '^[A-Za-z0-9._-]
   throw 'RunId and Session must be plain identifiers (no commas).'
 }
 if ($SweepRole -and $SweepLevelMb -eq 0) { throw 'Sweep needs a level.' }
+if ($SweepRole -and $Arm -ne 'C') { throw 'Floor sweep runs on arm C only.' }
+# .NET resolves relative paths against the process directory, not the
+# PowerShell location; pin one absolute path for every check and write.
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 # Preflight: fail loudly before writing anything.
 $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop
 if ($null -eq $memory.AvailableMBytes) { throw 'Memory counters unavailable.' }
@@ -51,13 +55,26 @@ if ($Arm -eq 'A' -and (Get-Process -Name MemorySentry -ErrorAction SilentlyConti
 if ($Arm -ne 'A' -and -not $server) {
   throw "Arm $Arm needs the Memory Sentry server running."
 }
-if ((Test-Path $Out) -and (Get-Item $Out).Length -gt 0) {
-  $header = Get-Content $Out -TotalCount 1
+# Memory Compression is a session-0 system process: if its counters
+# are unreadable without elevation, fail now instead of recording no
+# witness rows and letting absence read as zero induced CPU.
+$compression = Get-Process -Name 'Memory Compression' -ErrorAction SilentlyContinue
+if ($compression) {
+  try { $null = $compression.TotalProcessorTime; $null = $compression.WorkingSet64 }
+  catch { throw 'Memory Compression counters unreadable; run elevated or record why not.' }
+  $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
+    -Filter "IDProcess=$($compression.Id)" -ErrorAction SilentlyContinue
+  if (-not $perf -or $null -eq $perf.WorkingSetPrivate) {
+    throw 'Memory Compression private working set unreadable.'
+  }
+}
+if ((Test-Path -LiteralPath $Out) -and (Get-Item -LiteralPath $Out).Length -gt 0) {
+  $header = Get-Content -LiteralPath $Out -TotalCount 1
   if ($header -ne $columns) { throw "Existing $Out has a different header." }
 }
 $writer = [IO.StreamWriter]::new($Out, $true, [Text.UTF8Encoding]::new($false))
 try {
-  if ((Get-Item $Out).Length -eq 0) { $writer.WriteLine($columns) }
+  if ((Get-Item -LiteralPath $Out).Length -eq 0) { $writer.WriteLine($columns) }
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $tick = 0
   while ($watch.Elapsed.TotalSeconds -lt $DurationSeconds) {
@@ -69,6 +86,10 @@ try {
     # starting mid-run aborts it instead of contaminating the baseline.
     if ($Arm -eq 'A' -and ($all | Where-Object { $_.Name -eq 'MemorySentry.exe' })) {
       throw 'Arm A must have no Memory Sentry server in any session.'
+    }
+    if ($Arm -ne 'A' -and -not ($all | Where-Object {
+        $_.Name -eq 'MemorySentry.exe' -and $_.SessionId -eq $mySession })) {
+      throw "Arm $Arm server exited mid-run; the run is inconclusive."
     }
     $byParent = @{}
     foreach ($entry in $all) {
