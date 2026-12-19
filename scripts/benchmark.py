@@ -26,6 +26,7 @@ SCENARIOS = (
 )
 PHASES = ("baseline", "episode", "return", "washout")
 ROLES = ("Main", "GPU", "Renderer", "Utility", "Helper", "Crashpad", "Audio")
+PROCESS_NAMES = ("Spotify", "MemorySentry", "Memory Compression")
 EVENTS = ("", "trim", "cap", "trim-and-cap", "release", "residual-cap",
           "audio-glitch", "track-skip", "error")
 COLUMNS = [
@@ -46,13 +47,13 @@ NUMERIC = {
 INTEGER = {"tick", "block", "sequence"}
 
 
-def plan(blocks, seed, scenarios, caches):
+def plan(blocks, seed, scenarios, caches, arms=ARMS):
     """Williams-balanced arm order (all 6 permutations cycle, shuffled by
     the recorded seed), cells interleaved so scenario/cache do not align
     with time. B/C install swaps happen between sessions; the schedule
     records the session each arm belongs to."""
     rng = random.Random(seed)
-    orders = list(itertools.permutations(ARMS))
+    orders = list(itertools.permutations(arms))
     rng.shuffle(orders)
     cells = [(s, c) for s in scenarios for c in caches]
     rows = []
@@ -76,6 +77,7 @@ def read_rows(path):
             raise ValueError(f"header must be exactly: {','.join(COLUMNS)}")
         rows = list(reader)
     run_meta = {}
+    run_pressure = {}
     seen_samples = set()
     seen_events = set()
     tick_stamps = {}
@@ -128,22 +130,25 @@ def read_rows(path):
                 fail("unknown sweep_role")
             if float(row["sweep_level_mb"]) not in levels[row["sweep_role"]]:
                 fail("sweep level is not a candidate for the role")
-            if row["scenario"] != "memory-pressure" \
-                    and row["pressure"] == "scarce":
-                fail("scarce pressure belongs to the pressure scenario")
             if row["scenario"] not in ("playing-minimized",
                                        "paused-minimized",
                                        "memory-pressure"):
                 fail("sweep scenario must be a sweep scenario")
             if row["cache"] != "warm":
                 fail("sweep runs warm cache only")
-            if row["scenario"] == "memory-pressure" \
-                    and row["pressure"] != "scarce":
-                fail("scarcity sweep needs scarce pressure")
+            # Observed pressure is the stratum: a run in the wrong
+            # stratum lands in its own sweep cell and never counts
+            # toward the intended one. Rejecting it here would force
+            # deleting a dose-dependent outcome from the record.
             if not row["pressure"]:
                 fail("sweep row needs joined pressure")
         if row["arm"] == "A" and row["process_name"] == "MemorySentry":
             fail("arm A has no Memory Sentry server")
+        if row["pid"] and row["process_name"] not in PROCESS_NAMES:
+            fail(f"process_name must be one of {PROCESS_NAMES}")
+        if run_pressure.setdefault(row["run_id"], row["pressure"]) \
+                != row["pressure"]:
+            fail("pressure is one stratum per run")
         if row["phase"] == "episode" and row["pid"]:
             for column in ("timestamp_ms", "cpu_seconds", "page_faults",
                            "private_ws_mb"):
@@ -157,6 +162,10 @@ def read_rows(path):
                 and row["capped"] not in ("0", "1"):
             fail("Spotify episode sample needs known capped state; "
                  "join the server status payload first")
+        if row["phase"] == "episode" and row["process_name"] == "Spotify" \
+                and row["arm"] in ("B", "C") and not row["role"]:
+            fail("B/C Spotify episode sample needs a joined role; "
+                 "arm A has no payload and stays unclassified")
         if row["event"] == "release" and not row["event_value_ms"]:
             fail("release event needs event_value_ms")
         if row["excluded"] not in ("0", "1"):
@@ -299,6 +308,22 @@ def run_metrics(rows):
                   if r["timestamp_ms"]]
         window = (max(stamps) - min(stamps)) / 60000 if len(stamps) >= 2 else 0
         run["episode_minutes"] = window or None
+        # Dose actually delivered: a sweep run counts only when every
+        # sample of the swept role is capped at the declared level
+        # (a tag limit beating the role limit shows up here), and a
+        # B/C background episode only when something was capped.
+        if run["sweep_role"]:
+            swept = [r for r in spotify if r["role"] == run["sweep_role"]]
+            run["dose_ok"] = bool(swept) and all(
+                r["capped"] == "1" and r["cap_mb"]
+                and float(r["cap_mb"]) == float(run["sweep_level_mb"])
+                for r in swept)
+        elif run["arm"] in ("B", "C") and run["scenario"] in (
+                "playing-minimized", "paused-minimized",
+                "playing-visible-unfocused", "memory-pressure"):
+            run["dose_ok"] = any(r["capped"] == "1" for r in spotify)
+        else:
+            run["dose_ok"] = True
         def rate(group, column):
             return _delta_rate(group, column, window) if group else None
         run["tree_cpu_s_per_min"] = rate(spotify, "cpu_seconds")
@@ -377,14 +402,28 @@ def analyze(rows, synthetic=False):
                 else:
                     paired[(scenario, cache, metric)][f"{left}-{right}"].append(a - b)
 
+    for run in live.values():
+        if run["episode_minutes"] is None \
+                or run["episode_minutes"] * 60 < 110:
+            incomplete.append({"run_dose": run["scenario"],
+                               "missing": "120 s episode window"})
+        if not run["dose_ok"]:
+            incomplete.append({"run_dose": run["sweep_role"]
+                               or run["scenario"],
+                               "missing": "cap at the declared level"})
+        if run["sweep_role"] == "Audio" \
+                and run["track_skip_latency_ms"] is None:
+            incomplete.append({"sweep_run": "Audio",
+                               "level": run["sweep_level_mb"],
+                               "missing": "track-skip latency"})
     sweep = defaultdict(lambda: defaultdict(list))
-    sweep_counts = defaultdict(int)
+    sweep_counts = defaultdict(set)
     for run in live.values():
         if not run["sweep_role"]:
             continue
         key = (run["scenario"], run["pressure"], run["sweep_role"],
                run["sweep_level_mb"], run["cache"])
-        sweep_counts[key] += 1
+        sweep_counts[key].add(run["session"])
         for metric in METRICS + ("release_latency_ms", "sweep_role_ws_mb"):
             if run[metric] is not None:
                 sweep[key][metric].append(run[metric])
@@ -392,8 +431,10 @@ def analyze(rows, synthetic=False):
         sweep[key]["audio_glitches"].append(run["audio_glitches"])
         sweep[key]["returns"].append(run["returns"])
     sweep_incomplete = [
-        {"sweep": "|".join(key), "repetitions": count, "required": 3}
-        for key, count in sorted(sweep_counts.items()) if count < 3]
+        {"sweep": "|".join(key), "repetitions": len(sessions),
+         "required": 3}
+        for key, sessions in sorted(sweep_counts.items())
+        if len(sessions) < 3]
     for run in live.values():
         if run["sweep_role"] and (run["returns"] == 0 or any(
                 run[m] is None for m in
@@ -413,11 +454,14 @@ def analyze(rows, synthetic=False):
     guardrails = {}
     for arm in ARMS:
         arm_runs = [r for r in live.values() if r["arm"] == arm]
+        # Safety counts include excluded runs: a crash or glitch is a
+        # guardrail outcome, never excluded out of its denominator.
+        safety = [r for r in runs.values() if r["arm"] == arm]
         guardrails[arm] = {
             "runs": len(arm_runs),
-            "returns": sum(r["returns"] for r in arm_runs),
-            "residual_caps": sum(r["residual_caps"] for r in arm_runs),
-            "audio_glitches": sum(r["audio_glitches"] for r in arm_runs),
+            "returns": sum(r["returns"] for r in safety),
+            "residual_caps": sum(r["residual_caps"] for r in safety),
+            "audio_glitches": sum(r["audio_glitches"] for r in safety),
             "actions_per_run": summarize([r["actions"] for r in arm_runs]),
             "errors": sum(r["errors"] for r in arm_runs),
             "release_latency_ms": summarize(
@@ -459,6 +503,8 @@ def main(argv=None):
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--scenario", action="append", choices=SCENARIOS)
     p.add_argument("--cache", action="append", choices=CACHES)
+    p.add_argument("--arms", choices=("ABC", "AC"), default="ABC",
+                   help="AC for the pilot paired blocks")
     p = sub.add_parser("join-status",
                        help="fill role/tag/capped from a saved status payload")
     p.add_argument("csv")
@@ -477,13 +523,15 @@ def main(argv=None):
         if args.command == "plan":
             if args.blocks < 1:
                 parser.error("--blocks must be at least 1")
-            if args.blocks % 6:
-                parser.error("--blocks must be a multiple of six "
+            cycle = 6 if args.arms == "ABC" else 2
+            if args.blocks % cycle:
+                parser.error(f"--blocks must be a multiple of {cycle} "
                              "for position balance")
             rows = plan(args.blocks, args.seed,
                         list(dict.fromkeys(args.scenario
                                            or ["playing-minimized"])),
-                        list(dict.fromkeys(args.cache or ["warm"])))
+                        list(dict.fromkeys(args.cache or ["warm"])),
+                        arms=tuple(args.arms))
             writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
@@ -497,13 +545,28 @@ def main(argv=None):
                 rows = list(reader)
             try:
                 status = json.loads(Path(args.status_json).read_text("utf-8"))
-                targets = {(str(t["pid"]), str(t["creation"])): t
-                           for t in status["memory"]["targets"]}
-            except (KeyError, TypeError, json.JSONDecodeError) as error:
+                pressure = status["memory"]["pressureLevel"]
+                # Binary stratum: scarce vs not scarce (normal/plentiful).
+                if pressure not in ("scarce", "normal", "plentiful"):
+                    raise ValueError(f"pressureLevel {pressure!r}")
+                targets = {}
+                for t in status["memory"]["targets"]:
+                    if t["role"] not in ROLES \
+                            or not isinstance(t["capped"], bool) \
+                            or not (t.get("limitMB") is None or isinstance(
+                                t["limitMB"], (int, float))) \
+                            or not (t.get("subLabel") is None or isinstance(
+                                t["subLabel"], str)):
+                        raise ValueError(f"target {t!r}")
+                    key = (str(t["pid"]), str(t["creation"]))
+                    if key in targets:
+                        raise ValueError(f"duplicate target {key}")
+                    targets[key] = t
+            except (KeyError, TypeError, ValueError,
+                    json.JSONDecodeError) as error:
                 raise ValueError(f"malformed status payload: {error}")
             if not any(r["run_id"] == args.run_id for r in rows):
                 raise ValueError(f"run_id {args.run_id} not in CSV")
-            pressure = status["memory"]["pressureLevel"]
             for row in rows:
                 if row["run_id"] != args.run_id:
                     continue

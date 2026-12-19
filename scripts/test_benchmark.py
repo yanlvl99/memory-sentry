@@ -139,8 +139,10 @@ class IntegrityTest(unittest.TestCase):
                     row.update(changes)
             return rows
         read_rows(self._write(mutated()))  # candidate level validates
+        # Scarce outside the pressure scenario is its own stratum
+        # cell, recorded, never deleted and never counted as normal.
+        read_rows(self._write(mutated(pressure="scarce")))
         for changes in ({"sweep_level_mb": "20"},   # not a candidate
-                        {"pressure": "scarce"},     # outside pressure run
                         {"pressure": ""},           # unjoined stratum
                         {"role": "Bogus"}):
             with self.assertRaises(ValueError):
@@ -179,6 +181,65 @@ class IntegrityTest(unittest.TestCase):
             if row["run_id"] == "r1C" and row["pid"] == "10":
                 row["creation_time"] = "2"
         self.assertEqual(join(rows)[0], 2)
+
+    def test_dose_window_and_sessions_gate_completeness(self):
+        rows = read_rows(FIXTURE)
+        sweep = []
+        for i in range(3):  # same session, never capped at the level
+            sweep += [dict(r, run_id=f"s{i}", sweep_role="Renderer",
+                           sweep_level_mb="16", capped="0", cap_mb="")
+                      for r in rows if r["run_id"] == "r1C"]
+        result = analyze(sweep)
+        self.assertTrue(any("cap at the declared level" in str(i)
+                            for i in result["incomplete"]))
+        self.assertTrue(any(i.get("repetitions") == 1
+                            for i in result["incomplete"]))
+        rows = read_rows(FIXTURE)
+        for row in rows:  # compress every episode to one second
+            if row["timestamp_ms"] == "120000":
+                row["timestamp_ms"] = "1000"
+        result = analyze(rows)
+        self.assertTrue(any("120 s episode window" in str(i)
+                            for i in result["incomplete"]))
+
+    def test_bogus_payload_and_unclassified_bc_rejected(self):
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from benchmark import main
+        rows = read_rows(FIXTURE)
+        for payload in (
+                {"pressureLevel": "banana", "targets": []},
+                {"pressureLevel": "normal", "targets": [
+                    {"pid": 10, "creation": 1, "role": "Renderer",
+                     "capped": "false", "limitMB": 32}]},
+                {"pressureLevel": "normal", "targets": [
+                    {"pid": 10, "creation": 1, "role": "Renderer",
+                     "capped": True, "limitMB": 32},
+                    {"pid": 10, "creation": 1, "role": "Main",
+                     "capped": False, "limitMB": None}]}):
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as handle:
+                json.dump({"memory": payload}, handle)
+                path = handle.name
+            with redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["join-status", self._write(rows),
+                                       path, "--run-id", "r1C"]), 2)
+        for row in rows:
+            if row["arm"] == "C":
+                row["role"] = ""
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows))
+
+    def test_plan_ac_balances_pilot_pairs(self):
+        rows = plan(12, seed=7, scenarios=["playing-minimized"],
+                    caches=["warm"], arms=("A", "C"))
+        orders = [tuple(r["arm"] for r in rows if r["block"] == b)
+                  for b in range(1, 13)]
+        self.assertEqual(orders.count(("A", "C")), 6)
+        self.assertEqual(orders.count(("C", "A")), 6)
 
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
