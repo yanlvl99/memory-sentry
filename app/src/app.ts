@@ -1853,10 +1853,12 @@ function Slider(props: {
   const commit = (): void => {
     if (!props.disabled && draft !== props.value) props.onChange(draft);
   };
+  const end = (value: number): ReactElement =>
+    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(value));
   return h(
     "div",
     { className: "mss-slider" },
-    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.min)),
+    end(props.min),
     h("input", {
       className: `mss-range${props.disabled ? " mss-disabled" : ""}`,
       type: "range",
@@ -1875,7 +1877,7 @@ function Slider(props: {
       onKeyUp: commit,
       onBlur: commit,
     }),
-    h("span", { className: "mss-slider-end mss-num", "aria-hidden": "true" }, props.format(props.max)),
+    end(props.max),
     h("span", { className: "mss-slider-value mss-num" }, props.format(draft)),
   );
 }
