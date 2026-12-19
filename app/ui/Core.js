@@ -10,19 +10,19 @@ const MSS_PT = MSS_LOCALE === 'pt-BR';
 // Presence marker: the entry point bails when the window global is missing (bundle mismatch).
 window.MSS = window.MSS || {};
 
-// One normalizer, so copies cannot drift.
-const MSS_CONFIG_DEFAULTS = { enabled: true, hiddenDelaySeconds: 2, refreshIntervalMs: 700, optimizeWhenBackground: true, optimizeWhenMinimized: true, optimizeWhenHidden: true, policy: { minMB: 4, maxMB: 64 } };
+// Server owns defaults; before its first reply fields stay empty, not guessed.
 function MSSNormalizeConfig(raw, previous) {
   const r = (raw && typeof raw === 'object') ? raw : {};
-  const prev = previous || MSS_CONFIG_DEFAULTS;
+  const prev = previous || {};
   const num = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
+  const bool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
   return {
-    enabled: typeof r.enabled === 'boolean' ? r.enabled : prev.enabled,
+    enabled: bool(r.enabled, prev.enabled),
     hiddenDelaySeconds: num(r.hiddenDelaySeconds, prev.hiddenDelaySeconds),
     refreshIntervalMs: num(r.refreshIntervalMs, prev.refreshIntervalMs),
-    optimizeWhenBackground: r.optimizeWhenBackground !== false,
-    optimizeWhenMinimized: r.optimizeWhenMinimized !== false,
-    optimizeWhenHidden: r.optimizeWhenHidden !== false,
-    policy: r.policy || prev.policy
+    optimizeWhenBackground: bool(r.optimizeWhenBackground, prev.optimizeWhenBackground),
+    optimizeWhenMinimized: bool(r.optimizeWhenMinimized, prev.optimizeWhenMinimized),
+    optimizeWhenHidden: bool(r.optimizeWhenHidden, prev.optimizeWhenHidden),
+    policy: r.policy || prev.policy || {}
   };
 }

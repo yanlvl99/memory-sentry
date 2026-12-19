@@ -1,6 +1,6 @@
 const MSS_DEBUG_TABS = ['overview', 'processes', 'activity', 'advanced'];
 function MSSDebugField(label, value, mono) {
-  return h('div', { className: 'mss-diag-cell' }, h('span', null, label), h('strong', { className: mono ? 'mss-mono' : undefined }, value));
+  return h('div', null, h('span', null, label), h('strong', { className: mono ? 'mss-mono' : undefined }, value));
 }
 function MSSDebugSection(title, children) {
   return h('div', { className: 'mss-diag-section' },
@@ -96,7 +96,7 @@ function Diagnostics(props) {
               h('td', { className: 'mss-diag-num' }, pct(t.cpuPercent))
             ),
             open ? h('tr', { className: 'mss-diag-detailrow' },
-              h('td', { className: 'mss-diag-detailcell', colSpan: compactCols.length + 1 },
+              h('td', { colSpan: compactCols.length + 1 },
                 h('div', { className: 'mss-diag-detail' },
                   detailField(tx('colCreated'), truncMono(t.creation)),
                   detailField(tx('colPin'), t.manualCapMB != null ? `${t.manualCapMB} MB` : '—'),
@@ -114,7 +114,7 @@ function Diagnostics(props) {
   const sevSeg = (value, label) => h('button', { type: 'button', key: value, className: `mss-seg-btn${severity === value ? ' mss-on' : ''}`, 'aria-pressed': severity === value, onClick: () => setSeverity(value) }, label);
   const activityTab = h('div', { className: 'mss-diag-tabpane' },
     h('div', { className: 'mss-diag-filterrow' },
-      h('div', { className: 'mss-seg mss-seg-sev', role: 'group', 'aria-label': tx('dbgSevLabel') },
+      h('div', { className: 'mss-seg', role: 'group', 'aria-label': tx('dbgSevLabel') },
         sevSeg('all', tx('dbgSevAll')), sevSeg('info', tx('dbgSevInfo')), sevSeg('warn', tx('dbgSevWarn')), sevSeg('error', tx('dbgSevError'))
       ),
       h('span', { className: 'mss-diag-count' }, tx('dbgShowing', { shown: shownEvents.length, total: events.length }))

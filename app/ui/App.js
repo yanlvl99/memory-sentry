@@ -121,7 +121,7 @@ function MSSApp() {
     }
     const isVisible = () => document.visibilityState !== 'hidden';
     // Poll cadence matches the server refresh setting.
-    const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 700));
+    const visibleMs = Math.max(250, Math.min(10000, Number(config.refreshIntervalMs) || 1000));
     let timer = 0;
     let inFlight = false;
     async function tick() {
@@ -210,11 +210,9 @@ function MSSApp() {
     cancelButton.textContent = tx('cancel');
     actions.append(confirmButton, cancelButton);
     const ackRow = document.createElement('label');
-    ackRow.className = 'mss-ack';
     ackRow.setAttribute('style', 'display:flex;gap:8px;align-items:center;margin:8px 0');
     const ackBox = document.createElement('input');
     ackBox.type = 'checkbox';
-    ackBox.className = 'mss-ack-box';
     const ackText = document.createElement('span');
     ackText.textContent = tx('ackLowLimitRisk');
     ackRow.append(ackBox, ackText);

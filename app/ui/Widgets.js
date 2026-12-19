@@ -26,14 +26,14 @@ function MSSChip(props) {
     disabled: Boolean(disabled),
     title: label,
     onClick
-  }, h('span', { className: 'mss-chip-dot', 'aria-hidden': 'true' }), h('span', { className: 'mss-chip-label' }, label));
+  }, h('span', { className: 'mss-chip-dot', 'aria-hidden': 'true' }), h('span', null, label));
 }
 function MSSSlider(props) {
   const R = MSSReact;
   const { label, min, max, step, value, format, disabled, onChange } = props;
-  const [draft, setDraft] = R.useState(Number(value));
+  const [draft, setDraft] = R.useState(Number(value) || min);
   // Outside changes re-sync the draft.
-  R.useEffect(() => { setDraft(Number(value)); }, [value]);
+  R.useEffect(() => { setDraft(Number(value) || min); }, [value]);
   const text = format ? format(draft) : String(draft);
   const commit = () => { const next = Number(draft); if (next !== Number(value)) onChange(next); };
   // Fill drives the track color.
@@ -61,7 +61,7 @@ function MSSSettingRow(props) {
   const { label, description, controlProps, children } = props;
   return h('div', { className: 'mss-setting' },
     h('div', { className: 'mss-setting-label' },
-      h('span', { className: 'mss-setting-name' }, label),
+      h('span', null, label),
       description ? h('span', { className: 'mss-setting-desc' }, description) : null
     ),
     h('div', Object.assign({ className: 'mss-setting-control' }, controlProps), children)
