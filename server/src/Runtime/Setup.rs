@@ -223,14 +223,30 @@ fn run_command(
             Ok(Some(status)) => break (status.success(), false),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
             Ok(None) => {
+                // Kill the tree: a shim (Scoop/WinGet) would otherwise leave
+                // the real Spicetify running past the timeout.
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
                 let _ = child.kill();
                 let _ = child.wait();
                 break (false, true);
             }
-            Err(e) => return Err(format!("Could not wait for Spicetify: {e}")),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(output_path);
+                return Err(format!("Could not wait for Spicetify: {e}"));
+            }
         }
     };
-    let mut output = fs::read_to_string(output_path).unwrap_or_default();
+    // Cap to the tail: a verbose run must not fill disk, RAM or the log.
+    let bytes = fs::read(output_path).unwrap_or_default();
+    let tail = &bytes[bytes.len().saturating_sub(64 * 1024)..];
+    let mut output = String::from_utf8_lossy(tail).into_owned();
     let _ = fs::remove_file(output_path);
     if timed_out {
         output.push_str(&format!(
@@ -244,7 +260,16 @@ fn run_command(
 fn run_spicetify(cli: &Path, args: &[&str], timeout: Duration) -> Result<(bool, String), String> {
     let logs = data_dir()?.join("logs");
     let output_path = logs.join(format!("spicetify-{}.tmp", std::process::id()));
-    let (success, output) = run_command(cli, args, timeout, &output_path)?;
+    let (success, output) = match run_command(cli, args, timeout, &output_path) {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = append_log_line(
+                &logs.join("setup.log"),
+                &format!("[{}] [SPICETIFY] spicetify {}: {error}", iso_now(), args.join(" ")),
+            );
+            return Err(error);
+        }
+    };
     let shown = if output.is_empty() {
         "(no output)"
     } else {
@@ -279,7 +304,7 @@ fn spicetify_error(context: &str, output: &str) -> String {
 }
 
 fn needs_backup(output: &str) -> bool {
-    output.contains("You haven't backed up") || output.contains("spicetify backup apply")
+    output.contains("You haven't backed up")
 }
 
 fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
@@ -328,7 +353,7 @@ fn apply_spicetify(cli: &Path) -> Result<(), String> {
     }
     // Only when Spicetify itself says the backup is missing: recreate it and
     // apply in one step. Never `restore`, which would undo the user's setup.
-    if needs_backup(&output) {
+    if needs_backup(&output) && !output.contains("did not finish within") {
         let (backed_up, backup_output) =
             run_spicetify(cli, &["backup", "apply"], Duration::from_secs(180))?;
         if backed_up {
@@ -1023,6 +1048,7 @@ mod tests {
             "error You haven't backed up. Run \"spicetify backup apply\"."
         ));
         assert!(!needs_backup("error Spotify path not found"));
+        assert!(!needs_backup("run spicetify backup apply"));
         assert!(!needs_backup(""));
     }
 
