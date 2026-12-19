@@ -44,8 +44,14 @@ JavaScript app; this is a presentation and typing change, not a behavior one.
   composition bar, per-role table, background settings, diagnostics, footer.
 - Spacing follows a 4/8 scale; numbers use tabular figures and the resident
   column is right-aligned so values scan vertically.
-- Role colour is fixed per role and always paired with a text label and
-  state tag; nothing is conveyed by colour alone.
+- Role shading is a fixed neutral lightness scale per role, always paired
+  with a text label and state tag; nothing is conveyed by colour alone,
+  and the only saturated colour is the host accent. The state column
+  shows the outcome only (Capped, Over limit, Partly applied, Not
+  applied); Automatic/Manual mode lives in the limit column, so a
+  configured-but-not-yet-applied limit never contradicts the state.
+  Whole role rows expand, and expanded process rows share the parent
+  grid inside a delimited panel.
 - Targets are at least 32 px tall, focus is a visible 2 px outline, sliders
   and inputs carry labels, toggles expose `aria-pressed`/`aria-checked`, and
   `prefers-reduced-motion` disables the spinner and transitions (WCAG 2.2 AA
