@@ -183,6 +183,37 @@ function MenuShell(props: {
 }
 // Moves focus by delta, wrapping; with none focused, delta 1 lands on the
 // first match and delta -1 on the last.
+// Fixed like the menus, so it measures itself and corrects the same host
+// offset MenuShell does; x/y are the desired viewport position.
+function Tooltip(props: { x: number; y: number; below: boolean; children?: ReactNode }): ReactElement {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState({ x: props.x, y: props.y });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const wantTop = props.below ? props.y : props.y - rect.height;
+    const y = Math.max(8, Math.min(wantTop, innerHeight - 8 - rect.height));
+    const dx = props.x - rect.left;
+    const dy = y - rect.top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) setPos((p) => ({ x: p.x + dx, y: p.y + dy }));
+  });
+  return h(
+    "div",
+    {
+      className: "mss-tooltip",
+      id: "mss-tooltip",
+      role: "tooltip",
+      ref: (node: HTMLDivElement | null) => { ref.current = node; },
+      style: {
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        transform: props.below ? "none" : "translateY(-100%)",
+      },
+    },
+    props.children,
+  );
+}
 function cycleFocus(selector: string, delta: number): void {
   const items = [...document.querySelectorAll<HTMLElement>(selector)];
   const at = items.indexOf(document.activeElement as HTMLElement);
@@ -296,6 +327,8 @@ export function App(): ReactElement {
   const setInvalid = (key: string, value: boolean): void =>
     setManualInvalid((prev) => ({ ...prev, [key]: value }));
   const [expandedRole, setExpandedRole] = useState<Role | null>(null);
+  const [hover, setHover] = useState<{ pid: number; creation: string; el: HTMLElement } | null>(null);
+  const suppressHover = useRef(false);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [screen, setScreen] = useState<Screen>("overview");
@@ -768,20 +801,51 @@ export function App(): ReactElement {
                   ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) ||
                   residentMB(status, b) - residentMB(status, a),
               )
-              .map((target) => {
+              .map((target, index) => {
                 const mb = residentMB(status, target);
                 const pct = Math.round((mb / totalMB) * 100);
+                const show = (event: { currentTarget: HTMLElement }): void => {
+                  if (suppressHover.current) { suppressHover.current = false; return; }
+                  setHover({ pid: target.pid, creation: target.creation, el: event.currentTarget });
+                };
+                const hide = (): void => setHover(null);
+                const open = (el: HTMLElement, anchor: MenuAnchor, byMouse = false): void => {
+                  hide();
+                  suppressHover.current = byMouse;
+                  menuTrigger.current = el;
+                  setMenu({ anchor, target, role: target.role });
+                };
                 return h("button", {
-                  type: "button",
                   key: `${target.pid}:${target.creation}`,
                   className: "mss-seg",
-                  tabIndex: -1,
                   style: {
                     width: `${Math.max(1.5, (mb / totalMB) * 100)}%`,
                     background: ROLE_COLORS[target.role],
                   },
-                  "aria-label": `${target.role}${target.subLabel ? ` ${target.subLabel}` : ""} · ${formatMB(mb)} MB · ${pct}%`,
-                  onClick: () => setExpandedRole(target.role),
+                  tabIndex: index === 0 ? 0 : -1,
+                  "aria-label": `${targetName(target.role, target.subLabel)} · ${formatMB(mb)} MB · ${pct}%`,
+                  "aria-haspopup": "menu",
+                  "aria-expanded": menu?.target?.pid === target.pid && menu.target.creation === target.creation,
+                  "aria-describedby": hover?.pid === target.pid && hover.creation === target.creation ? "mss-tooltip" : undefined,
+                  onMouseEnter: show, onFocus: show, onMouseLeave: hide, onBlur: hide,
+                  onClick: () => { hide(); setExpandedRole(target.role); },
+                  onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number; currentTarget: HTMLElement }) => {
+                    event.preventDefault();
+                    open(event.currentTarget, { x: event.clientX, y: event.clientY }, true);
+                  },
+                  onKeyDown: (event: { key: string; shiftKey: boolean; preventDefault: () => void; currentTarget: HTMLElement }) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      open(event.currentTarget, anchorBelow(event.currentTarget));
+                    } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                      event.preventDefault();
+                      cycleFocus(".mss-seg", event.key === "ArrowRight" ? 1 : -1);
+                    } else if (event.key === "Home" || event.key === "End") {
+                      event.preventDefault();
+                      const segs = document.querySelectorAll<HTMLElement>(".mss-seg");
+                      segs[event.key === "Home" ? 0 : segs.length - 1]?.focus();
+                    }
+                  },
                 });
               }),
           ),
@@ -850,6 +914,27 @@ export function App(): ReactElement {
       ? panel(
           h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
         )
+      : null,
+    hover && hover.el.isConnected
+      ? (() => {
+          const target = targets.find((x) => x.pid === hover.pid && x.creation === hover.creation);
+          if (!target) return null;
+          const mb = residentMB(status, target);
+          const limit = configuredLimit(target);
+          const manual = target.tagManualCapMB ?? target.roleManualCapMB;
+          const state = !config.enabled ? t.disabled : target.capped ? t.capped : shouldCap(status) ? t.notApplied : manual !== null ? t.manual : t.automatic;
+          const r = hover.el.getBoundingClientRect();
+          const page = hover.el.closest(".mss-page")?.getBoundingClientRect();
+          const below = r.top < 130;
+          const x = Math.max((page?.left ?? 0) + 8, Math.min(r.left + r.width / 2 - 132, (page?.right ?? innerWidth) - 272));
+          return h(Tooltip, { x, y: below ? r.bottom + 8 : r.top - 8, below },
+            h("div", { className: "mss-tooltip-title" }, targetName(target.role, target.subLabel)),
+            [[t.memoryColumn, `${formatMB(mb)} MB · ${Math.round((mb / totalMB) * 100)}%`],
+             [t.cpu, num1(target.cpuPercent, "%")],
+             [t.limit, `${limit} MB · ${state}`]].map(([label, value]) =>
+              h("div", { className: "mss-tooltip-row", key: label }, h("span", null, label), h("span", { className: "mss-num" }, value))),
+          );
+        })()
       : null,
     limitMenu
       ? (() => {
@@ -951,39 +1036,50 @@ export function App(): ReactElement {
         })()
       : null,
     menu
-      ? h(
-          MenuShell,
-          {
-            className: "mss-menu",
-            role: "menu",
-            label: t.processActions,
-            anchor: menu.anchor,
-            onClose: closeMenu,
-          },
+      ? (() => {
+          const opened = menu.target;
+          const found = opened
+            ? targets.find((x) => x.pid === opened.pid && x.creation === opened.creation)
+            : undefined;
+          const rows = opened ? (found ? [found] : []) : targets.filter((x) => x.role === menu.role);
+          const cpu = rows.length && rows.every((x) => x.cpuPercent !== null)
+            ? num1(rows.reduce((sum, x) => sum + (x.cpuPercent ?? 0), 0), "%")
+            : "—";
+          const usage = rows.length ? `${formatMB(sumMB(status, rows))} MB · ${t.cpu} ${cpu}` : "—";
+          const head = targetName(menu.role, opened?.subLabel ?? null);
+          return h(
+            MenuShell,
+            {
+              className: "mss-menu",
+              role: "menu",
+              label: `${head} · ${usage}`,
+              anchor: menu.anchor,
+              onClose: closeMenu,
+            },
             h("div", { className: "mss-menu-head" },
-              menu.target?.subLabel ?? menu.role),
-            menu.target
-              ? h("button", { type: "button", role: "menuitem", tabIndex: -1,
+              h("div", null, head),
+              h("div", { className: "mss-menu-usage mss-num" }, usage)),
+            ...(opened
+              ? [[t.trimThis, () => trimProcess(opened.pid, opened.creation)] as const]
+              : []
+            ).concat([[fmt(t.trimAllRole, { role: menu.role }), () => trimRole(menu.role)] as const])
+              .map(([label, action]) =>
+                h("button", { key: label, role: "menuitem", tabIndex: -1,
                   className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
                   "aria-disabled": !editable || undefined,
-                  onClick: () => { if (!editable) return; void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone); closeMenu(); } }, t.trimThis)
-              : null,
-            h("button", { type: "button", role: "menuitem", tabIndex: -1,
-                  className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
-                  "aria-disabled": !editable || undefined,
-                  onClick: () => { if (!editable) return; void runAction(() => trimRole(menu.role), () => t.trimDone); closeMenu(); } },
-                  fmt(t.trimAllRole, { role: menu.role })),
+                  onClick: () => { if (!editable) return; void runAction(action, () => t.trimDone); closeMenu(); } }, label)),
             menu.target
-              ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
+              ? h("button", { role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
               : null,
-        )
+          );
+        })()
       : null,
     warning
       ? h(WarningDialog, {
           warning,
           onCancel: () => {
-            setManualInputs((prev) => ({ ...prev, [scopeKey(warning.role, warning.tag)]: warning.previousValue }));
+            setInput(scopeKey(warning.role, warning.tag), warning.previousValue);
             setWarning(null);
           },
           onConfirm: (remember: boolean) => {

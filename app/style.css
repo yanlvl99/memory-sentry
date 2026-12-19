@@ -787,3 +787,9 @@
 .mss-status-disabled:hover { background: #333333; }
 .mss-detail-row > .mss-role-resident { text-align: right; font-weight: 650; }
 .mss-detail-row > .mss-role-limit-text { padding-right: 32px; color: var(--mss-muted); }
+
+.mss-tooltip { position: fixed; z-index: 55; width: 264px; max-width: calc(100vw - 16px); padding: 12px; border: 1px solid var(--mss-border); border-radius: 8px; background: #282828; box-shadow: 0 8px 24px rgb(0 0 0 / 45%); pointer-events: none; }
+.mss-tooltip-title { margin-bottom: 8px; font-weight: 700; }
+.mss-tooltip-row { display: flex; justify-content: space-between; gap: 16px; color: var(--mss-muted); white-space: nowrap; }
+.mss-tooltip-row span:last-child { color: #ffffff; font-weight: 600; }
+.mss-menu-usage { margin-top: 2px; color: #ffffff; font-weight: 600; }
