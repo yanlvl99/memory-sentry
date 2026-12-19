@@ -25,7 +25,7 @@ param(
   [ValidateRange(1,86400)][int]$DurationSeconds = 60,
   [ValidateRange(100,60000)][int]$IntervalMs = 1000,
   [ValidateSet('baseline','episode','return','washout')][string]$Phase = 'episode',
-  [string]$SweepRole = '',
+  [ValidateSet('','Main','GPU','Renderer','Utility','Helper','Crashpad','Audio')][string]$SweepRole = '',
   [ValidateRange(0,256)][int]$SweepLevelMb = 0,
   [Parameter(Mandatory)][string]$Out
 )
@@ -43,7 +43,8 @@ $mySession = (Get-Process -Id $PID).SessionId
 $spotify = Get-Process -Name Spotify -ErrorAction SilentlyContinue |
   Where-Object { $_.SessionId -eq $mySession }
 if (-not $spotify) { throw 'Spotify is not running in this session.' }
-$server = Get-Process -Name MemorySentry -ErrorAction SilentlyContinue
+$server = Get-Process -Name MemorySentry -ErrorAction SilentlyContinue |
+  Where-Object { $_.SessionId -eq $mySession }
 if ($Arm -eq 'A' -and $server) {
   throw 'Arm A must have no Memory Sentry server running.'
 }
@@ -101,13 +102,15 @@ try {
     foreach ($target in $targets) {
       try {
         $process = Get-Process -Id $target.Entry.ProcessId -ErrorAction Stop
-        if ($process.SessionId -ne $sessionId -and $target.Name -eq 'Spotify') { continue }
+        if ($process.SessionId -ne $sessionId -and $target.Name -ne 'Memory Compression') { continue }
         $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process `
           -Filter "IDProcess=$($target.Entry.ProcessId)" -ErrorAction SilentlyContinue
         $privateWs = if ($perf) { $perf.WorkingSetPrivate / 1MB } else { '' }
+        # FILETIME (100 ns since 1601), the server payload's creation format.
         $creation = if ($target.Entry.CreationDate) {
-          [DateTimeOffset]::new($target.Entry.CreationDate).ToUnixTimeMilliseconds()
+          $target.Entry.CreationDate.ToFileTimeUtc()
         } else { '' }
+        $capped = if ($Arm -eq 'A' -and $target.Name -eq 'Spotify') { 0 } else { '' }
         $row = @(
           $RunId, $Session, $timestamp, $tick, $Arm, $Scenario, $Cache,
           $Block, $Sequence, $Phase, $target.Entry.ProcessId, $creation,
@@ -115,7 +118,7 @@ try {
           $privateWs, ($process.WorkingSet64 / 1MB),
           ($process.PrivateMemorySize64 / 1MB),
           $process.TotalProcessorTime.TotalSeconds,
-          $target.Entry.PageFaults, '', '',
+          $target.Entry.PageFaults, $capped, '',
           $memory.AvailableMBytes, $memory.PagesInputPersec,
           $memory.PageReadsPersec, '', '', 0, ''
         ) -join ','

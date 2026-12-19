@@ -88,8 +88,10 @@ with the rule-of-three upper bound when the count is zero.
 
 Arms:
 
-- **A — no tool:** Memory Sentry disabled with caps released and verified
-  uncapped in every sample, or uninstalled; declare which.
+- **A — no tool:** Memory Sentry not running (uninstalled or stopped
+  after a foreground release), verified by the sampler preflight, which
+  is what lets it record Spotify samples as uncapped. The disabled-but-
+  running variant is not arm A; mixing variants would mix estimands.
 - **B — frozen rc.11:** the exact released artifact, hash recorded.
 - **C — current build:** exact commit and MSI hash recorded.
 
@@ -170,14 +172,17 @@ switches arms, installs anything, changes limits or touches playback; the
 operator sets up the arm and the scenario. Focus, release, residual-cap,
 glitch and track-skip events are recorded as event rows in the same CSV
 (`event`/`event_value_ms`); role/tag classification comes from the server
-status payload saved beside the run, joined by pid + creation_time + tick.
+status payload saved at episode start beside the run, joined by
+pid + creation_time. It is a snapshot: role/capped/pressure describe
+episode start, and a process born later stays unclassified and fails
+validation rather than inheriting a label.
 
 ```powershell
 .\scripts\benchmark-collect.ps1 -Arm C -Scenario playing-minimized `
   -Cache warm -Block 1 -Sequence 2 -RunId run-001 -Session s1 `
   -DurationSeconds 120 -Out run.csv
 # Save the dashboard status payload beside the run, then join role/tag/capped:
-python scripts/benchmark.py join-status run.csv status.json --run-id run-001 > joined.csv
+python scripts/benchmark.py join-status run.csv status.json --run-id run-001 | Out-File -Encoding utf8 joined.csv
 python scripts/benchmark.py validate joined.csv
 python scripts/benchmark.py analyze --require-complete joined.csv
 ```
