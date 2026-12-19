@@ -276,7 +276,7 @@ function redactedDiagnostic(status: Status | null): string {
   return JSON.stringify(
     {
       app: "Memory Sentry",
-      versions: versionsText(status.helper.version, status.helper.windowsVersion),
+      versions: versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version),
       windowState: status.spotify.windowState,
       config: status.config,
       pressureLevel: status.memory.pressureLevel,
@@ -683,11 +683,11 @@ export function App(): ReactElement {
 
   const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
   const copyVersions = (): void => {
-    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion), t.versionsCopied);
+    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version), t.versionsCopied);
   };
   const reportIssue = (): void => {
     if (!status) return;
-    const versions = versionsText(status.helper.version, status.helper.windowsVersion);
+    const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version);
     const url = issueUrl(versions, redactedDiagnostic(status));
     if (url) window.open(url, "_blank", "noopener");
     else {

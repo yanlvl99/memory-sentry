@@ -27,7 +27,7 @@ The trade-off: Spotify may take longer to respond when you bring it back to the 
 - Windows 10 or 11 desktop, x64.
 - Spotify Desktop and [Spicetify CLI](https://spicetify.app/) for the same Windows user.
 
-An ARM64 installer is also published, but it has not been tested on real ARM64 hardware and is not supported; use it at your own risk.
+An ARM64 installer is also published, but it has not been tested on real ARM64 hardware and is not supported; use it at your own risk. If you try it, please [open an issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked or what error you hit — that feedback is the only way it gets tested.
 
 ## Installation
 
