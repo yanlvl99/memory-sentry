@@ -114,6 +114,9 @@
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
 }
 .mss-nav::-webkit-scrollbar { display: none; }
+.mss-nav-more {
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
 .mss-tab {
   display: inline-flex;
   flex: none;
@@ -638,13 +641,15 @@
 .mss-fineprint summary::after {
   content: "";
   flex: none;
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  clip-path: polygon(35% 20%, 50% 35%, 65% 20%, 80% 35%, 50% 65%, 20% 35%);
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
   transition: transform 160ms ease;
 }
-.mss-fineprint[open] summary::after { transform: rotate(180deg); }
+.mss-fineprint[open] summary::after { transform: rotate(225deg); }
 .mss-fineprint p { margin: 8px 0 0; max-width: 80ch; line-height: 20px; }
 .mss-backdrop {
   position: fixed;

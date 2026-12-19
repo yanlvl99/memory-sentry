@@ -1093,9 +1093,16 @@ function Header(props: {
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
 }): ReactElement {
+  const navRef = useRef<HTMLElement | null>(null);
+  const [navEnd, setNavEnd] = useState(true);
+  const checkNavEnd = (): void => {
+    const nav = navRef.current;
+    setNavEnd(!nav || nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1);
+  };
   useEffect(() => {
     document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [props.screen]);
+    checkNavEnd();
+  }, [props.screen, props.updateAvailable]);
   const label = { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
   const tone = props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
@@ -1103,7 +1110,13 @@ function Header(props: {
     { className: "mss-header" },
     h(
       "nav",
-      { className: "mss-nav", role: "tablist", "aria-label": t.title },
+      {
+        className: `mss-nav${navEnd ? "" : " mss-nav-more"}`,
+        role: "tablist",
+        "aria-label": t.title,
+        ref: (node: HTMLElement | null) => { navRef.current = node; },
+        onScroll: checkNavEnd,
+      },
       (() => {
         const items = [
           ...NAV,
