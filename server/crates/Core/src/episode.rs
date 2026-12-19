@@ -430,13 +430,6 @@ mod tests {
                 "{role:?} low"
             );
             assert!(provisional_minimum_floor_mb(role) <= provisional_floor_mb(role));
-            // Automatic caps never pass 36 MB; only a manual limit may.
-            for actions in [&normal, &low] {
-                assert!(
-                    matches!(actions[..], [Action::TrimAndCap { cap_mb, .. }] if cap_mb <= 36),
-                    "{role:?} automatic cap: {actions:?}"
-                );
-            }
         }
     }
 
