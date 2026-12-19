@@ -259,6 +259,28 @@ events and window state, so do not publish it without redaction. If the
 end snapshot fails, the collector throws after sampling; the CSV exists
 but the run is inconclusive.
 
+First pilot session (Renderer, repetition 1 of 3): levels
+16/24/32/40 MB as a manual role limit, playing/paused minimized, warm
+cache, order shuffled by recorded seed 2026121901. The guided script
+never changes a limit or playback; it prompts, waits the 60 s washout,
+collects 120 s starting 10 s after minimize, checks the return as a
+binary released-within-10 s observation (no release latency claimed),
+then joins, validates and marks dose/stratum/glitch/residual/crash runs
+excluded with the reason, safety counts retained. Only the Minimized
+trigger stays on, so clicking the terminal cannot cap the washout.
+Preflight first:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File scripts\pilot-renderer-session1.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File scripts\pilot-renderer-session1.ps1
+```
+
+Output lands in `pilot-renderer-20261219-session1\` (git-ignored):
+`joined.csv`, per-run raw/joined CSVs and status snapshots,
+`run-record.json`, `operator-notes.txt`. One session chooses no floor;
+the same design repeats in two more distinct sessions with new seeds.
+
 One pilot or stage-2 episode uses the same flow at full duration,
 after the operator has set up the arm and scenario. This collects and
 joins one run only; it is not yet an analyzable block:
