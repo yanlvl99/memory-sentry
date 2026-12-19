@@ -65,7 +65,8 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         telemetry: Telemetry::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
-        last_action: None,
+        #[cfg(test)]
+        last_action_failures: None,
         shutdown_requested: false,
         current_pressure: memory_pressure(),
     }
@@ -802,9 +803,10 @@ targets.iter().any(|process| process.id == id)
         }
     }
     if applied > 0 || !failures.is_empty() {
-        state.last_action = Some(LastAction {
-            failures: failures.clone(),
-        });
+        #[cfg(test)]
+        {
+            state.last_action_failures = Some(failures.clone());
+        }
         for failure in failures.iter().take(6) {
             log_event(state, failure.clone(), "warn");
         }
