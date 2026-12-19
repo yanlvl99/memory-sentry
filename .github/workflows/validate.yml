@@ -74,4 +74,3 @@ jobs:
           if-no-files-found: error
           path: |
             dist/MemorySentryForSpicetify-*.msi
-            dist/MemorySentryForSpicetify-*.msi.sha256
