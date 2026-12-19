@@ -7,7 +7,7 @@
 
 [English](README.md) · Português (Brasil)
 
-O Memory Sentry reduz o uso de RAM residente do Spotify Desktop enquanto ele roda em segundo plano. A [política de episódio](docs/SERVER.md#current-behavior) está descrita no guia do servidor (em inglês).
+O Memory Sentry foi feito para reduzir o uso de RAM residente do Spotify Desktop enquanto ele roda em segundo plano. A [política de episódio](docs/SERVER.md#current-behavior) está descrita no guia do servidor (em inglês).
 
 O custo: o Spotify pode demorar mais para voltar a responder quando você traz ele para o primeiro plano.
 
@@ -56,7 +56,7 @@ O modo principal de memória tem dois estados:
 - **Ativado:** roda a política de episódio e permite limites manuais por papel ou por tag de processo.
 - **Desativado:** para de aplicar novos limites e libera os limites já aplicados.
 
-Em **Optimize when**, selecione os estados da janela do Spotify que disparam a otimização e escolha o atraso de segundo plano.
+Em **Otimizar quando**, selecione os estados da janela do Spotify que disparam a otimização e escolha o atraso de segundo plano.
 
 ## Como ele gerencia a memória
 
@@ -74,7 +74,9 @@ Mudar um limite de working set não descomita a memória do processo nem reduz d
 
 O Memory Sentry gerencia só a árvore de processos do Spotify. Não é um limpador de RAM do sistema inteiro e não promete uma quantidade ou porcentagem fixa de economia.
 
-## Comportamento de recuperação
+Para uma forma repetível de medir mudanças de memória e tempo de restauração, veja o [guia de benchmarking](docs/BENCHMARKING.md) (em inglês).
+
+### Comportamento de recuperação
 
 Antes de aplicar um limite, o servidor registra o processo afetado para o limite poder ser liberado depois, de volta aos limites padrão (soft) do Windows.
 
@@ -104,6 +106,8 @@ Requisitos:
 Os comandos de validação estão no [guia de desenvolvimento](docs/DEVELOPMENT.md#validate) (em inglês).
 
 O CI também builda os pacotes Windows x64 e ARM64. O pacote ARM64 não foi rodado em hardware ARM64 real. Verificações automatizadas não substituem testar o aplicativo completo com o Spotify num desktop Windows.
+
+Veja o [guia de desenvolvimento](docs/DEVELOPMENT.md) (em inglês) para detalhes de build, empacotamento e testes.
 
 ## Documentação
 

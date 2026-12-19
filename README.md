@@ -23,7 +23,7 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 
 - **Per-process limits:** Monitors Spotify's process tree instead of treating the application as one process.
 - **Episode control:** See the [episode policy](docs/SERVER.md#current-behavior).
-- **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, hidden, or in any combination of those states.
+- **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, in the tray, or in any combination of those states.
 
 ## Requirements
 
@@ -93,7 +93,7 @@ Memory Sentry is designed to run locally.
 - Process metadata is read to discover and monitor Spotify's process tree. Spotify account credentials, track names, playlists, and listening history are not read or stored.
 - The installer runs per-user and does not require administrator privileges.
 
-See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for more details.
+See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for more details. Contact is through [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues); vulnerabilities go through [private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
 
 ## Development
 
