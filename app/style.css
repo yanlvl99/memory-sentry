@@ -45,7 +45,7 @@
 
 .mss-header {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px 16px;
@@ -67,7 +67,7 @@
   color: #ffffff;
   background: color-mix(in srgb, #ffffff 10%, transparent);
 }
-.mss-header-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.mss-header-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; margin-left: auto; }
 .mss-status {
   display: inline-flex;
   align-items: center;
@@ -108,24 +108,9 @@
 .mss-nav {
   display: flex;
   flex: 1 1 auto;
-  min-width: 0;
-  flex-wrap: nowrap;
+  min-width: min-content;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: hidden;
-  background:
-    linear-gradient(to right, #121212 30%, transparent) left / 32px 100% no-repeat local,
-    linear-gradient(to left, #121212 30%, transparent) right / 32px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) left / 12px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, #ffffff 18%, transparent), transparent) right / 12px 100% no-repeat scroll;
-}
-.mss-nav-more {
-  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-}
-.mss-nav-more-left {
-  mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-}
-.mss-nav-more.mss-nav-more-left {
-  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
 }
 .mss-tab {
   display: inline-flex;
@@ -716,12 +701,9 @@
   .mss-mode { margin-top: 0; }
 }
 @media (max-width: 560px) {
-  .mss-nav { flex-wrap: wrap; gap: 2px; }
+  .mss-nav { gap: 2px; }
   .mss-tab { padding: 2px 4px 0; gap: 4px; }
   .mss-header { gap: 4px 12px; }
-  .mss-header:has(.mss-status) { flex-wrap: wrap; }
-  .mss-header:has(.mss-status) .mss-nav { order: 2; flex-basis: 100%; }
-  .mss-header:has(.mss-status) .mss-header-actions { order: 1; margin-left: auto; }
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-slider { grid-template-columns: minmax(0, 1fr) 100px; }

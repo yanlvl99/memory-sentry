@@ -1122,19 +1122,6 @@ function Header(props: {
   updateAvailable: boolean;
   onScreen: (screen: Screen) => void;
 }): ReactElement {
-  const navRef = useRef<HTMLElement | null>(null);
-  const [navStart, setNavStart] = useState(false);
-  const [navEnd, setNavEnd] = useState(true);
-  const checkNav = (): void => {
-    const nav = navRef.current;
-    setNavStart(!!nav && nav.scrollLeft > 0);
-    setNavEnd(!nav || nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1);
-  };
-  useEffect(() => {
-    checkNav();
-    addEventListener("resize", checkNav);
-    return () => removeEventListener("resize", checkNav);
-  }, [props.screen, props.updateAvailable]);
   const label = props.connection === "online" && props.enabled === false
     ? t.disabled
     : { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
@@ -1145,11 +1132,9 @@ function Header(props: {
     h(
       "nav",
       {
-        className: `mss-nav${navStart ? " mss-nav-more-left" : ""}${navEnd ? "" : " mss-nav-more"}`,
+        className: "mss-nav",
         role: "tablist",
         "aria-label": t.title,
-        ref: (node: HTMLElement | null) => { navRef.current = node; },
-        onScroll: checkNav,
       },
       (() => {
         const items = [
