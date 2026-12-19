@@ -7,8 +7,9 @@ Process discovery, classification, command lines, memory counters and the workin
 ## Current behavior
 
 - At least one trigger always stays selected (minimized, visible but unfocused, or hidden in the
-  tray). After the configured background delay in a selected trigger state, each process in
-  Spotify's tree is trimmed once per background episode and capped at its role floor, even when
+  tray). Fresh settings select minimized and tray; visible but unfocused is opt-in. Existing
+  settings keep their saved trigger choices. After the configured background delay in a selected
+  trigger state, each process in Spotify's tree is trimmed once per background episode and capped at its role floor, even when
   memory is plentiful; scarce memory uses the lower floor, housekeeping roles first.
 - Only the foreground, an unknown window state, or a state whose trigger is not selected stays
   uncapped. Returning to the foreground, an unknown window state, or disabling releases
