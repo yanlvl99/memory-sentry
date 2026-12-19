@@ -305,28 +305,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
         );
     }
 
-    // Legacy Node installations must restore before this server takes over.
-    let legacy_backup = legacy.join("working-set-backup.json");
-    let legacy_helper = legacy.join("helper.js");
-    if legacy_backup.exists() {
-        if !legacy_helper.is_file() {
-            return Err("A legacy Node recovery backup exists but helper.js is missing. Restore the old limits before migrating; recovery data was preserved.".to_string());
-        }
-        stop_legacy_node_helper(&legacy)?;
-        let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits, then rerun setup.")?;
-        let result = Command::new(node)
-            .arg(&legacy_helper)
-            .arg("--restore-limits")
-            .output()
-            .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
-        if !result.status.success() {
-            return Err("The previous helper could not restore every working-set limit. Installation stopped and the recovery backup was preserved.".to_string());
-        }
-        cleanup_legacy_node_files(&legacy)?;
-    } else if legacy_helper.exists() {
-        // Idle legacy helper: stop it, remove obsolete files.
-        cleanup_legacy_node_files(&legacy)?;
-    }
+    restore_legacy_node(&legacy, true)?;
 
     // Migrate before reading to keep configuration.
     migrate_legacy_layout()?;
@@ -460,6 +439,32 @@ fn read_legacy_node_backup() -> bool {
     }
 }
 
+// Legacy Node limits restore through the old helper before this server acts.
+fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> {
+    let helper = legacy.join("helper.js");
+    if !legacy.join("working-set-backup.json").exists() {
+        return if cleanup_idle && helper.exists() {
+            cleanup_legacy_node_files(legacy)
+        } else {
+            Ok(())
+        };
+    }
+    if !helper.is_file() {
+        return Err("A legacy Node recovery backup exists but helper.js is missing. Restore the old limits before migrating; recovery data was preserved.".to_string());
+    }
+    stop_legacy_node_helper(legacy)?;
+    let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits, then rerun setup.")?;
+    let result = Command::new(node)
+        .arg(&helper)
+        .arg("--restore-limits")
+        .output()
+        .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
+    if !result.status.success() {
+        return Err("The previous helper could not restore every working-set limit. Stopped and the recovery backup was preserved.".to_string());
+    }
+    cleanup_legacy_node_files(legacy)
+}
+
 pub fn prepare_upgrade() -> Result<(), String> {
     let program = program_dir()?;
     let data = data_dir()?;
@@ -471,26 +476,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
         legacy.join("settings.json")
     };
 
-    // Recovery first, then migrate.
-    if read_legacy_node_backup() {
-        let legacy_helper = legacy.join("helper.js");
-        if !legacy_helper.is_file() {
-            return Err("A legacy Node recovery backup exists but helper.js is missing. Recovery data was preserved.".to_string());
-        }
-        stop_legacy_node_helper(&legacy)?;
-        let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits.".to_string())?;
-        let output = Command::new(node)
-            .arg(&legacy_helper)
-            .arg("--restore-limits")
-            .output()
-            .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
-        if !output.status.success() {
-            return Err(
-                "Legacy recovery failed. Upgrade stopped and the backup was preserved.".to_string(),
-            );
-        }
-        cleanup_legacy_node_files(&legacy)?;
-    }
+    restore_legacy_node(&legacy, false)?;
 
     // Ask a running instance of the server to restore limits and exit.
     if settings_path.is_file() {
