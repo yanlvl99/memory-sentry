@@ -1565,12 +1565,9 @@ function RoleRow(props: RoleRowProps): ReactElement {
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
-  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB))];
+  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.tagManualCapMB ?? p.roleManualCapMB ?? p.defaultCapMB))];
   const anyManual = props.processes.some((p) => (p.tagManualCapMB ?? p.roleManualCapMB) !== null);
-  const limitText =
-    shown.length === 1 && shown[0] === null
-      ? "—"
-      : `${anyManual ? t.manual : t.automatic} · ${shown.map((v) => (v === null ? "—" : v)).join(" / ")} MB`;
+  const limitText = `${anyManual ? t.manual : t.automatic} · ${shown.join(" / ")} MB`;
   return h(
     "div",
     { className: "mss-role" },
@@ -1596,7 +1593,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
       h("span", { className: "mss-num mss-role-limit-text" },
-        state.tone === "on" ? limitText : `${state.text} · ${limitText}`),
+        state.tone === "warn" ? `${state.text} · ${limitText}` : limitText),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, h(Icon, { name: "chevron-right" })),
     ),
   );
