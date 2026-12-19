@@ -33,6 +33,12 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag_name=v$version" >> $env:GITHUB_OUTPUT
+      - name: Typecheck and test the Custom App
+        working-directory: app
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
       - name: Run Rust tests
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
       - name: Build Windows x64 server
