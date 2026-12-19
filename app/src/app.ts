@@ -12,6 +12,8 @@ import {
   saveConfig,
   sendWindowState,
   setManualCap,
+  trimProcess,
+  trimRole,
 } from "./api";
 import { ApiError, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, reasonLabel, roleLabel, t, windowLabel } from "./i18n";
@@ -130,6 +132,8 @@ function redactedDiagnostic(status: Status | null): string {
 
 interface Warning {
   role: Role;
+  tag?: string | undefined;
+  key: string;
   capMB: number;
   defaultMB: number;
   previousValue: string;
@@ -158,7 +162,8 @@ export function App(): ReactElement {
   const [autoUpdateCheck, setAutoUpdateCheck] = useState(() => stored("mss.updateCheck") !== "0");
   const [debug, setDebug] = useState<boolean>(() => stored("mss.debugMode") === "1");
   const everConnected = useRef(false);
-  const origins = useRef(new Map<Role, string>());
+  const origins = useRef(new Map<string, string>());
+  const [menu, setMenu] = useState<{ x: number; y: number; target: Target | null; role: Role } | null>(null);
   const lastSignature = useRef("");
 
   const config: Config | null = status?.config ?? null;
@@ -321,15 +326,18 @@ export function App(): ReactElement {
     void persist({ ...config, [key]: value });
   }
 
-  async function applyManual(role: Role, capMB: number): Promise<void> {
+  async function applyManual(role: Role, capMB: number, tag?: string): Promise<void> {
+    const key = tag ? `${role}:${tag}` : role;
     setBusy(true);
     setMessage(null);
     try {
-      const updated = await setManualCap(role, capMB);
+      const updated = await setManualCap(role, capMB, tag);
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      setManualInputs((prev) => ({ ...prev, [role]: String(capMB) }));
-      const applied = updated.memory.targets.some((x) => x.role === role && x.capped);
+      setManualInputs((prev) => ({ ...prev, [key]: String(capMB) }));
+      const applied = updated.memory.targets.some(
+        (x) => x.role === role && (!tag || x.subLabel === tag) && x.capped,
+      );
       setMessage({ text: applied ? t.limitApplied : t.limitSaved, error: false });
     } catch (err) {
       setMessage({ text: errorText(err), error: true });
@@ -338,14 +346,15 @@ export function App(): ReactElement {
     }
   }
 
-  async function clearManual(role: Role, defaultMB: number): Promise<void> {
+  async function clearManual(role: Role, defaultMB: number, tag?: string): Promise<void> {
+    const key = tag ? `${role}:${tag}` : role;
     setBusy(true);
     setMessage(null);
     try {
-      const updated = await clearManualCap(role);
+      const updated = await clearManualCap(role, tag);
       lastSignature.current = JSON.stringify(updated);
       setStatus(updated);
-      setManualInputs((prev) => ({ ...prev, [role]: String(defaultMB) }));
+      setManualInputs((prev) => ({ ...prev, [key]: String(defaultMB) }));
       setMessage({ text: t.limitCleared, error: false });
     } catch (err) {
       setMessage({ text: errorText(err), error: true });
@@ -354,34 +363,52 @@ export function App(): ReactElement {
     }
   }
 
-  function commitManual(first: Target, value: string): void {
+  function commitManual(first: Target, value: string, tag?: string): void {
     const role = first.role;
+    const key = tag ? `${role}:${tag}` : role;
+    const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
     if (!config || busy || connection !== "online" || !config.enabled) return;
-    const origin = origins.current.get(role) ?? String(first.manualCapMB ?? first.defaultCapMB);
-    origins.current.delete(role);
+    const origin = origins.current.get(key) ?? String(currentCap ?? first.defaultCapMB);
+    origins.current.delete(key);
     if (!value.trim()) {
       setMessage(null);
-      setManualInputs((prev) => ({ ...prev, [role]: origin }));
-      setManualInvalid((prev) => ({ ...prev, [role]: false }));
+      setManualInputs((prev) => ({ ...prev, [key]: origin }));
+      setManualInvalid((prev) => ({ ...prev, [key]: false }));
       return;
     }
     const capMB = Number(value);
     if (!Number.isInteger(capMB) || capMB < config.policy.minMB || capMB > config.policy.maxMB) {
-      setManualInvalid((prev) => ({ ...prev, [role]: true }));
+      setManualInvalid((prev) => ({ ...prev, [key]: true }));
       setMessage({
         text: fmt(t.limitRange, { min: config.policy.minMB, max: config.policy.maxMB }),
         error: true,
       });
       return;
     }
-    setManualInvalid((prev) => ({ ...prev, [role]: false }));
+    setManualInvalid((prev) => ({ ...prev, [key]: false }));
     setMessage(null);
-    if (capMB === first.manualCapMB) return;
+    if (capMB === currentCap) return;
     if (capMB < first.defaultCapMB && stored("mss.skipLowLimit") !== "1") {
-      setWarning({ role, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
+      setWarning({ role, tag, key, capMB, defaultMB: first.defaultCapMB, previousValue: origin, readyAt: performance.now() + 5000 });
       return;
     }
-    void applyManual(role, capMB);
+    void applyManual(role, capMB, tag);
+  }
+
+  async function runTrim(action: () => Promise<Status>): Promise<void> {
+    setMenu(null);
+    setBusy(true);
+    setMessage(null);
+    try {
+      const updated = await action();
+      lastSignature.current = JSON.stringify(updated);
+      setStatus(updated);
+      setMessage({ text: t.trimDone, error: false });
+    } catch (err) {
+      setMessage({ text: errorText(err), error: true });
+    } finally {
+      setBusy(false);
+    }
   }
 
   function applyDebug(next: boolean): void {
@@ -597,7 +624,7 @@ export function App(): ReactElement {
                   },
                   "aria-expanded": expandedRole === target.role,
                   "aria-controls": `mss-role-detail-${target.role}`,
-                  "aria-label": `${roleLabel(target.role)} · ${target.pid} · ${formatMB(mb)} MB · ${pct}%`,
+                  "aria-label": `${roleLabel(target.role)}${target.subLabel ? ` ${target.subLabel}` : ""} · ${formatMB(mb)} MB · ${pct}%`,
                   onClick: () =>
                     setExpandedRole(expandedRole === target.role ? null : target.role),
                 });
@@ -635,38 +662,26 @@ export function App(): ReactElement {
               editable,
               busy,
               debug,
-              inputValue:
-                manualInputs[entry.role] ??
-                String(entry.processes[0]?.manualCapMB ?? entry.processes[0]?.defaultCapMB ?? ""),
+              manualInputs,
+              manualInvalid,
               policy: config.policy,
               onToggle: () =>
                 setExpandedRole(expandedRole === entry.role ? null : entry.role),
-              invalid: manualInvalid[entry.role] ?? false,
-              onInput: (value: string) => {
-                setManualInputs((prev) => ({ ...prev, [entry.role]: value }));
-                setManualInvalid((prev) => ({ ...prev, [entry.role]: false }));
+              onInput: (key: string, value: string) => {
+                setManualInputs((prev) => ({ ...prev, [key]: value }));
+                setManualInvalid((prev) => ({ ...prev, [key]: false }));
               },
-              onFocusInput: () => {
-                const first = entry.processes[0];
-                if (first && !origins.current.has(entry.role))
-                  origins.current.set(
-                    entry.role,
-                    String(first.manualCapMB ?? first.defaultCapMB),
-                  );
+              onFocusInput: (key: string, origin: string) => {
+                if (!origins.current.has(key)) origins.current.set(key, origin);
               },
-              onCommit: (value: string) => {
-                const first = entry.processes[0];
-                if (first) commitManual(first, value);
-              },
-              onCopyPid: (pid: number) => void copyWithFeedback(String(pid)),
-              onPin: () => {
-                const first = entry.processes[0];
-                if (first) void applyManual(entry.role, first.defaultCapMB);
-              },
-              onClear: () => {
-                const first = entry.processes[0];
-                if (first) void clearManual(entry.role, first.defaultCapMB);
-              },
+              onCommit: (target: Target, value: string, tag?: string) =>
+                commitManual(target, value, tag),
+              onMenu: (x: number, y: number, target: Target | null) =>
+                setMenu({ x, y, target, role: entry.role }),
+              onPin: (target: Target, tag?: string) =>
+                void applyManual(entry.role, target.defaultCapMB, tag),
+              onClear: (target: Target, tag?: string) =>
+                void clearManual(entry.role, target.defaultCapMB, tag),
             }),
           ),
         ),
@@ -731,17 +746,75 @@ export function App(): ReactElement {
             ),
           )
       : null,
+    menu
+      ? h(
+          "div",
+          {
+            className: "mss-menu-backdrop",
+            onClick: () => setMenu(null),
+            onContextMenu: (event: { preventDefault: () => void }) => {
+              event.preventDefault();
+              setMenu(null);
+            },
+          },
+          h(
+            "div",
+            {
+              className: "mss-menu",
+              role: "menu",
+              style: { left: `${menu.x}px`, top: `${menu.y}px` },
+              onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
+              onKeyDown: (event: { key: string }) => {
+                if (event.key === "Escape") setMenu(null);
+              },
+            },
+            menu.target
+              ? h("div", { className: "mss-menu-head mss-num" }, `PID ${menu.target.pid}`)
+              : null,
+            [
+              ...(menu.target
+                ? [
+                    { label: t.copyPid, run: () => void copyWithFeedback(String(menu.target!.pid)) },
+                    {
+                      label: t.trimThis,
+                      run: () => void runTrim(() => trimProcess(menu.target!.pid, menu.target!.creation)),
+                    },
+                  ]
+                : []),
+              {
+                label: fmt(t.trimAllRole, { role: roleLabel(menu.role) }),
+                run: () => void runTrim(() => trimRole(menu.role)),
+              },
+            ].map((item) =>
+              h(
+                "button",
+                {
+                  type: "button",
+                  key: item.label,
+                  role: "menuitem",
+                  className: "mss-menu-item",
+                  onClick: () => {
+                    item.run();
+                    setMenu(null);
+                  },
+                },
+                item.label,
+              ),
+            ),
+          ),
+        )
+      : null,
     warning
       ? h(WarningDialog, {
           warning,
           onCancel: () => {
-            setManualInputs((prev) => ({ ...prev, [warning.role]: warning.previousValue }));
+            setManualInputs((prev) => ({ ...prev, [warning.key]: warning.previousValue }));
             setWarning(null);
           },
           onConfirm: (remember: boolean) => {
             if (remember) store("mss.skipLowLimit", "1");
             setWarning(null);
-            void applyManual(warning.role, warning.capMB);
+            void applyManual(warning.role, warning.capMB, warning.tag);
           },
         })
       : null,
@@ -1280,32 +1353,133 @@ interface RoleRowProps {
   editable: boolean;
   busy: boolean;
   debug: boolean;
-  inputValue: string;
-  invalid: boolean;
+  manualInputs: Record<string, string>;
+  manualInvalid: Record<string, boolean>;
   policy: Config["policy"];
   onToggle: () => void;
-  onInput: (value: string) => void;
-  onFocusInput: () => void;
-  onCommit: (value: string) => void;
-  onCopyPid: (pid: number) => void;
-  onPin: () => void;
-  onClear: () => void;
+  onInput: (key: string, value: string) => void;
+  onFocusInput: (key: string, origin: string) => void;
+  onCommit: (target: Target, value: string, tag?: string) => void;
+  onMenu: (x: number, y: number, target: Target | null) => void;
+  onPin: (target: Target, tag?: string) => void;
+  onClear: (target: Target, tag?: string) => void;
+}
+
+/** Automatic/Manual editor for one scope: the role, or one tag of it. */
+function LimitEditor(props: {
+  target: Target;
+  tag?: string;
+  label: string;
+  inheritedLabel: string;
+  disabled: boolean;
+  policy: Config["policy"];
+  manualInputs: Record<string, string>;
+  manualInvalid: Record<string, boolean>;
+  onInput: (key: string, value: string) => void;
+  onFocusInput: (key: string, origin: string) => void;
+  onCommit: (target: Target, value: string, tag?: string) => void;
+  onPin: (target: Target, tag?: string) => void;
+  onClear: (target: Target, tag?: string) => void;
+}): ReactElement {
+  const { target, tag } = props;
+  const key = tag ? `${target.role}:${tag}` : target.role;
+  const pinnedCap = tag ? target.tagManualCapMB : target.roleManualCapMB;
+  const pinned = pinnedCap !== null;
+  const inputId = `mss-limit-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const invalid = props.manualInvalid[key] ?? false;
+  return h(
+    "span",
+    { className: "mss-limit-editor" },
+    h(Segmented, {
+      label: props.label,
+      value: pinned ? "manual" : "automatic",
+      disabled: props.disabled,
+      small: true,
+      options: [
+        { value: "automatic", label: props.inheritedLabel },
+        { value: "manual", label: t.manual },
+      ],
+      onChange: (value: string) => {
+        if (value === "manual" && !pinned) props.onPin(target, tag);
+        if (value === "automatic" && pinned) props.onClear(target, tag);
+      },
+    }),
+    pinned
+      ? h(
+          "span",
+          { className: "mss-limit-input" },
+          h("label", { className: "mss-sr-only", htmlFor: inputId }, props.label),
+          h("input", {
+            id: inputId,
+            className: `mss-input${invalid ? " mss-input-invalid" : ""}`,
+            type: "number",
+            min: props.policy.minMB,
+            max: props.policy.maxMB,
+            step: 1,
+            value: props.manualInputs[key] ?? String(pinnedCap),
+            readOnly: props.disabled,
+            "aria-disabled": props.disabled || undefined,
+            "aria-invalid": invalid || undefined,
+            "aria-describedby": invalid ? `${inputId}-error` : undefined,
+            onFocus: () => props.onFocusInput(key, String(pinnedCap)),
+            onChange: (event: { target: { value: string } }) => {
+              if (!props.disabled) props.onInput(key, event.target.value);
+            },
+            onBlur: (event: { target: { value: string } }) =>
+              props.onCommit(target, event.target.value, tag),
+            onKeyDown: (event: {
+              key: string;
+              target: { value: string };
+              preventDefault: () => void;
+            }) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                props.onCommit(target, event.target.value, tag);
+              }
+            },
+          }),
+          h("span", { className: "mss-muted" }, "MB"),
+          invalid
+            ? h(
+                "span",
+                { id: `${inputId}-error`, className: "mss-hint mss-error-text", role: "alert" },
+                fmt(t.limitRange, { min: props.policy.minMB, max: props.policy.maxMB }),
+              )
+            : null,
+        )
+      : h(
+          "span",
+          { className: "mss-muted mss-num" },
+          `${target.limitMB ?? target.manualCapMB ?? target.defaultCapMB} MB`,
+        ),
+  );
 }
 
 function RoleRow(props: RoleRowProps): ReactElement {
   const first = props.processes[0];
   if (!first) return h(Fragment, null);
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
-  const pinned = first.manualCapMB !== null;
   const state = roleState(props.processes);
   const tags = [...new Set(props.processes.map((p) => p.subLabel).filter(Boolean))] as string[];
-  const inputId = `mss-limit-${props.role}`;
   const controlsDisabled = !props.editable || props.busy;
-  // The limit column shows the cap actually in force (scarce floor, audio
-  // floor), not the role's default.
-  const shownLimit = first.limitMB ?? first.manualCapMB;
+  // The limit column shows caps actually in force; tags can differ.
+  const shown = [...new Set(props.processes.map((p) => p.limitMB ?? p.manualCapMB))];
+  const anyManual = props.processes.some((p) => p.manualCapMB !== null);
   const limitText =
-    shownLimit === null ? "—" : `${pinned ? t.manual : t.automatic} · ${shownLimit} MB`;
+    shown.length === 1 && shown[0] === null
+      ? "—"
+      : `${anyManual ? t.manual : t.automatic} · ${shown.map((v) => (v === null ? "—" : v)).join(" / ")} MB`;
+  const editorProps = {
+    disabled: controlsDisabled,
+    policy: props.policy,
+    manualInputs: props.manualInputs,
+    manualInvalid: props.manualInvalid,
+    onInput: props.onInput,
+    onFocusInput: props.onFocusInput,
+    onCommit: props.onCommit,
+    onPin: props.onPin,
+    onClear: props.onClear,
+  };
   return h(
     "div",
     { className: "mss-role" },
@@ -1317,6 +1491,10 @@ function RoleRow(props: RoleRowProps): ReactElement {
         "aria-expanded": props.expanded,
         "aria-controls": `mss-role-detail-${props.role}`,
         onClick: props.onToggle,
+        onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
+          event.preventDefault();
+          props.onMenu(event.clientX, event.clientY, null);
+        },
       },
       h(
         "span",
@@ -1341,78 +1519,18 @@ function RoleRow(props: RoleRowProps): ReactElement {
       ? h(
           "div",
           { className: "mss-role-detail", id: `mss-role-detail-${props.role}` },
-          // Controls stay mounted while saving/offline/disabled; aria-disabled
-          // plus guards keep focus instead of dropping it to <body>.
           h(
             "div",
             { className: "mss-limit-controls" },
             h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
-            h(Segmented, {
-              label: fmt(t.roleLimit, { role: roleLabel(props.role) }),
-              value: pinned ? "manual" : "automatic",
-              disabled: controlsDisabled,
-              small: true,
-              options: [
-                { value: "automatic", label: t.automatic },
-                { value: "manual", label: t.manual },
-              ],
-              onChange: (value: string) => {
-                if (value === "manual" && !pinned) props.onPin();
-                if (value === "automatic" && pinned) props.onClear();
-              },
+            h(LimitEditor, {
+              ...editorProps,
+              target: first,
+              label: fmt(t.manualLimit, { role: roleLabel(props.role) }),
+              inheritedLabel: t.automatic,
             }),
-            pinned
-              ? h(
-                  "span",
-                  { className: "mss-limit-input" },
-                  h("label", { className: "mss-sr-only", htmlFor: inputId },
-                    fmt(t.manualLimit, { role: roleLabel(props.role) })),
-                  h("input", {
-                    id: inputId,
-                    className: `mss-input${props.invalid ? " mss-input-invalid" : ""}`,
-                    type: "number",
-                    min: props.policy.minMB,
-                    max: props.policy.maxMB,
-                    step: 1,
-                    value: props.inputValue,
-                    readOnly: controlsDisabled,
-                    "aria-disabled": controlsDisabled || undefined,
-                    "aria-invalid": props.invalid || undefined,
-                    "aria-describedby": props.invalid
-                      ? `${inputId}-range ${inputId}-error`
-                      : `${inputId}-range`,
-                    onFocus: props.onFocusInput,
-                    onChange: (event: { target: { value: string } }) => {
-                      if (!controlsDisabled) props.onInput(event.target.value);
-                    },
-                    onBlur: (event: { target: { value: string } }) =>
-                      props.onCommit(event.target.value),
-                    onKeyDown: (event: {
-                      key: string;
-                      target: { value: string };
-                      preventDefault: () => void;
-                    }) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        props.onCommit(event.target.value);
-                      }
-                    },
-                  }),
-                  h("span", { className: "mss-muted" }, "MB"),
-                  h(
-                    "span",
-                    { id: `${inputId}-range`, className: "mss-hint mss-num" },
-                    fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB }),
-                  ),
-                  props.invalid
-                    ? h(
-                        "span",
-                        { id: `${inputId}-error`, className: "mss-hint mss-error-text", role: "alert" },
-                        fmt(t.limitRange, { min: props.policy.minMB, max: props.policy.maxMB }),
-                      )
-                    : null,
-                )
-              : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
+            h("span", { className: "mss-hint mss-num" },
+              fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB })),
           ),
           h("p", { className: "mss-hint mss-limit-hint" }, fmt(t.roleLimitHint, { role: roleLabel(props.role) })),
           h(
@@ -1429,12 +1547,20 @@ function RoleRow(props: RoleRowProps): ReactElement {
             const processState = stateFor(process);
             return h(
               "div",
-              { className: "mss-process", key: `${process.pid}:${process.creation}` },
+              {
+                className: "mss-process",
+                key: `${process.pid}:${process.creation}`,
+                onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
+                  event.preventDefault();
+                  props.onMenu(event.clientX, event.clientY, process);
+                },
+              },
               h(
                 "span",
                 { className: "mss-process-pid" },
-                h("span", { className: "mss-num" }, String(process.pid)),
-                process.subLabel ? h("span", { className: "mss-subtag" }, process.subLabel) : null,
+                process.subLabel
+                  ? h("span", { className: "mss-subtag" }, process.subLabel)
+                  : h("span", null, roleLabel(process.role)),
                 props.debug && process.cpuPercent !== null
                   ? h(
                       "span",
@@ -1442,25 +1568,40 @@ function RoleRow(props: RoleRowProps): ReactElement {
                       `${t.cpu} ${process.cpuPercent.toLocaleString(locale, { maximumFractionDigits: 1 })}%`,
                     )
                   : null,
-                h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "mss-link-btn",
-                    "aria-label": `${t.copyPid} ${process.pid}`,
-                    onClick: () => props.onCopyPid(process.pid),
-                  },
-                  t.copyPid,
-                ),
               ),
               h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
               h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.text),
+              process.subLabel
+                ? h(
+                    "span",
+                    { className: "mss-process-limit" },
+                    h(LimitEditor, {
+                      ...editorProps,
+                      target: process,
+                      tag: process.subLabel,
+                      label: fmt(t.tagLimit, { role: roleLabel(props.role), tag: process.subLabel }),
+                      inheritedLabel: t.inherited,
+                    }),
+                  )
+                : h(
+                    "span",
+                    { className: "mss-num mss-role-limit-text" },
+                    process.limitMB !== null ? `${process.limitMB} MB` : "—",
+                  ),
               h(
-                "span",
-                { className: "mss-num mss-role-limit-text" },
-                process.limitMB !== null ? `${formatMB(process.limitMB)} MB` : "—",
+                "button",
+                {
+                  type: "button",
+                  className: "mss-menu-btn",
+                  "aria-label": t.processActions,
+                  "aria-haspopup": "menu",
+                  onClick: (event: { currentTarget: { getBoundingClientRect: () => { left: number; bottom: number } } }) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    props.onMenu(rect.left, rect.bottom, process);
+                  },
+                },
+                "⋯",
               ),
-              h("span", null, ""),
             );
           }),
         )
