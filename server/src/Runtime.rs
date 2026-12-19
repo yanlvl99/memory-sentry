@@ -90,10 +90,6 @@ impl BackupRecord {
     }
 }
 
-pub(crate) fn process_id(pid: u32, creation: u64) -> memleash::ProcessId {
-    memleash::ProcessId { pid, creation_time: creation }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReleaseOutcome {
     Released,
@@ -107,7 +103,7 @@ pub(crate) struct ReleaseError {
 }
 
 pub(crate) fn release_record(record: &BackupRecord) -> Result<ReleaseOutcome, ReleaseError> {
-    match memleash::release(process_id(record.pid, record.creation)) {
+    match memleash::release(memleash::ProcessId { pid: record.pid, creation_time: record.creation }) {
         Ok(()) => Ok(ReleaseOutcome::Released),
         Err(memleash::Error::ProcessGone { .. }) => Ok(ReleaseOutcome::ProcessGone),
         Err(memleash::Error::PidReused { .. }) => Ok(ReleaseOutcome::PidReused),
@@ -640,7 +636,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-exec-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
-        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
+        let id: episode::ProcessId = me.into();
         let targets = vec![episode::Process { id, role: ProcessRole::Renderer, audio_active: false }];
         execute_action(&mut state, episode::Action::Trim { id }, &targets).expect("trim");
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
@@ -1017,7 +1013,7 @@ mod tests {
         assert_eq!(load_backup_file(&state.backup_path)[0].applied_maximum_mb, Some(16));
 
         let me = memleash::ProcessId::from_pid(std::process::id()).expect("current ProcessId");
-        let id = episode::ProcessId { pid: me.pid, creation_time: me.creation_time };
+        let id: episode::ProcessId = me.into();
         let mut stale = BackupRecord::new(me.pid, 999, ProcessRole::Renderer, false);
         stale.record_applied_cap(ProcessRole::Renderer, 16, false);
         state.active_caps.insert(me.pid, stale);

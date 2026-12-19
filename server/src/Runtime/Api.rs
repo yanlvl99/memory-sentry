@@ -42,7 +42,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let manual_cap = state.settings.manual_role_caps.get(role.label()).copied();
         let derived = state
             .samples
-            .get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time })
+            .get(&p.info.id.into())
             .map(|sample| sample.derived)
             .unwrap_or_default();
         if !targets_buf.is_empty() {
