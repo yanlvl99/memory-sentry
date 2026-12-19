@@ -63,3 +63,21 @@ test("release body is the changelog with pull requests folded at the end", () =>
   );
   assert.doesNotMatch(body, /Old change/);
 });
+
+test("build commit marker rides at the end of the body, only when valid", () => {
+  const sha = "b".repeat(40);
+  const body = renderReleaseNotes("1.0.0-rc.12", changelog, [], sha);
+  assert.match(body, new RegExp(`</details>\n\n<!-- memory-sentry-build: ${sha} -->\n$`));
+  // Uppercase is normalized; a local preview without a SHA invents nothing.
+  assert.match(
+    renderReleaseNotes("1.0.0-rc.12", changelog, [], sha.toUpperCase()),
+    new RegExp(`memory-sentry-build: ${sha}`),
+  );
+  for (const invalid of ["", "main", "b".repeat(39), undefined]) {
+    assert.doesNotMatch(
+      renderReleaseNotes("1.0.0-rc.12", changelog, [], invalid),
+      /memory-sentry-build/,
+      String(invalid),
+    );
+  }
+});
