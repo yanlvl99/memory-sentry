@@ -300,8 +300,9 @@ def run_metrics(rows):
             run["actions"] += 1
         elif row["event"] == "error":
             run["errors"] += 1
-        if row["excluded"] != "1" and row["phase"] == "episode" \
-                and row["pid"]:
+        # Samples are kept for excluded runs too: pairing filters to
+        # live runs, but witness overhead stays in guardrails.
+        if row["phase"] == "episode" and row["pid"]:
             run["_samples"].append(row)
 
     for run in runs.values():
@@ -518,7 +519,6 @@ def analyze(rows, synthetic=False, arms=ARMS):
                                "missing_returns": run["arm"]})
     guardrails = {}
     for arm in ARMS:
-        arm_runs = [r for r in live.values() if r["arm"] == arm]
         # Safety counts include excluded runs: a crash or glitch is a
         # guardrail outcome, never excluded out of its denominator.
         safety = [r for r in runs.values() if r["arm"] == arm]

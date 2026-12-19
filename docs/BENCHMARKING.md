@@ -142,8 +142,10 @@ C−B describes product generations, never the effect of a floor alone.
   Spotify restarted when the next run is cold, then a fixed 60 s settle
   in the foreground. Fixed time, never "wait until resident memory looks
   normal": conditioning on the outcome variable selects runs. A baseline
-  sample with a cap applied makes the run inconclusive, not a baseline;
-  the validator rejects it.
+  sample recorded with a cap applied makes the run inconclusive, not a
+  baseline, and the validator rejects it; in the normal flow baseline
+  capped state is the operator's washout declaration, since the join
+  only classifies the episode.
 - **Scenarios:** paused minimized/tray; playing minimized; playing
   visible but unfocused (that trigger is opt-in, so enable it explicitly
   for this cell and record it); return to focus after a declared time

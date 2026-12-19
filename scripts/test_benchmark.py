@@ -354,6 +354,58 @@ class IntegrityTest(unittest.TestCase):
         self.assertTrue(any(i.get("repetitions") == 0
                             for i in result["incomplete"]))
 
+    def test_phases_baseline_and_excluded_uniform(self):
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from benchmark import main
+        rows = read_rows(FIXTURE)
+        extra = []
+        for row in rows:
+            if row["run_id"] == "r1C" and row["tick"] == "0" and row["pid"]:
+                extra.append(dict(row, phase="baseline", role="",
+                                  capped="", cap_mb=""))
+                extra.append(dict(row, phase="return", role="",
+                                  capped="", cap_mb=""))
+        read_rows(self._write(rows + extra))  # same tick, other phases
+        with self.assertRaises(ValueError):  # duplicate within a phase
+            read_rows(self._write(rows + extra + [extra[0]]))
+        bad = [dict(r) for r in rows]
+        bad[0]["excluded"] = "1"
+        bad[0]["exclusion_reason"] = "mixed"
+        with self.assertRaises(ValueError):
+            read_rows(self._write(bad))
+        capped = rows + [dict(extra[0], capped="1")]
+        with self.assertRaises(ValueError):
+            read_rows(self._write(capped))
+        status = {"memory": {"pressureLevel": "normal", "targets": [
+            {"pid": 10, "creation": 1, "role": "Renderer",
+             "subLabel": "#3", "capped": True, "limitMB": 32},
+            {"pid": 11, "creation": 1, "role": "Utility",
+             "subLabel": "network", "capped": True, "limitMB": 8}]}}
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            json.dump(status, handle)
+            path = handle.name
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["join-status",
+                                   self._write(rows + extra), path,
+                                   "--run-id", "r1C"]), 0)
+        joined = [line for line in out.getvalue().splitlines()
+                  if ",baseline," in line or ",return," in line]
+        self.assertTrue(joined)
+        self.assertTrue(all(",Renderer," not in line for line in joined))
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C":
+                row["excluded"] = "1"
+                row["exclusion_reason"] = "replaced"
+        guard = analyze(rows)["guardrails_by_arm"]["C"]
+        self.assertEqual(guard["actions_per_run"]["n"], 3)
+        self.assertEqual(guard["server_private_ws_mb"]["n"], 3)
+
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
         import io
