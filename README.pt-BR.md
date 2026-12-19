@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Memory Sentry logo" width="96">
+<img src="assets/logo.png" alt="Logo do Memory Sentry" width="96">
 
 # Memory Sentry
 
