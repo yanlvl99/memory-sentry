@@ -84,14 +84,15 @@ def read_rows(path):
     run_pressure = {}
     session_run = {}
     process_class = {}
+    run_excluded = {}
     seen_samples = set()
     seen_events = set()
     tick_stamps = {}
     for number, row in enumerate(rows, 2):
         if None in row or row.get(None):
             raise ValueError(f"line {number}: extra fields")
-        sample_key = (row["run_id"], row["tick"], row["pid"],
-                      row["creation_time"])
+        sample_key = (row["run_id"], row["phase"], row["tick"],
+                      row["pid"], row["creation_time"])
         if row["pid"] and sample_key in seen_samples:
             raise ValueError(f"line {number}: duplicate sample {sample_key}")
         seen_samples.add(sample_key)
@@ -152,6 +153,9 @@ def read_rows(path):
         if run_pressure.setdefault(row["run_id"], row["pressure"]) \
                 != row["pressure"]:
             fail("pressure is one stratum per run")
+        if run_excluded.setdefault(row["run_id"], row["excluded"]) \
+                != row["excluded"]:
+            fail("excluded is uniform per run")
         if session_run.setdefault(row["session"], row["run_id"]) \
                 != row["run_id"]:
             fail("each run has its own session")
@@ -221,7 +225,7 @@ def quantile(values, q):
                               math.ceil(q * len(ordered)) - 1))]
 
 
-def summarize(values, seed=0):
+def summarize(values):
     if not values:
         return None
     result = {
@@ -231,7 +235,7 @@ def summarize(values, seed=0):
         "min": min(values), "max": max(values),
     }
     if len(values) >= 3:  # deterministic bootstrap CI for the median
-        rng = random.Random(seed)
+        rng = random.Random(0)  # deterministic
         medians = sorted(
             statistics.median(rng.choices(values, k=len(values)))
             for _ in range(2000))
@@ -490,7 +494,8 @@ def analyze(rows, synthetic=False, arms=ARMS):
     sweep_incomplete = [
         {"sweep": "|".join(key), "repetitions": len(sessions),
          "required": 3}
-        for key, sessions in sorted(sweep_counts.items())
+        for key, sessions in sorted(
+            {**{k: set() for k in sweep}, **sweep_counts}.items())
         if len(sessions) < 3 and key[1] == (
             "scarce" if key[0] == "memory-pressure" else "normal")]
     for run in live.values():
@@ -522,13 +527,13 @@ def analyze(rows, synthetic=False, arms=ARMS):
             "returns": sum(r["returns"] for r in safety),
             "residual_caps": sum(r["residual_caps"] for r in safety),
             "audio_glitches": sum(r["audio_glitches"] for r in safety),
-            "actions_per_run": summarize([r["actions"] for r in arm_runs]),
+            "actions_per_run": summarize([r["actions"] for r in safety]),
             "errors": sum(r["errors"] for r in safety),
             "release_latency_ms": summarize(
                 [r["release_latency_ms"] for r in safety
                  if r["release_latency_ms"] is not None]),
             "server_private_ws_mb": summarize(
-                [r["server_private_ws_mb"] for r in arm_runs
+                [r["server_private_ws_mb"] for r in safety
                  if r["server_private_ws_mb"] is not None]),
         }
 
@@ -638,7 +643,8 @@ def main(argv=None):
                 row["pressure"] = ("scarce" if pressure == "scarce"
                                    else "normal")
                 target = targets.get((row["pid"], row["creation_time"]))
-                if target and row["process_name"] == "Spotify":
+                if target and row["process_name"] == "Spotify" \
+                        and row["phase"] == "episode":
                     row["role"] = target["role"]
                     row["tag"] = target.get("subLabel") or ""
                     row["capped"] = "1" if target["capped"] else "0"

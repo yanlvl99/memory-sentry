@@ -240,6 +240,10 @@ class IntegrityTest(unittest.TestCase):
                   for b in range(1, 13)]
         self.assertEqual(orders.count(("A", "C")), 6)
         self.assertEqual(orders.count(("C", "A")), 6)
+        other = plan(12, seed=8, scenarios=["playing-minimized"],
+                     caches=["warm"], arms=("A", "C"))
+        self.assertNotEqual([r["arm"] for r in rows],
+                            [r["arm"] for r in other])
 
     def test_pilot_ac_and_excluded_safety(self):
         rows = [r for r in read_rows(FIXTURE) if r["arm"] != "B"]
@@ -309,6 +313,46 @@ class IntegrityTest(unittest.TestCase):
                 row["role"] = "Main"
         with self.assertRaises(ValueError):
             read_rows(self._write(rows))
+
+    def test_safety_population_and_witness_window(self):
+        rows = read_rows(FIXTURE)
+        for row in rows:
+            if row["run_id"] == "r1C":
+                row["excluded"] = "1"
+                row["exclusion_reason"] = "replaced"
+                if row["event"] == "release":
+                    row["event"] = "error"
+                    row["event_value_ms"] = ""
+            if row["run_id"] == "r2C" and row["process_name"] == "MemorySentry":
+                row["timestamp_ms"] = "999999"
+                row["private_ws_mb"] = "999"
+        result = analyze(rows)
+        guard = result["guardrails_by_arm"]["C"]
+        self.assertEqual((guard["runs"], guard["errors"]), (3, 1))
+        self.assertLess(guard["server_private_ws_mb"]["max"], 999)
+        rows = read_rows(FIXTURE)
+        for row in rows:  # sweep with another role uncapped: dose fails
+            if row["run_id"] == "r1C":
+                row.update(sweep_role="Renderer", sweep_level_mb="32")
+                if row["role"] == "Utility":
+                    row["capped"] = "0"
+        self.assertTrue(any("cap at the declared level" in str(i)
+                            for i in analyze(rows)["incomplete"]))
+        rows = read_rows(FIXTURE)
+        for row in rows:  # cap changes mid-episode
+            if row["run_id"] == "r1C" and row["pid"] == "10" \
+                    and row["tick"] == "60":
+                row["cap_mb"] = "16"
+        with self.assertRaises(ValueError):
+            read_rows(self._write(rows))
+
+    def test_sweep_only_excluded_is_incomplete(self):
+        rows = [dict(r, sweep_role="Renderer", sweep_level_mb="32",
+                     excluded="1", exclusion_reason="replaced")
+                for r in read_rows(FIXTURE) if r["run_id"] == "r1C"]
+        result = analyze(rows)
+        self.assertTrue(any(i.get("repetitions") == 0
+                            for i in result["incomplete"]))
 
     def test_plan_default_is_primary_cell(self):
         from benchmark import main
