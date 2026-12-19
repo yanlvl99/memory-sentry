@@ -63,7 +63,7 @@ This is a deliberate safety stop. Retry uninstall after reviewing the error. If 
 
 ## Windows SmartScreen or antivirus warning
 
-A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository and compare SHA-256. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, open a normal issue with the antivirus name, the exact detection name, the Memory Sentry version and whether the SHA-256 checksum matched (see SECURITY.md).
+A new unsigned executable can show a warning even when its source is open. Verify the download is from the official repository. Never disable Defender/SmartScreen as an installation step. If you think a detection is a false positive, open a normal issue with the antivirus name, the exact detection name, the Memory Sentry version (see SECURITY.md).
 
 ## Logs
 

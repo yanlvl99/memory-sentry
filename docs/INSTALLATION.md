@@ -7,12 +7,11 @@
 ## The only supported installation method
 
 1. Open the official release page: https://github.com/yanlvl99/memory-sentry/releases
-2. Download the **Memory Sentry** `-x64.msi` installer and its `.sha256` checksum attached to that same release. (The `-arm64.msi` is published untested on real hardware; see the supported-systems note above.)
-3. Verify the checksum. It confirms file integrity, not publisher identity.
-4. Run the installer as the same Windows user that runs Spotify and Spicetify. Do not run as Administrator.
-5. The installer stops any running Memory Sentry server silently, checks the supported Windows edition and detects Spicetify before replacing installed files. You do not have to close Spotify manually.
-6. The installer lays down the server and Custom App, migrates an existing install's data, writes its local settings, starts and health-checks the local API, then applies the plugin through `spicetify apply`. Spicetify may restart Spotify automatically.
-7. When Spotify returns, select Memory Sentry in the sidebar. The server is also registered to start at login for the current user.
+2. Download the **Memory Sentry** `-x64.msi` installer attached to that release. (The `-arm64.msi` is published untested on real hardware; see the supported-systems note above.)
+3. Run the installer as the same Windows user that runs Spotify and Spicetify. Do not run as Administrator.
+4. The installer stops any running Memory Sentry server silently, checks the supported Windows edition and detects Spicetify before replacing installed files. You do not have to close Spotify manually.
+5. The installer lays down the server and Custom App, migrates an existing install's data, writes its local settings, starts and health-checks the local API, then applies the plugin through `spicetify apply`. Spicetify may restart Spotify automatically.
+6. When Spotify returns, select Memory Sentry in the sidebar. The server is also registered to start at login for the current user.
 
 The only supported installation method is the official per-user MSI from GitHub Releases. GitHub-generated source archives are for code review, not installation.
 
@@ -28,6 +27,6 @@ Settings and logs remain at `%LOCALAPPDATA%\MemorySentryForSpicetify` after unin
 
 ## Security and unsupported systems
 
-The installer is per-user and should not request administrator privileges. It does not disable antivirus, SmartScreen, the firewall or Windows security controls. Unsigned setup files may still show reputation warnings; verify the download source and SHA-256 instead of blindly bypassing warnings.
+The installer is per-user and should not request administrator privileges. It does not disable antivirus, SmartScreen, the firewall or Windows security controls. Unsigned setup files may still show reputation warnings; verify the download source instead of blindly bypassing warnings.
 
 Unsupported: Windows Server, Windows 7/8/8.1, macOS, and Linux. The `arm64` installer is published without support and has not been tested on real ARM64 hardware.

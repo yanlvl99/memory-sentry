@@ -7,7 +7,7 @@ Do not call the release stable until all required desktop tests are complete.
 - [ ] The validation commands in [DEVELOPMENT.md](DEVELOPMENT.md#validate) pass.
 - [ ] Windows x64 and ARM64 builds succeed (x86_64-pc-windows-msvc and aarch64-pc-windows-msvc).
 - [ ] The WiX toolset builds the per-user MSI in CI.
-- [ ] Only the official MSIs (x64 and ARM64) and their SHA-256 checksums are uploaded and independently verified.
+- [ ] Only the official MSIs (x64 and ARM64) are uploaded.
 - [ ] The MSI file names and the server `--version` agree with the version in `server/Cargo.toml` (the MSI ProductVersion is its numeric prefix, without any prerelease suffix); the changelog accurately describes the unreleased changes.
 - [ ] Root README is valid and points at the GitHub Releases MSI as the only installation method.
 - [ ] No Node.js requirement remains for new server installations. Any remaining Node dependency is clearly documented as legacy recovery only.
@@ -33,6 +33,6 @@ Do not call the release stable until all required desktop tests are complete.
 
 - [ ] Promote `develop` to `main` through a release pull request, then create the version tag on the `main` merge commit; the publish workflow builds and attaches the installers from that tag.
 - [ ] CI passes on the exact release commit.
-- [ ] MSI and SHA-256 files are attached to the correct release.
+- [ ] MSI files are attached to the correct release.
 - [ ] Mark any release candidate (a `-rc.N` or `0.x` version) as a prerelease; set it as `latest` and create a stable release only after every required Windows 10/11 desktop test passes.
 - [ ] Never state the release has no antivirus warnings; the current executable is unsigned.
