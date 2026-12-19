@@ -56,9 +56,14 @@ Three screens share one header row: Overview (summary, composition bar and
 roles), Settings (background triggers, delay/refresh, safety, About and
 update check) and Diagnostics (measurements, process table, activity).
 The host sidebar already names the app, so the page has no title or version
-of its own: the header row carries only connection state, Copy diagnostics
-and the GitHub issues link above the tabs. Product name, mark and installed
-version appear once, in Settings > About; the update screen names only the
+of its own: the header row carries the tabs and the GitHub issues link,
+and connection state only when the server is not reachable - connected is
+the normal case and needs no chrome, so the header speaks only for the
+exception (reconnecting, waiting, unavailable). Copy diagnostics is not
+header chrome either: it lives where the intent is, in Diagnostics, in
+Settings > About beside Report a problem, and in the offline/incompatible
+panels. Product name, mark and installed version
+appear once, in Settings > About; the update screen names only the
 new version, with the installed one as the comparison datum. Each fact has
 one visible owner per screen - identity in the host, location in the active
 tab, state in the first content line - and copy that merely explains the
@@ -98,11 +103,16 @@ the label. There is no footer.
 When GitHub Releases has a newer version than the installed server, an
 update bar appears under the navigation on every screen and an Update tab
 joins the tab strip; the check never switches screens or moves focus by
-itself. The update screen shows the version jump, plain-text release
-notes, Download MSI (the installer matching `helper.architecture`; if that
+itself; its button opens the update screen and is labelled as such, not
+"View release". The update screen follows the Sparkle/GitHub Desktop
+shape: the product mark once (no name - the host already names the app),
+the new version as the only title, the installed-to-new jump and date as
+one muted line, plain-text release notes on a raised surface, then
+Download MSI (the installer matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
-wrong-architecture installer), View release and Later. Later dismisses
-that version: bar and tab go away, About still shows it. Settings >
+wrong-architecture installer) as the primary action, View release
+secondary and Later as a quiet link. Later dismisses that version: bar
+and tab go away, About still shows it. Settings >
 About always shows the installed and latest versions, a manual check, and
 the automatic-check switch. A prerelease install reads the `/releases`
 list (so the next release candidate is visible) and falls back to
@@ -117,7 +127,10 @@ per process in role order, segments identified by the matching role dots
 in the table below rather than a separate legend, each segment opening
 its role. Around it, the generated-UI tells are removed: no uppercase
 eyebrow over the total (sentence-case label, 28 px total), no green
-segmented mode or green-tinted chips (white selected, like the host), no
+segmented mode or green-tinted chips (white selected, like the host;
+unselected trigger chips are the host's filter-chip surface - white text
+on `#2a2a2a`, 14.4:1 - because muted text on the page background read as
+disabled, and the last active trigger is never dimmed), no
 state column shouting green for the normal case (muted text; colour only
 for the not-applied exception; a capped process cannot sit above its
 limit, the Windows working-set cap does not allow it, so no such state
@@ -253,6 +266,18 @@ no trailing cell padding.
 - Carbon overflow menu (16 px icon, 32 px items, 16 px padding):
   <https://v10.carbondesignsystem.com/components/overflow-menu/style/>
 - Octicons 16 glyphs (MIT): <https://primer.style/foundations/icons>
+- WCAG non-text contrast (state identification 3:1; inactive components
+  exempt, so unselected must not look disabled):
+  <https://w3c.github.io/wcag/understanding/non-text-contrast.html>
+- Material 3 filter chips (multi-select checkmark, 32 px height, 8 px gap):
+  <https://m3.material.io/components/chips/guidelines>
+- Carbon selectable tags (primary text when unselected, fill carries state):
+  <https://www.carbondesignsystem.com/building-blocks/core/components/tag/specifications>
+- Sparkle update window (notes embedded, install / later / skip actions):
+  <https://deepwiki.com/sparkle-project/Sparkle/2.2-user-interface-system>
+- Copy-diagnostics placement (About/support plus error context, VS Code
+  Help > Report Issue, GitHub Desktop Help > Show Logs):
+  <https://code.visualstudio.com/docs/supporting/faq>
 
 Role rows carry each process tag (`subLabel` from the classification:
 Renderer `#<client-id>` or `ext`, Utility the utility sub-type head such
