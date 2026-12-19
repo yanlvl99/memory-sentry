@@ -27,7 +27,7 @@ O custo: o Spotify pode demorar mais para responder quando você traz ele de vol
 - Windows 10 ou 11 desktop, x64.
 - Spotify Desktop e [Spicetify CLI](https://spicetify.app/) para o mesmo usuário do Windows.
 
-Um instalador ARM64 também é publicado, mas não foi testado em hardware ARM64 real e não é suportado; use por sua conta e risco.
+Um instalador ARM64 também é publicado, mas não foi testado em hardware ARM64 real e não é suportado; use por sua conta e risco. Se testar, [abra uma issue](https://github.com/yanlvl99/memory-sentry/issues) contando se funcionou ou qual erro apareceu — esse retorno é o único jeito de ele ser testado.
 
 ## Instalação
 

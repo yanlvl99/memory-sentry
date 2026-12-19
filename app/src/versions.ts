@@ -1,8 +1,9 @@
 import { ISSUES_URL } from "./api";
 
-// Versions for issue reports, from the host objects Spicetify documents:
-// Spotify from Platform.PlatformData, Spicetify from Config. Anything
-// missing or malformed is reported as unknown, never guessed.
+// Versions for issue reports. Spotify comes from the host PlatformData
+// when the client exposes it, else from the server reading the running
+// Spotify.exe file version; Spicetify from Config. Anything missing or
+// malformed is reported as unknown, never guessed.
 
 declare const Spicetify:
   | {
@@ -29,11 +30,11 @@ function hostVersions(): { spotify: string; spicetify: string } {
   }
 }
 
-export function versionsText(memorySentry: string, windows: string): string {
+export function versionsText(memorySentry: string, windows: string, spotifyServer: string): string {
   const host = hostVersions();
   return [
     `Memory Sentry: ${clean(memorySentry)}`,
-    `Spotify: ${host.spotify}`,
+    `Spotify: ${host.spotify !== "unknown" ? host.spotify : clean(spotifyServer)}`,
     `Windows: ${/^[A-Za-z0-9 ()]{1,64}$/.test(windows) ? windows : "unknown"}`,
     `Spicetify: ${host.spicetify}`,
   ].join("\n");
