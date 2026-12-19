@@ -424,11 +424,6 @@ export function App(): ReactElement {
     void applyManual(role, capMB, tag);
   }
 
-  function runTrim(action: () => Promise<Status>): Promise<void> {
-    setMenu(null);
-    return runAction(action, () => t.trimDone);
-  }
-
   function applyDebug(next: boolean): void {
     setDebug(next);
     store("mss.debugMode", next ? "1" : "0");
@@ -806,12 +801,12 @@ export function App(): ReactElement {
                     ...(menu.target
                       ? [{
                           label: t.trimThis,
-                          run: () => void runTrim(() => trimProcess(menu.target!.pid, menu.target!.creation)),
+                          run: () => void runAction(() => trimProcess(menu.target!.pid, menu.target!.creation), () => t.trimDone),
                         }]
                       : []),
                     {
                       label: fmt(t.trimAllRole, { role: roleLabel(menu.role) }),
-                      run: () => void runTrim(() => trimRole(menu.role)),
+                      run: () => void runAction(() => trimRole(menu.role), () => t.trimDone),
                     },
                   ]),
             ].map((item) =>
@@ -1498,6 +1493,11 @@ function RoleRow(props: RoleRowProps): ReactElement {
     shown.length === 1 && shown[0] === null
       ? "—"
       : `${anyManual ? t.manual : t.automatic} · ${shown.map((v) => (v === null ? "—" : v)).join(" / ")} MB`;
+  const openMenu = (target: Target | null) =>
+    (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
+      event.preventDefault();
+      props.onMenu(event.clientX, event.clientY, target);
+    };
   const editorProps = {
     disabled: controlsDisabled,
     policy: props.policy,
@@ -1520,10 +1520,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
         "aria-expanded": props.expanded,
         "aria-controls": `mss-role-detail-${props.role}`,
         onClick: props.onToggle,
-        onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
-          event.preventDefault();
-          props.onMenu(event.clientX, event.clientY, null);
-        },
+        onContextMenu: openMenu(null),
       },
       h(
         "span",
@@ -1579,10 +1576,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
               {
                 className: "mss-process",
                 key: `${process.pid}:${process.creation}`,
-                onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
-                  event.preventDefault();
-                  props.onMenu(event.clientX, event.clientY, process);
-                },
+                onContextMenu: openMenu(process),
               },
               h(
                 "span",

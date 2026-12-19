@@ -241,7 +241,7 @@ function decodeTarget(value: unknown, path: string, policy: Config["policy"]): T
       `${path}.roleManualCapMB`,
       policy,
     ),
-    tagManualCapMB: capOrNull(t["tagManualCapMB"] ?? null, `${path}.tagManualCapMB`, policy),
+    tagManualCapMB: capOrNull(t["tagManualCapMB"], `${path}.tagManualCapMB`, policy),
     defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }
