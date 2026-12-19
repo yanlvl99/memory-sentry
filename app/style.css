@@ -289,6 +289,9 @@
    panel bleeds 16 px each side and pads 16 px back, keeping its grid on the
    page grid while its surface extends past it. */
 .mss-roles { border-top: 1px solid var(--mss-border); }
+.mss-roles-head { padding: 24px 0 8px; }
+.mss-roles-head .mss-hint { margin: 4px 0 0; }
+.mss-limit-hint { margin: 0 0 8px; }
 .mss-role-head,
 .mss-role-row,
 .mss-process-head,

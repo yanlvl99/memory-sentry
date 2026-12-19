@@ -51,7 +51,7 @@ function tagFor(target: Target, resident: number): { text: string; tone: string 
     return { text: t.overLimit, tone: "over" };
   return target.capped ? { text: t.capped, tone: "on" } : { text: t.notApplied, tone: "" };
 }
-function groupTag(status: Status, processes: Target[]): { text: string; tone: string } {
+function roleTag(status: Status, processes: Target[]): { text: string; tone: string } {
   if (processes.some((p) => tagFor(p, residentMB(status, p)).tone === "over"))
     return { text: t.overLimit, tone: "over" };
   const capped = processes.filter((p) => p.capped).length;
@@ -470,10 +470,10 @@ export function App(): ReactElement {
   const targets = status.memory.targets;
   const totalMB = targets.reduce((sum, target) => sum + residentMB(status, target), 0);
   const cappedCount = targets.filter((target) => target.capped).length;
-  const groups = ROLE_ORDER.map((role) => ({
+  const roles = ROLE_ORDER.map((role) => ({
     role,
     processes: targets.filter((target) => target.role === role),
-  })).filter((group) => group.processes.length > 0);
+  })).filter((entry) => entry.processes.length > 0);
   const editable = config.enabled && connection === "online" && !busy;
 
   return h(
@@ -611,7 +611,13 @@ export function App(): ReactElement {
       ? h("p", { className: "mss-empty", role: "status" }, t.noProcesses)
       : h(
           "section",
-          { className: "mss-roles", "aria-label": t.roleColumn },
+          { className: "mss-roles", "aria-labelledby": "mss-roles-title" },
+          h(
+            "div",
+            { className: "mss-roles-head" },
+            h("h2", { id: "mss-roles-title", className: "mss-h2" }, t.rolesTitle),
+            h("p", { className: "mss-hint" }, t.rolesHint),
+          ),
           h(
             "div",
             { className: "mss-role-head", "aria-hidden": "true" },
@@ -621,47 +627,47 @@ export function App(): ReactElement {
             h("span", null, t.limitColumn),
             h("span", null, ""),
           ),
-          groups.map((group) =>
-            h(RoleGroup, {
-              key: group.role,
+          roles.map((entry) =>
+            h(RoleRow, {
+              key: entry.role,
               status,
-              role: group.role,
-              processes: group.processes,
-              expanded: expandedRole === group.role,
+              role: entry.role,
+              processes: entry.processes,
+              expanded: expandedRole === entry.role,
               editable,
               busy,
               debug,
               inputValue:
-                manualInputs[group.role] ??
-                String(group.processes[0]?.manualCapMB ?? group.processes[0]?.defaultCapMB ?? ""),
+                manualInputs[entry.role] ??
+                String(entry.processes[0]?.manualCapMB ?? entry.processes[0]?.defaultCapMB ?? ""),
               policy: config.policy,
               onToggle: () =>
-                setExpandedRole(expandedRole === group.role ? null : group.role),
-              invalid: manualInvalid[group.role] ?? false,
+                setExpandedRole(expandedRole === entry.role ? null : entry.role),
+              invalid: manualInvalid[entry.role] ?? false,
               onInput: (value: string) => {
-                setManualInputs((prev) => ({ ...prev, [group.role]: value }));
-                setManualInvalid((prev) => ({ ...prev, [group.role]: false }));
+                setManualInputs((prev) => ({ ...prev, [entry.role]: value }));
+                setManualInvalid((prev) => ({ ...prev, [entry.role]: false }));
               },
               onFocusInput: () => {
-                const first = group.processes[0];
-                if (first && !origins.current.has(group.role))
+                const first = entry.processes[0];
+                if (first && !origins.current.has(entry.role))
                   origins.current.set(
-                    group.role,
+                    entry.role,
                     String(first.manualCapMB ?? first.defaultCapMB),
                   );
               },
               onCommit: (value: string) => {
-                const first = group.processes[0];
+                const first = entry.processes[0];
                 if (first) commitManual(first, value);
               },
               onCopyPid: (pid: number) => void copyWithFeedback(String(pid)),
               onPin: () => {
-                const first = group.processes[0];
-                if (first) void applyManual(group.role, first.defaultCapMB);
+                const first = entry.processes[0];
+                if (first) void applyManual(entry.role, first.defaultCapMB);
               },
               onClear: () => {
-                const first = group.processes[0];
-                if (first) void clearManual(group.role, first.defaultCapMB);
+                const first = entry.processes[0];
+                if (first) void clearManual(entry.role, first.defaultCapMB);
               },
             }),
           ),
@@ -1269,7 +1275,7 @@ function OfflinePanel(props: { onRetry: () => void }): ReactElement {
   );
 }
 
-interface RoleGroupProps {
+interface RoleRowProps {
   status: Status;
   role: Role;
   processes: Target[];
@@ -1289,12 +1295,12 @@ interface RoleGroupProps {
   onClear: () => void;
 }
 
-function RoleGroup(props: RoleGroupProps): ReactElement {
+function RoleRow(props: RoleRowProps): ReactElement {
   const first = props.processes[0];
   if (!first) return h(Fragment, null);
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const pinned = first.manualCapMB !== null;
-  const tag = groupTag(props.status, props.processes);
+  const tag = roleTag(props.status, props.processes);
   const inputId = `mss-limit-${props.role}`;
   const controlsDisabled = !props.editable || props.busy;
   // The limit column shows the cap actually in force (scarce floor, audio
@@ -1341,9 +1347,9 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
           h(
             "div",
             { className: "mss-limit-controls" },
-            h("span", { className: "mss-limit-label" }, t.limitColumn),
+            h("span", { className: "mss-limit-label" }, fmt(t.roleLimit, { role: roleLabel(props.role) })),
             h(Segmented, {
-              label: `${t.limitColumn}: ${roleLabel(props.role)}`,
+              label: fmt(t.roleLimit, { role: roleLabel(props.role) }),
               value: pinned ? "manual" : "automatic",
               disabled: controlsDisabled,
               small: true,
@@ -1409,6 +1415,7 @@ function RoleGroup(props: RoleGroupProps): ReactElement {
                 )
               : h("span", { className: "mss-muted mss-num" }, `${first.defaultCapMB} MB`),
           ),
+          h("p", { className: "mss-hint mss-limit-hint" }, fmt(t.roleLimitHint, { role: roleLabel(props.role) })),
           h(
             "div",
             { className: "mss-process-head", "aria-hidden": "true" },
