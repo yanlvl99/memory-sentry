@@ -6,14 +6,10 @@ copy Spicetify provides, so the bundle has no runtime dependencies.
 
 ## Build and test
 
-From `app/` (Node.js 22+):
-
-    npm ci --ignore-scripts && npm run typecheck && npm test && npm run build
-
-`npm run build` writes `app/index.js` (git-ignored; the MSI build regenerates it) and fails if the bundle
-is over 64 KB, the installer's token placeholder is not present exactly once, or the top-level `render()`
-Spicetify calls is missing. `scripts/build-package.ps1` puts only `index.js`, `manifest.json` and
-`style.css` in the MSI.
+The commands live in [DEVELOPMENT.md](DEVELOPMENT.md#validate). The build writes `app/index.js`
+(git-ignored; the MSI build regenerates it) and fails if the bundle is over 64 KiB, the installer's
+token placeholder is not present exactly once, or the top-level `render()` Spicetify calls is
+missing. `scripts/build-package.ps1` puts only `index.js`, `manifest.json` and `style.css` in the MSI.
 
 ## Local API
 
@@ -30,58 +26,44 @@ instead of offering a wrong-architecture installer.
 
 ## Screens
 
-Three screens share one header: Overview (resident total, composition bar, roles), Settings (background
-triggers, delay/refresh, limits and risks, About and update check) and Diagnostics (measurements,
-process table, activity). Spotify's sidebar already names the app, so the page has no title or version
-of its own; the header has the tabs and a GitHub link to the repository home page. It shows a compact
-Disabled pill while Memory Sentry is off (clicking it turns Memory Sentry back on), and connection
-state only when the server cannot be reached. Feedback uses one surface per event. Work in flight (saving, activating, deactivating, trim and
-limit actions) shows a spinner pill in the header; a settings save then reads "Saved." in the same
-pill for 1.2 s instead of stacking host notifications. Completed actions with no visible trace
-(activated, deactivated, trim, limits, copy, a manual update check and reconnection after a lost
-connection) use Spotify's own notification through Spicetify, 4 s for success and 8 s for errors;
-if the host has no notification function, the same text falls back to the banner. A failed save or
-action is a banner above every screen until the next attempt, validation stays inline in its menu,
-and state that stays true (Disabled, connection lost, version mismatch, server error, update
-available) is a pill, banner, panel or tab, never a toast. An automatic update check only adds the
-Update tab. Product name, mark and installed version appear once, in Settings > About.
-Copy diagnostics sits in Diagnostics, in Settings > About next to Report a problem, and on the
-offline/mismatch panels. There is no footer.
+Three screens share one header: Overview (resident total, composition bar, roles), Settings
+(background triggers, delay/refresh, limits and risks, About and update check) and Diagnostics
+(measurements, process table, activity). The header has the tabs and a GitHub link; it shows a
+Disabled pill while Memory Sentry is off (clicking it turns it back on) and connection state only
+when the server cannot be reached.
 
-Limits are set per role or per tag. Each Overview role row (and each composition-bar segment) opens
-that role's page: a back row, the role total once in the header, then one list whose first row is
-"All processes" (the role limit) followed by the processes by tag. Each limit is a button naming where
-it comes from ("Automatic", "From role", or "Manual" plus the MB); clicking opens a small menu with
-the inherited choice and "Custom limit", which reveals the number field and Apply in the same menu.
-Which limit wins, and what a manual trim does, is in [SERVER.md](SERVER.md#current-behavior).
+Feedback: work in flight (saving, activating, deactivating, trim and limit actions) shows a spinner
+pill in the header, and a settings save then reads "Saved." in the same pill for 1.2 s. Trim, limit,
+copy, a manual update check, activation and reconnection after a lost connection announce through
+Spotify's notification (4 s for success, 8 s for errors); deactivation does not announce, because
+the Disabled pill and the switch already show it. If the host notification is missing or throws,
+the same text falls back to the banner — except that a success never replaces a save/action error
+banner. A failed save or action stays as a banner until the next attempt; validation stays inline
+in its menu. An automatic update check only adds the Update tab.
+
+Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says which wins).
+Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
+limit) first, then the processes by tag. Each limit button names its source ("Automatic", "From
+role", or "Manual" plus the MB) and opens a menu with the inherited choice and "Custom limit".
 Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
-in the right-click / ⋯ menu. Hovering or focusing a composition-bar segment shows that process
-(role and tag, resident MB and share, CPU, configured limit and state) in a tooltip; right-clicking
-the segment, or pressing ContextMenu / Shift+F10 on it, opens the same process menu, whose head
-shows the process (or, for a role menu, the whole role) resident MB and CPU — "—" for CPU until
-every summed process has a sample. Tooltip and menu values follow the status refresh while they
-stay open. Menus open at the click
-or trigger, flip to the other side near an edge, and are measured after rendering against the page
-and viewport with an 8 px margin (including when the limit menu expands), because the host can
-offset fixed positioning. Scrolling or resizing closes menus and the tooltip; scrolling inside a
-menu does not. Trim items are disabled while Memory Sentry is off, busy or offline; copying the PID stays available. Tags are plain mono text (`#7`, `ext`, `network`), not
-pills, because pills are controls here. In the role rows a capped process shows no state text
-(the segment tooltip is the one place that always names the state), and there is no
-over-limit state: the Windows cap does not allow a process above its limit. "Not applied" is a
-warning only when the selected background state should be capped right now; while disabled or in the
-foreground the configured limit is shown without repeating the state on every row.
+in the right-click / ⋯ menu. Hovering or focusing a segment shows that process in a tooltip;
+right-clicking it, or pressing ContextMenu / Shift+F10, opens the process menu. Tooltip and menu
+values follow the status refresh while they stay open. Menus flip near an edge and are measured
+after rendering against the page and viewport with an 8 px margin, because the host can offset
+fixed positioning. Scrolling or resizing closes menus and the tooltip; scrolling inside a menu
+does not. Trim items are disabled while Memory Sentry is off, busy or offline; copying the PID
+stays available. "Not applied" is a warning only when the selected background state should be
+capped right now.
 
-When GitHub Releases has a newer version, an Update tab with a dot appears; nothing switches screens
-or moves focus by itself. The update screen shows the mark once, "Update available", the installed
-version, the new version and the date on one line, the release notes as plain text (first 50 lines)
-in a 244 px scroll area, then Download installer (matching `helper.architecture`, or the release page
-when that asset is missing), View release, and Later. Later dismisses that version; About still shows
-it. Settings > About always shows the installed and latest versions, a manual check, and the automatic
-check switch. A prerelease install reads the `/releases` list so the next release candidate is
-visible, and falls back to `/releases/latest`; a stable install reads `/releases/latest` only.
-Results are cached in `localStorage` for 24 h per installed version, re-checked before use, and reused
-when offline. Turning the automatic check off stops the request; manual checks still work. Nothing
-downloads or installs by itself.
+When GitHub Releases has a newer version, an Update tab with a dot appears; nothing switches
+screens or moves focus by itself. The update screen shows the installed and new versions, the
+release notes as plain text (first 50 lines), Download installer (matching `helper.architecture`,
+or the release page when that asset is missing or the architecture is unknown), View release, and
+Later, which dismisses that version. Settings > About shows the installed version, a manual check
+and the automatic-check switch. A prerelease install reads the `/releases` list and falls back to
+`/releases/latest`; a stable install reads `/releases/latest` only. Results are cached in
+`localStorage` for 24 h per installed version and re-checked against that version and architecture
+before use. Nothing downloads or installs by itself.
 
 ## Measured scale
 
@@ -127,14 +109,13 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
   last active one is `aria-disabled` rather than `disabled`. Menu buttons carry `aria-expanded`.
 - Scroll areas (update notes, diagnostics table) are keyboard-focusable only when they actually
   overflow.
-- Saving, busy and offline states use `aria-disabled` plus handler guards, so controls stay mounted
+- Busy and offline states use `aria-disabled` plus handler guards, so controls stay mounted
   and focus is not dropped. The low-limit dialog traps Tab, restores focus to the field, and
   announces only when the wait is over.
 - Manual limits commit on blur/Enter; empty reverts, out-of-range sets `aria-invalid` with an inline
   error. Copy actions report success or failure. External links say they open in a new tab.
 - States are explicit: loading, server missing (setup steps), connection lost (last known values,
-  auto-retry), version mismatch, token not substituted, empty process list, last-error banner, and
-  inline save/limit errors on the screen that caused them.
+  auto-retry), version mismatch, token not substituted, and empty process list.
 - Strings are typed in `app/src/i18n.ts`: English defines the shape and pt-BR must match it key for
   key, so a missing translation fails typecheck.
 - The copied diagnostic contains no token, file paths, PIDs, track names or raw error text, so it can
