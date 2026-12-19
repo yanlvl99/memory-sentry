@@ -399,14 +399,7 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
         }
         if state.active_caps.is_empty() {
             // A file left behind resurrects released records at startup.
-            for path in [
-                state.backup_path.clone(),
-                state.backup_path.with_extension("previous"),
-                state.backup_path.with_extension("tsv.tmp"),
-            ] {
-                remove_if_exists(&path)?;
-            }
-            return Ok(());
+            return remove_backup_files(&state.backup_path);
         }
         let temp = state.backup_path.with_extension("tsv.tmp");
         let mut contents = format!("{RECOVERY_HEADER}\n");
