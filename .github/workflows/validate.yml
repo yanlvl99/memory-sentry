@@ -141,7 +141,7 @@ jobs:
           $settingsPath = Join-Path $env:RUNNER_TEMP 'settings.json'
           $statusPath = Join-Path $env:RUNNER_TEMP 'status-start.json'
           [IO.File]::WriteAllText($settingsPath,
-            "{\"port\":$port,\"token\":\"$token\"}")
+            (@{port = $port; token = $token} | ConvertTo-Json -Compress))
           $output = Save-StatusSnapshot $settingsPath $statusPath
           if ($output) { throw 'Status snapshot wrote to the console.' }
           if (-not (Wait-Job $job -Timeout 10)) {
@@ -161,7 +161,8 @@ jobs:
             throw 'Explicit settings path did not resolve.'
           }
           [IO.File]::WriteAllText($settingsPath,
-            "{\"port\":$port,\"token\":\"invalid\"}")
+            (@{port = $port; token = 'invalid'} |
+              ConvertTo-Json -Compress))
           $rejected = $false
           try {
             Save-StatusSnapshot $settingsPath $statusPath
