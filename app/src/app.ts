@@ -1716,7 +1716,7 @@ function Settings(props: {
                 if (!locked) props.onTrigger(trigger.key, !on);
               },
             },
-            h("span", { className: "mss-chip-check", "aria-hidden": "true" }, on ? "✓" : ""), trigger.label,
+            trigger.label,
           );
         }),
       ),

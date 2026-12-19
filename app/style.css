@@ -418,16 +418,21 @@
 .mss-setting:first-of-type { margin-top: 8px; }
 .mss-setting-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .mss-setting-label .mss-hint { font-weight: 400; }
-.mss-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Three equal tracks fill the shared settings control column, so the
+   toggles share the sliders' left and right edges and the labels stay
+   centred with no icon slot shifting them. */
+.mss-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 /* Spotify filter-chip geometry: unselected is a raised surface with white
    text (14.4:1 on #2a2a2a), selected inverts to white. Muted text on the
-   page background read as disabled, not unselected. */
+   page background read as disabled, not unselected. Fill alone carries
+   the state; no check glyph. */
 .mss-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
   min-height: 32px;
   padding: 4px 12px;
+  text-align: center;
   border: 1px solid transparent;
   border-radius: 999px;
   background: #2a2a2a;
@@ -706,6 +711,7 @@
   .mss-backdrop { padding: 16px; }
   .mss-dialog { max-height: calc(100dvh - 32px); padding: 16px; }
   .mss-update { padding-top: 24px; }
+  .mss-chip { padding: 4px 8px; }
 }
 
 .mss-about-head { display: flex; align-items: center; gap: 12px; }
@@ -788,6 +794,5 @@
   .mss-detail-head { gap: 8px; }
 }
 
-.mss-chip-check { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
 .mss-limit-menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
 .mss-detail-head { flex-wrap: wrap; }
