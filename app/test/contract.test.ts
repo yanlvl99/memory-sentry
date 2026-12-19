@@ -659,8 +659,8 @@ test("manifest carries the hollow and filled mark in currentColor", () => {
 
 test("narrow layout clips neither limit nor slider", () => {
   const css = readFileSync(join(process.cwd(), "style.css"), "utf8");
-  assert.ok(!css.includes("container-type"));
   assert.ok(css.includes("minmax(96px, 1fr) 72px minmax(120px, 220px) 32px"));
   assert.ok(css.includes("flex-wrap: wrap"));
-  assert.ok(css.includes("minmax(64px, auto) minmax(48px, 1fr)"));
+  assert.ok(css.includes("minmax(0, 80px) minmax(48px, 1fr) minmax(0, 80px) 100px"));
+  assert.ok(css.includes("@container (max-width: 331px)"));
 });
