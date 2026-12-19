@@ -4,6 +4,7 @@ use memory_sentry_windows as windows;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::os::windows::io::AsRawHandle;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -192,12 +193,40 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
 /// Run one Spicetify command with a hard timeout, capturing stdout and stderr
 /// to a file: a pipe would stall if Spicetify restarts Spotify and the child
 /// inherits the handle, and `Command::output` has no timeout at all.
+fn kill_tree(child: &mut std::process::Child) {
+    // Bounded: a hung taskkill must not defeat the timeout it enforces.
+    if let Ok(mut killer) = Command::new("taskkill")
+        .args(["/PID", &child.id().to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match killer.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => {
+                    let _ = killer.kill();
+                    let _ = killer.wait();
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn run_command(
     cli: &Path,
     args: &[&str],
     timeout: Duration,
     output_path: &Path,
-) -> Result<(bool, String), String> {
+) -> Result<(bool, String, bool), String> {
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create the setup log folder: {e}"))?;
@@ -208,6 +237,7 @@ fn run_command(
         .write(true)
         .open(output_path)
         .map_err(|e| format!("Could not open the Spicetify output log: {e}"))?;
+    windows::make_non_inheritable(output_file.as_raw_handle());
     let stderr_file = output_file
         .try_clone()
         .map_err(|e| format!("Could not duplicate the Spicetify output log: {e}"))?;
@@ -230,19 +260,11 @@ fn run_command(
             Ok(None) => {
                 // Kill the tree: a shim (Scoop/WinGet) would otherwise leave
                 // the real Spicetify running past the timeout.
-                let _ = Command::new("taskkill")
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 break (false, true);
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 let _ = fs::remove_file(output_path);
                 return Err(format!("Could not wait for Spicetify: {e}"));
             }
@@ -263,13 +285,17 @@ fn run_command(
             timeout.as_secs()
         ));
     }
-    Ok((success, output.trim().to_string()))
+    Ok((success, output.trim().to_string(), timed_out))
 }
 
-fn run_spicetify(cli: &Path, args: &[&str], timeout: Duration) -> Result<(bool, String), String> {
+fn run_spicetify(
+    cli: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(bool, String, bool), String> {
     let logs = data_dir()?.join("logs");
     let output_path = logs.join(format!("spicetify-{}.tmp", std::process::id()));
-    let (success, output) = match run_command(cli, args, timeout, &output_path) {
+    let (success, output, timed_out) = match run_command(cli, args, timeout, &output_path) {
         Ok(result) => result,
         Err(error) => {
             let _ = append_log_line(
@@ -292,7 +318,7 @@ fn run_spicetify(cli: &Path, args: &[&str], timeout: Duration) -> Result<(bool, 
             args.join(" ")
         ),
     );
-    Ok((success, output))
+    Ok((success, output, timed_out))
 }
 
 fn spicetify_error(context: &str, output: &str) -> String {
@@ -328,7 +354,7 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
             "Spicetify CLI was not found. Checked: {locations}. Install Spicetify for the same Windows user that runs Spotify, then rerun Memory Sentry Setup."
         )
     })?;
-    let (read_ok, current_value) =
+    let (read_ok, current_value, _) =
         run_spicetify(&cli, &["config", "custom_apps"], Duration::from_secs(30))?;
     if !read_ok {
         return Err(spicetify_error(
@@ -340,7 +366,7 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
         .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
         .any(|item| item.eq_ignore_ascii_case(app_name));
     if !already_listed {
-        let (registered, output) = run_spicetify(
+        let (registered, output, _) = run_spicetify(
             &cli,
             &["config", "custom_apps", app_name],
             Duration::from_secs(30),
@@ -356,14 +382,14 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
 }
 
 fn apply_spicetify(cli: &Path) -> Result<(), String> {
-    let (applied, output) = run_spicetify(cli, &["apply"], Duration::from_secs(120))?;
+    let (applied, output, timed_out) = run_spicetify(cli, &["apply"], Duration::from_secs(120))?;
     if applied {
         return Ok(());
     }
     // Only when Spicetify itself says the backup is missing: recreate it and
     // apply in one step. Never `restore`, which would undo the user's setup.
-    if needs_backup(&output) && !output.contains("did not finish within") {
-        let (backed_up, backup_output) =
+    if needs_backup(&output) && !timed_out {
+        let (backed_up, backup_output, _) =
             run_spicetify(cli, &["backup", "apply"], Duration::from_secs(180))?;
         if backed_up {
             return Ok(());
@@ -537,7 +563,7 @@ fn unregister_spicetify() -> Result<(), String> {
         return Ok(());
     };
     let removal = format!("{APP_NAME}-");
-    let (removed, output) = run_spicetify(
+    let (removed, output, _) = run_spicetify(
         &cli,
         &["config", "custom_apps", removal.as_str()],
         Duration::from_secs(30),
@@ -1067,7 +1093,7 @@ mod tests {
             std::env::temp_dir().join(format!("mss-spicetify-{}-{}", std::process::id(), now_ms()));
         let output_path = base.join("out.tmp");
         let powershell = Path::new("powershell.exe");
-        let (ok, output) = run_command(
+        let (ok, output, _) = run_command(
             powershell,
             &[
                 "-NoProfile",
@@ -1084,7 +1110,7 @@ mod tests {
             "{output}"
         );
         let started = Instant::now();
-        let (ok, output) = run_command(
+        let (ok, output, _) = run_command(
             powershell,
             &["-NoProfile", "-Command", "Start-Sleep -Seconds 30"],
             Duration::from_millis(500),
@@ -1094,6 +1120,20 @@ mod tests {
         assert!(!ok);
         assert!(output.contains("did not finish"), "{output}");
         assert!(started.elapsed() < Duration::from_secs(10));
+        // A verbose child is stopped at the disk cap, output stays bounded.
+        let (ok, output, _) = run_command(
+            powershell,
+            &[
+                "-NoProfile",
+                "-Command",
+                "1..200000 | ForEach-Object { Write-Output '0123456789' }",
+            ],
+            Duration::from_secs(60),
+            &output_path,
+        )
+        .expect("cap run");
+        assert!(!ok);
+        assert!(output.len() <= 64 * 1024 + 128, "{}", output.len());
         let _ = fs::remove_dir_all(base);
     }
 

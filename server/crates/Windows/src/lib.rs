@@ -79,6 +79,15 @@ pub fn detach_stdio_from_children() {
     }
 }
 
+/// Grandchildren (a restarted Spotify) must not inherit this handle, or the
+/// output file stays locked and undeletable after setup exits.
+pub fn make_non_inheritable(handle: *mut c_void) {
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+    if !handle.is_null() && handle as isize != -1 {
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 pub fn random_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     let status = unsafe {
