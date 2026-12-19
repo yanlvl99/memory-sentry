@@ -31,7 +31,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 function Format-InvariantNumber($value) {
-  if ($null -eq $value -or $value -eq '') { return '' }
   return [Convert]::ToString($value,
     [Globalization.CultureInfo]::InvariantCulture)
 }
