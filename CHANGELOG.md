@@ -2,12 +2,14 @@
 
 ## Unreleased
 
+- Dashboard rewritten in TypeScript and bundled into the MSI as one `index.js`. Overview, Settings and Diagnostics screens, per-tag limits, manual trim, a redacted copy-diagnostic for bug reports, and clear loading, offline and version-mismatch states. If the dashboard and server come from different versions, it says so and stops.
+
 - Episode policy replaces the adaptive engine: one trim per background episode after the delay in a selected trigger state, role-floor caps in every selected trigger state, including visible-but-unfocused and plentiful memory, with lower floors under scarcity (housekeeping first), active audio capped at 46 MB (36 MB under scarcity), full release on foreground, unknown state, disabling and startup. Role floors are provisional pending pilot calibration (Main, GPU and Renderer start at 32 MB; no automatic cap passes 46 MB).
-- Manual limits are per role (4-256 MB) and only set the cap value when a selected trigger applies; per-process pins and dead settings fields from older files are dropped on read. At least one trigger always stays selected.
+- Manual limits are per role or per process tag (4-256 MB, a tag limit wins over the role limit) and only set the cap value when a selected trigger applies; processes are identified by tag, with the PID and a manual trim (one process or a whole role, trims resident pages only, no cap, no trigger) in the process menu. At least one trigger always stays selected.
 - MemLeash (pinned `f7bec6a`) now provides discovery, classification, window state, pin/trim/release, pressure and installer process handling; the local equivalents are removed. Installer termination revalidates PID + creation time and fails closed on unreadable same-name processes.
-- Dashboard/API: adaptive fields and the unused `restoreNow` action are gone; manual caps take a role, targets report `defaultCapMB`, and pressure uses one scale (`scarce`/`normal`/`plentiful`). A partly-failed shutdown leaves the server running and re-applies still-desired caps.
+- Dashboard/API: adaptive fields and the unused `restoreNow` action are gone; manual caps take a role or tag, targets report `roleManualCapMB`/`tagManualCapMB`, `trimProcess`/`trimRole` trim on request, and pressure uses one scale (`scarce`/`normal`/`plentiful`). A partly-failed shutdown leaves the server running and re-applies still-desired caps.
 - Removed the package validator, nightly workflow, debug console/API and Spicetify Marketplace listing; installation is the official per-user MSI (PR #119).
-- Not tested on real Windows or ARM64: a full episode against live Spotify, audio-session detection failure, and action retry timing.
+- Not tested on Windows or ARM64: a full episode against live Spotify, audio-session detection failure, and action retry timing.
 
 ## 1.0.0-rc.11 — Spicetify detection fix
 

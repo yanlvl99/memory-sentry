@@ -2,9 +2,9 @@
 
 Memory Sentry supports Windows 10 and Windows 11 desktop editions only. These steps apply to the experimental Memory Sentry server.
 
-## Dashboard shows "connection unavailable"
+## Dashboard shows "Memory Sentry server is not connected"
 
-The dashboard shows the detailed connection error. The launcher creates `%LOCALAPPDATA%\MemorySentryForSpicetify\logs\startup.log` before reading settings, so early configuration failures should now be recorded too.
+The dashboard shows the detailed connection error under that heading. If it instead says the app and server versions do not match, the installed Custom App and server come from different releases; rerun the official MSI so both are installed together. The launcher creates `%LOCALAPPDATA%\MemorySentryForSpicetify\logs\startup.log` before reading settings, so early configuration failures should now be recorded too.
 
 The single supported installation method is the official per-user MSI at https://github.com/yanlvl99/memory-sentry/releases; there is no separate build or custom portable installer.
 

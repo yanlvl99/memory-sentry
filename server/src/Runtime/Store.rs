@@ -143,18 +143,30 @@ pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<Strin
     }
 }
 
-/// Identity pins from older files drop on load.
-pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<ProcessRole, u32> {
+pub(crate) const MAX_MANUAL_CAPS: usize = 64;
+
+/// "Role:cap" is the role cap; "Role:@tag:cap" caps only that tag.
+pub(crate) fn valid_tag(tag: &str) -> bool {
+    !tag.is_empty() && tag.len() <= 32
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'.' | b'_' | b'-'))
+}
+
+pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<(ProcessRole, Option<String>), u32> {
     parse_json_string_array(text, "manualRoleCaps")
         .unwrap_or_default()
         .into_iter()
         .filter_map(|entry| {
-            let (role, raw) = entry.rsplit_once(':')?;
+            let (head, raw) = entry.rsplit_once(':')?;
             let cap = raw.parse::<u32>().ok()?;
-            ProcessRole::from_label(role)
-                .filter(|_| (MIN_CAP_MB..=MAX_CAP_MB).contains(&cap))
-                .map(|role| (role, cap))
+            if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap) { return None; }
+            let (role, tag) = match head.split_once(':') {
+                Some((role, tag)) if tag.strip_prefix('@').is_some_and(valid_tag) => (role, Some(tag[1..].to_owned())),
+                Some(_) => return None,
+                None => (head, None),
+            };
+            ProcessRole::from_label(role).map(|role| ((role, tag), cap))
         })
+        .take(MAX_MANUAL_CAPS)
         .collect()
 }
 
@@ -225,7 +237,10 @@ pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), Str
     let manual_role_caps = settings
         .manual_role_caps
         .iter()
-        .map(|(role, value)| json_quote(&format!("{}:{value}", role.label())))
+        .map(|((role, tag), value)| json_quote(&match tag {
+            Some(tag) => format!("{}:@{tag}:{value}", role.label()),
+            None => format!("{}:{value}", role.label()),
+        }))
         .collect::<Vec<_>>()
         .join(", ");
     let contents = format!(
@@ -474,7 +489,7 @@ mod tests {
         assert_eq!(settings.port, 39001);
         assert_eq!(settings.token, "a".repeat(32));
         assert!(!settings.enabled);
-        assert_eq!(settings.manual_role_caps.get(&ProcessRole::Audio), Some(&36));
+        assert_eq!(settings.manual_role_caps.get(&(ProcessRole::Audio, None)), Some(&36));
         // Unreadable file: defaults carrying the replacement token.
         let missing = settings_for_setup(&dir.join("missing.json"), || Ok("b".repeat(32)))
             .expect("defaults");
