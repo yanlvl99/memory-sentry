@@ -46,16 +46,18 @@ JavaScript app; this is a presentation and typing change, not a behavior one.
 ## Layout and accessibility decisions
 
 The page follows the host it lives in, not a generic dashboard template:
-Spotify's surfaces (near-black `--spice-*` tokens, 14 px text, 20-24 px
+Spotify's dark surfaces (fixed near-black palette, 14 px text, 20-24 px
 titles, pill controls, white selected chips/segments, green only for the
 on-state of a switch, the status dot and slider fill) and dense desktop
 utilities (44 px role rows, 32 px controls, sentence-case column headers,
 tabular numbers right-aligned in fixed columns).
 
 Three screens share one header: Overview (summary, composition bar and
-roles), Settings (background triggers, delay/refresh, safety) and
-Diagnostics (measurements, process table, activity, About and update
-check). Navigation is underlined tabs rendered inside the page — the
+roles), Settings (background triggers, delay/refresh, safety, About and
+update check) and Diagnostics (measurements, process table, activity).
+Limits are set per role: the Overview table shows each role's resident
+total next to its role limit, and the expanded panel states that the
+limit applies to each process in that role. Navigation is underlined tabs rendered inside the page — the
 pattern Spicetify's Marketplace and Stats use, and the one Marketplace
 moved to after Spotify 1.3.3 removed the topbar wrapper its tabs used to
 portal into. No second sidebar (Spotify already has one), no segmented
@@ -74,7 +76,7 @@ itself. The update screen shows the version jump, plain-text release
 notes, Download update (the MSI matching `helper.architecture`; if that
 asset is missing the button falls back to the release page rather than a
 wrong-architecture installer), View release and Later. Later dismisses
-that version: bar and tab go away, About still shows it. Diagnostics >
+that version: bar and tab go away, About still shows it. Settings >
 About always shows the installed and latest versions, a manual check, and
 the automatic-check switch. A prerelease install reads the `/releases`
 list (so the next release candidate is visible) and falls back to
@@ -115,7 +117,7 @@ No invented numbers. Every measure comes from the host or a cited system:
 | Product mark | 32-unit grid, #252525 tile rx 7, segments 8/6/4/2, gaps 2, y 11, h 10, rx 1 | Its own composition bar; `assets/memory-sentry-mark.svg` |
 | Breakpoints | About stacks ≤767 px, role grid ≤725 px, settings ≤699 px, compact header ≤560 px | Each follows the content that stops fitting; tabs scroll, never wrap |
 | Switch | 40x24 track, 18 px knob, 3 px inset | Spotify settings toggle proportions |
-| Colours | `--spice-text/subtext/main/card/button` | Spicetify host tokens, so themes restyle the page |
+| Colours | Fixed Spotify dark palette (`#121212` page, white text, `#b3b3b3` muted, `#1ed760` accent) | Dark theme only; no light-theme variant, host themes do not restyle the page |
 | Tabs | 40 px tall, 0 12 px padding, 8 px gap, 2 px white underline | Primer UnderlineNav geometry; white because green is state/brand in the host, not navigation chrome |
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Spotify topbar icon shape; Octicons mark-github |
 | Update bar | 48 px min-height, 8/16 px padding, 8 px radius, 8 px dot | WinUI InfoBar geometry; Spotify panel radius; update dot as in Spotify/VS Code/PowerToys |
@@ -135,8 +137,7 @@ no trailing cell padding.
   clipped by the composition bar), sliders and inputs carry labels and
   `aria-describedby` descriptions, and `prefers-reduced-motion` disables
   the spinner and transitions (WCAG 2.2 AA target size, focus visible and
-  contrast are the floor, not the goal). Muted/warn/danger colours mix
-  toward the host text colour so they keep contrast on light themes too.
+  contrast are the floor, not the goal).
 - Navigation is an APG tablist (roving tabindex, arrow/Home/End keys,
   `aria-controls` panels); mode and limit switches are radiogroups;
   trigger chips are checkboxes with a visible check, the last active one
@@ -172,8 +173,6 @@ no trailing cell padding.
   <https://styles.refero.design/style/cc59e195-fed0-4928-96d1-303752786073>
 - Work-tool numbers (14/20 body, 32 px controls, 4 px grid, radius ramp):
   <https://ui-playbook.suspense.site/systems/work-tool>
-- Spicetify `--spice-*` host tokens:
-  <https://deepwiki.com/spicetify/cli/4-theming-system>
 - Spotify design tokens and surfaces (near-black tiers, pill geometry,
   green reserved for active/primary): <https://www.shadcn.io/design/spotify>
 - Desktop data-table density and stacked-bar composition:
