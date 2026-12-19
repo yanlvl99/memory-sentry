@@ -200,6 +200,21 @@ interface Warning {
   readyAt: number;
 }
 
+function useOverflow(deps: unknown[]): [(node: HTMLElement | null) => void, boolean] {
+  const node = useRef<HTMLElement | null>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const check = (): void => {
+      const el = node.current;
+      setOverflows(!!el && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth));
+    };
+    check();
+    addEventListener("resize", check);
+    return () => removeEventListener("resize", check);
+  }, deps);
+  return [(el) => { node.current = el; }, overflows];
+}
+
 export function App(): ReactElement {
   const [status, setStatus] = useState<Status | null>(null);
   const [connection, setConnection] = useState<Connection>("loading");
@@ -251,6 +266,15 @@ export function App(): ReactElement {
     if(!limitMenu.custom)document.querySelector<HTMLElement>(".mss-menu-choice")?.focus();
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") closeMenu();
+      if (["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(event.key)) {
+        const choices = [...document.querySelectorAll<HTMLElement>(".mss-menu-choice")];
+        const at = choices.indexOf(document.activeElement as HTMLElement);
+        if (at >= 0) {
+          event.preventDefault();
+          const delta = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+          choices[(at + delta + choices.length) % choices.length]?.focus();
+        }
+      }
       if (event.key === "Tab") {
         const items = [...document.querySelectorAll<HTMLElement>(".mss-limit-menu button,.mss-limit-menu input")];
         const at = items.indexOf(document.activeElement as HTMLElement);
@@ -576,6 +600,8 @@ export function App(): ReactElement {
     processes: entry.processes,
     editable,
     menuPid: menu?.target?.pid ?? null,
+    menuOpen: menu?.role === entry.role,
+    limitScope: limitMenu?.role === entry.role ? scopeKey(limitMenu.role, limitMenu.tag) : null,
     busy,
     debug,
     onToggle: () => setExpandedRole(entry.role),
@@ -802,13 +828,14 @@ export function App(): ReactElement {
                 {
                   type: "button",
                   className: "mss-menu-item mss-menu-choice",
-                  role: "radio", "aria-checked": pinned === null,
+                  role: "radio", "aria-checked": pinned === null && !limitMenu.custom,
+                  tabIndex: pinned === null && !limitMenu.custom ? 0 : -1,
                   onClick: () => {
                     if (pinned !== null) void clearManual(limitMenu.role, tag);
                     closeMenu();
                   },
                 },
-                h("span", { className: "mss-menu-check" }, pinned === null ? h(Icon, { name: "check" }) : null),
+                h("span", { className: "mss-menu-check" }, pinned === null && !limitMenu.custom ? h(Icon, { name: "check" }) : null),
                 h("span", null, inheritedLabel),
                 h("span", { className: "mss-num mss-muted" }, `${inherited} MB`),
               ),
@@ -817,10 +844,11 @@ export function App(): ReactElement {
                 {
                   type: "button",
                   className: "mss-menu-item mss-menu-choice",
-                  role: "radio", "aria-checked": pinned !== null,
+                  role: "radio", "aria-checked": pinned !== null || limitMenu.custom,
+                  tabIndex: pinned !== null || limitMenu.custom ? 0 : -1,
                   onClick: () => setLimitMenu({ ...limitMenu, custom: true }),
                 },
-                h("span", { className: "mss-menu-check" }, pinned !== null ? h(Icon, { name: "check" }) : null),
+                h("span", { className: "mss-menu-check" }, pinned !== null || limitMenu.custom ? h(Icon, { name: "check" }) : null),
                 h("span", null, t.customLimit),
               ),
               ),
@@ -1065,7 +1093,7 @@ function Header(props: {
   onScreen: (screen: Screen) => void;
 }): ReactElement {
   useEffect(() => {
-    document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ inline: "nearest" });
+    document.getElementById(`mss-tab-${props.screen}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [props.screen]);
   const label = { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
   const tone = props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
@@ -1150,6 +1178,7 @@ function UpdateScreen(props: {
   const published = update.publishedAt
     ? new Date(update.publishedAt).toLocaleDateString(locale)
     : "";
+  const [notesRef, notesOverflow] = useOverflow([update.notes.length]);
   return h(
     "section",
     { className: "mss-update", "aria-labelledby": "mss-update-title" },
@@ -1160,17 +1189,12 @@ function UpdateScreen(props: {
       h(
         "div",
         null,
-        h(
-          "h2",
-          { id: "mss-update-title", className: "mss-h2" },
-          fmt(t.updateTitle, { version: update.version }),
-        ),
+        h("h2", { id: "mss-update-title", className: "mss-h2" }, t.updateTitle),
         h(
           "div",
           { className: "mss-hint mss-num" },
           `v${props.current} → v${update.version}` + (published ? ` · ${published}` : ""),
         ),
-        h("div", { className: "mss-hint" }, t.updateBody),
       ),
     ),
     update.notes.length
@@ -1182,7 +1206,8 @@ function UpdateScreen(props: {
             "ul",
             {
               className: "mss-update-notes",
-              tabIndex: 0,
+              ref: notesRef,
+              tabIndex: notesOverflow ? 0 : undefined,
               role: "region",
               "aria-label": t.updateNotes,
             },
@@ -1251,7 +1276,7 @@ function About(props: {
           ? h(
               "button",
               { type: "button", className: "mss-link-btn mss-num", onClick: props.onOpenUpdate },
-              `v${props.update.version} · ${t.updateAvailable}`,
+              t.viewUpdate,
             )
           : h(
               "button",
@@ -1413,6 +1438,8 @@ interface RoleRowProps {
   busy: boolean;
   debug: boolean;
   menuPid: number | null;
+  menuOpen: boolean;
+  limitScope: string | null;
   onToggle: () => void;
   onMenu: (x: number, y: number, target: Target | null) => void;
 }
@@ -1422,6 +1449,7 @@ function LimitValue(props: {
   source: "automatic" | "role" | "manual";
   label: string;
   disabled: boolean;
+  expanded: boolean;
   onOpen: (x: number, y: number) => void;
 }): ReactElement {
   const sourceText = props.source === "manual" ? t.manual : props.source === "role" ? t.fromRole : t.automatic;
@@ -1432,6 +1460,7 @@ function LimitValue(props: {
       className: `mss-limit-value-btn${props.disabled ? " mss-disabled" : ""}`,
       "aria-label": `${props.label}: ${sourceText} ${props.valueMB} MB`,
       "aria-haspopup": "dialog",
+      "aria-expanded": props.expanded,
       "aria-disabled": props.disabled || undefined,
       onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
         if (props.disabled) return;
@@ -1508,6 +1537,7 @@ function RoleDetail(props: RoleRowProps & {
       source: pinned !== null ? "manual" : tag && target.roleManualCapMB !== null ? "role" : "automatic",
       label: tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role }),
       disabled: controlsDisabled,
+      expanded: props.limitScope === scopeKey(props.role, tag),
       onOpen: (x: number, y: number) => props.onLimitMenu(x, y, target, tag),
     });
   };
@@ -1542,6 +1572,7 @@ function RoleDetail(props: RoleRowProps & {
           className: "mss-menu-btn",
           "aria-label": `${t.processActions} · ${props.role}`,
           "aria-haspopup": "menu",
+          "aria-expanded": props.menuOpen && props.menuPid === null,
           onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
             const rect = event.currentTarget.getBoundingClientRect();
             props.onMenu(rect.right - 264, rect.bottom + 4, null);
@@ -1590,7 +1621,7 @@ function RoleDetail(props: RoleRowProps & {
               className: "mss-menu-btn",
               "aria-label": `${t.processActions} · ${props.role}${process.subLabel ? ` ${process.subLabel}` : ""}`,
               "aria-haspopup": "menu",
-              "aria-expanded": props.menuPid === process.pid,
+              "aria-expanded": props.menuOpen && props.menuPid === process.pid,
               onClick: (event: { currentTarget: { getBoundingClientRect: () => { right: number; bottom: number } } }) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 props.onMenu(rect.right - 264, rect.bottom + 4, process);
@@ -1789,6 +1820,7 @@ function Diagnostics(props: {
     value === null
       ? "—"
       : `${value.toLocaleString(locale, { maximumFractionDigits: 1 })}${suffix}`;
+  const [tableRef, tableOverflow] = useOverflow([shown.length, filter]);
   const columns: [string, boolean, (target: Target) => string][] = [
     [t.roleColumn, false, (x) => `${x.role}${x.subLabel ? ` ${x.subLabel}` : ""}`],
     ["PID", true, (x) => String(x.pid)],
@@ -1882,7 +1914,8 @@ function Diagnostics(props: {
                   className: "mss-table-wrap",
                   role: "region",
                   "aria-label": t.showProcesses,
-                  tabIndex: 0,
+                  ref: tableRef,
+                  tabIndex: tableOverflow ? 0 : undefined,
                 },
                 h(
                   "table",
@@ -2039,9 +2072,7 @@ function WarningDialog(props: {
       h(
         "p",
         { id: "mss-warning-body" },
-        `${fmt(t.lowLimitWarning, { capMB: props.warning.capMB, defaultMB: props.warning.defaultMB })} ${
-          ready ? t.lowLimitReady : fmt(t.lowLimitWait, { countdown: countValue(seconds) })
-        }`,
+        fmt(t.lowLimitWarning, { capMB: props.warning.capMB, defaultMB: props.warning.defaultMB }),
       ),
       // Announce only the flip to ready, not every countdown second.
       h(
@@ -2067,7 +2098,7 @@ function WarningDialog(props: {
           "button",
           {
             type: "button",
-            className: `mss-btn mss-btn-danger${ready ? "" : " mss-disabled"}`,
+            className: `mss-btn ${ready ? "mss-btn-danger" : "mss-btn-waiting"}`,
             "aria-disabled": !ready || undefined,
             onClick: () => {
               if (ready) props.onConfirm(remember);
