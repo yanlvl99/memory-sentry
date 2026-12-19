@@ -204,16 +204,16 @@ export function App(): ReactElement {
 
   async function persist(next: Config): Promise<boolean> {
     if (!status) return false;
-    const previous = status;
+    const previous = status.config;
     setSaving(true);
     setSettingsError("");
-    setStatus({ ...status, config: next });
+    setStatus((current) => (current ? { ...current, config: next } : current));
     try {
       const saved = await saveConfig(next);
       setStatus((current) => (current ? { ...current, config: saved } : current));
       return true;
     } catch (err) {
-      setStatus(previous);
+      setStatus((current) => (current ? { ...current, config: previous } : current));
       setSettingsError(err instanceof Error ? err.message : t.saveFailed);
       return false;
     } finally {
