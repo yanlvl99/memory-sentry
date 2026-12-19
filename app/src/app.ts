@@ -46,14 +46,12 @@ function residentMB(status: Status, target: Target): number {
   return value ?? 0;
 }
 // State is the outcome only; Automatic/Manual mode lives in the limit column.
-function tagFor(target: Target, resident: number): { text: string; tone: string } {
-  if (target.capped && target.limitMB !== null && resident > target.limitMB)
-    return { text: t.overLimit, tone: "over" };
+// A capped process cannot sit above its limit: the Windows working-set cap
+// does not allow it, so there is no over-limit state to show.
+function stateFor(target: Target): { text: string; tone: string } {
   return target.capped ? { text: t.capped, tone: "on" } : { text: t.notApplied, tone: "" };
 }
-function roleTag(status: Status, processes: Target[]): { text: string; tone: string } {
-  if (processes.some((p) => tagFor(p, residentMB(status, p)).tone === "over"))
-    return { text: t.overLimit, tone: "over" };
+function roleState(processes: Target[]): { text: string; tone: string } {
   const capped = processes.filter((p) => p.capped).length;
   if (capped === processes.length) return { text: t.capped, tone: "on" };
   if (capped > 0) return { text: t.partlyApplied, tone: "warn" };
@@ -1299,7 +1297,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
   if (!first) return h(Fragment, null);
   const total = props.processes.reduce((sum, p) => sum + residentMB(props.status, p), 0);
   const pinned = first.manualCapMB !== null;
-  const tag = roleTag(props.status, props.processes);
+  const state = roleState(props.processes);
   const inputId = `mss-limit-${props.role}`;
   const controlsDisabled = !props.editable || props.busy;
   // The limit column shows the cap actually in force (scarce floor, audio
@@ -1333,7 +1331,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
           : null,
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-tag mss-tag-${tag.tone} mss-role-state` }, tag.text),
+      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.text),
       h("span", { className: "mss-num mss-role-limit-text" }, limitText),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
@@ -1426,7 +1424,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
           ),
           props.processes.map((process) => {
             const mb = residentMB(props.status, process);
-            const processTag = tagFor(process, mb);
+            const processState = stateFor(process);
             return h(
               "div",
               { className: "mss-process", key: `${process.pid}:${process.creation}` },
@@ -1454,7 +1452,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                 ),
               ),
               h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-tag mss-tag-${processTag.tone} mss-role-state` }, processTag.text),
+              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.text),
               h(
                 "span",
                 { className: "mss-num mss-role-limit-text" },
@@ -1789,7 +1787,7 @@ function Diagnostics(props: {
                         h("td", { className: "mss-num" }, String(target.pid)),
                         h("td", { className: "mss-num" }, `${formatMB(residentMB(status, target))} MB`),
                         h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${formatMB(target.limitMB)} MB` : "—"),
-                        h("td", null, tagFor(target, residentMB(status, target)).text),
+                        h("td", null, stateFor(target).text),
                         h(
                           "td",
                           { className: "mss-num" },

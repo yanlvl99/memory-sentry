@@ -390,10 +390,9 @@
 }
 .mss-input[aria-disabled="true"] { opacity: 0.55; }
 .mss-input-invalid { border-color: var(--mss-danger); }
-.mss-tag { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
-.mss-tag-on { color: color-mix(in srgb, #ffffff 82%, transparent); }
-.mss-tag-over { color: var(--mss-danger); }
-.mss-tag-warn { color: var(--mss-warn); }
+.mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
+.mss-state-on { color: color-mix(in srgb, #ffffff 82%, transparent); }
+.mss-state-warn { color: var(--mss-warn); }
 .mss-process { min-height: 36px; padding: 2px 0; font-size: 14px; line-height: 20px; }
 .mss-process-pid {
   grid-area: name;
