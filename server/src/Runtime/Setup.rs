@@ -1,11 +1,11 @@
 
 use super::*;
 use memory_sentry_windows as windows;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn load_app_token(index_path: &Path) -> Option<String> {
     let source = fs::read_to_string(index_path).ok()?;
@@ -188,6 +188,100 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
     (None, checked)
 }
 
+/// Run one Spicetify command with a hard timeout, capturing stdout and stderr
+/// to a file: a pipe would stall if Spicetify restarts Spotify and the child
+/// inherits the handle, and `Command::output` has no timeout at all.
+fn run_command(
+    cli: &Path,
+    args: &[&str],
+    timeout: Duration,
+    output_path: &Path,
+) -> Result<(bool, String), String> {
+    if let Some(parent) = output_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create the setup log folder: {e}"))?;
+    }
+    let output_file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(output_path)
+        .map_err(|e| format!("Could not open the Spicetify output log: {e}"))?;
+    let stderr_file = output_file
+        .try_clone()
+        .map_err(|e| format!("Could not duplicate the Spicetify output log: {e}"))?;
+    let mut child = Command::new(cli)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(output_file))
+        .stderr(Stdio::from(stderr_file))
+        .spawn()
+        .map_err(|e| format!("Could not run {} {}: {e}", cli.display(), args.join(" ")))?;
+    let deadline = Instant::now() + timeout;
+    let (success, timed_out) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (status.success(), false),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break (false, true);
+            }
+            Err(e) => return Err(format!("Could not wait for Spicetify: {e}")),
+        }
+    };
+    let mut output = fs::read_to_string(output_path).unwrap_or_default();
+    let _ = fs::remove_file(output_path);
+    if timed_out {
+        output.push_str(&format!(
+            "\nSpicetify did not finish within {} seconds and was stopped.",
+            timeout.as_secs()
+        ));
+    }
+    Ok((success, output.trim().to_string()))
+}
+
+fn run_spicetify(cli: &Path, args: &[&str], timeout: Duration) -> Result<(bool, String), String> {
+    let logs = data_dir()?.join("logs");
+    let output_path = logs.join(format!("spicetify-{}.tmp", std::process::id()));
+    let (success, output) = run_command(cli, args, timeout, &output_path)?;
+    let shown = if output.is_empty() {
+        "(no output)"
+    } else {
+        &output
+    };
+    let _ = append_log_line(
+        &logs.join("setup.log"),
+        &format!(
+            "[{}] [SPICETIFY] spicetify {}: {shown}",
+            iso_now(),
+            args.join(" ")
+        ),
+    );
+    Ok((success, output))
+}
+
+fn spicetify_error(context: &str, output: &str) -> String {
+    // Spicetify logs to stdout; the tail is what names the failure.
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(2000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if tail.is_empty() {
+        format!("{context}. See logs\\setup.log.")
+    } else {
+        format!("{context}: {tail}")
+    }
+}
+
+fn needs_backup(output: &str) -> bool {
+    output.contains("You haven't backed up") || output.contains("spicetify backup apply")
+}
+
 fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
     let (cli, checked) = find_spicetify();
     let cli = cli.ok_or_else(|| {
@@ -200,34 +294,27 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
             "Spicetify CLI was not found. Checked: {locations}. Install Spicetify for the same Windows user that runs Spotify, then rerun Memory Sentry Setup."
         )
     })?;
-    let current = Command::new(&cli)
-        .args(["config", "custom_apps"])
-        .output()
-        .map_err(|e| {
-            format!(
-                "Could not read Spicetify configuration using {}: {e}",
-                cli.display()
-            )
-        })?;
-    if !current.status.success() {
-        return Err(format!(
-            "Spicetify could not read its custom_apps configuration: {}",
-            String::from_utf8_lossy(&current.stderr).trim()
+    let (read_ok, current_value) =
+        run_spicetify(&cli, &["config", "custom_apps"], Duration::from_secs(30))?;
+    if !read_ok {
+        return Err(spicetify_error(
+            "Spicetify could not read its custom_apps configuration",
+            &current_value,
         ));
     }
-    let current_value = String::from_utf8_lossy(&current.stdout);
     let already_listed = current_value
         .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
         .any(|item| item.eq_ignore_ascii_case(app_name));
     if !already_listed {
-        let output = Command::new(&cli)
-            .args(["config", "custom_apps", app_name])
-            .output()
-            .map_err(|e| format!("Could not register the Custom App with Spicetify: {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "Spicetify could not register the Custom App: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+        let (registered, output) = run_spicetify(
+            &cli,
+            &["config", "custom_apps", app_name],
+            Duration::from_secs(30),
+        )?;
+        if !registered {
+            return Err(spicetify_error(
+                "Spicetify could not register the Custom App",
+                &output,
             ));
         }
     }
@@ -235,18 +322,24 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
 }
 
 fn apply_spicetify(cli: &Path) -> Result<(), String> {
-    let applied = Command::new(cli)
-        .arg("apply")
-        .output()
-        .map_err(|e| format!("Could not run spicetify apply using {}: {e}", cli.display()))?;
-    if !applied.status.success() {
-        return Err(format!(
-            "Spicetify apply failed (exit code {:?}): {}",
-            applied.status.code(),
-            String::from_utf8_lossy(&applied.stderr).trim()
+    let (applied, output) = run_spicetify(cli, &["apply"], Duration::from_secs(120))?;
+    if applied {
+        return Ok(());
+    }
+    // Only when Spicetify itself says the backup is missing: recreate it and
+    // apply in one step. Never `restore`, which would undo the user's setup.
+    if needs_backup(&output) {
+        let (backed_up, backup_output) =
+            run_spicetify(cli, &["backup", "apply"], Duration::from_secs(180))?;
+        if backed_up {
+            return Ok(());
+        }
+        return Err(spicetify_error(
+            "Spicetify backup apply failed after apply reported no backup",
+            &backup_output,
         ));
     }
-    Ok(())
+    Err(spicetify_error("Spicetify apply failed", &output))
 }
 
 fn stop_monitor_after_setup_failure(context: &str) -> String {
@@ -259,9 +352,11 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
 /// Pre-split app would duplicate the icon.
 fn cleanup_legacy_custom_app(cli: &Path) {
     let removal = format!("{LEGACY_APP_NAME}-");
-    let _ = Command::new(cli)
-        .args(["config", "custom_apps", removal.as_str()])
-        .output();
+    let _ = run_spicetify(
+        cli,
+        &["config", "custom_apps", removal.as_str()],
+        Duration::from_secs(30),
+    );
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let legacy_dir = PathBuf::from(appdata)
             .join("spicetify")
@@ -408,27 +503,18 @@ fn unregister_spicetify() -> Result<(), String> {
         return Ok(());
     };
     let removal = format!("{APP_NAME}-");
-    let output = Command::new(&cli)
-        .args(["config", "custom_apps", removal.as_str()])
-        .output()
-        .map_err(|e| format!("Could not remove the Memory Sentry Custom App registration: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Spicetify could not unregister the Custom App: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+    let (removed, output) = run_spicetify(
+        &cli,
+        &["config", "custom_apps", removal.as_str()],
+        Duration::from_secs(30),
+    )?;
+    if !removed {
+        return Err(spicetify_error(
+            "Spicetify could not unregister the Custom App",
+            &output,
         ));
     }
-    let apply = Command::new(&cli)
-        .arg("apply")
-        .output()
-        .map_err(|e| format!("Could not apply the Spicetify configuration: {e}"))?;
-    if !apply.status.success() {
-        return Err(format!(
-            "Could not apply the Spicetify removal: {}",
-            String::from_utf8_lossy(&apply.stderr).trim()
-        ));
-    }
-    Ok(())
+    apply_spicetify(&cli).map_err(|error| format!("Could not apply the Spicetify removal: {error}"))
 }
 
 // Legacy Node limits restore through the old helper before this server acts.
@@ -928,6 +1014,51 @@ mod tests {
         assert!(!path.exists());
         // Missing file is fine.
         wipe_token(&path).expect("wipe missing");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn backup_fallback_only_when_spicetify_asks_for_it() {
+        assert!(needs_backup(
+            "error You haven't backed up. Run \"spicetify backup apply\"."
+        ));
+        assert!(!needs_backup("error Spotify path not found"));
+        assert!(!needs_backup(""));
+    }
+
+    #[test]
+    fn spicetify_commands_time_out_and_capture_output() {
+        let base =
+            std::env::temp_dir().join(format!("mss-spicetify-{}-{}", std::process::id(), now_ms()));
+        let output_path = base.join("out.tmp");
+        let powershell = Path::new("powershell.exe");
+        let (ok, output) = run_command(
+            powershell,
+            &[
+                "-NoProfile",
+                "-Command",
+                "Write-Output hello; [Console]::Error.WriteLine('oops')",
+            ],
+            Duration::from_secs(30),
+            &output_path,
+        )
+        .expect("run");
+        assert!(ok, "{output}");
+        assert!(
+            output.contains("hello") && output.contains("oops"),
+            "{output}"
+        );
+        let started = Instant::now();
+        let (ok, output) = run_command(
+            powershell,
+            &["-NoProfile", "-Command", "Start-Sleep -Seconds 30"],
+            Duration::from_millis(500),
+            &output_path,
+        )
+        .expect("timeout run");
+        assert!(!ok);
+        assert!(output.contains("did not finish"), "{output}");
+        assert!(started.elapsed() < Duration::from_secs(10));
         let _ = fs::remove_dir_all(base);
     }
 
