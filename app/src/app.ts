@@ -116,7 +116,7 @@ function MenuShell(props: {
       const page = el.closest(".mss-page")?.getBoundingClientRect();
       const left = Math.max(8, (page?.left ?? 0) + 8);
       const right = Math.min(innerWidth - 8, (page?.right ?? innerWidth) - 8);
-      const bottom = Math.min(innerHeight - 8, page && page.bottom > 0 ? page.bottom - 8 : innerHeight - 8);
+      const bottom = innerHeight - 8;
       let x = props.anchor.rightAlign ? props.anchor.x - rect.width : props.anchor.x;
       if (x + rect.width > right) x = props.anchor.x - rect.width;
       x = Math.max(left, Math.min(x, right - rect.width));
