@@ -2,18 +2,18 @@
 
 ## 1.0.0-rc.12
 
-- Installer: progress text for long steps (including `spicetify apply`), Memory Sentry artwork and colored product icon, Cancel hidden while deferred steps run, and time-bounded Spicetify commands logged to `logs\setup.log`.
-- Uninstall erases the access token and settings copies that can hold it, stops when cleanup fails, and removes the installed Custom App folder. Parseable settings and logs stay for reinstall; an unparseable settings file is deleted.
+- Installer: progress text for long steps (including `spicetify apply`), Memory Sentry artwork and colored product icon, Cancel hidden while deferred steps run, and time-bounded Spicetify commands logged to `logs\setup.log`. MSI checksums are no longer generated or uploaded.
+- Uninstall erases the access token and settings copies that can hold it, stops when cap release or deregistration fails, and removes the installed Custom App folder. Parseable settings and logs stay for reinstall; an unparseable settings file is deleted.
 - License changed from GPL-3.0 to MPL-2.0 for new releases; published releases keep their license. Security reports now use GitHub private vulnerability reporting.
 - ARM64 installer is published but untested on real hardware and unsupported. Added a Brazilian Portuguese README and a hollow/filled four-bar sidebar icon.
-- Dashboard rewritten in TypeScript: Overview, Settings and Diagnostics, per-tag limits, manual trim, redacted copy-diagnostic, Copy versions and a prefilled Report issue form.
-- Update check asks GitHub Releases for a newer version, shows its notes and links the matching MSI or release page. It can be turned off; nothing downloads or installs by itself.
-- Episode policy replaces the adaptive engine: one trim per background episode, caps in every selected trigger state (including visible-but-unfocused, plentiful memory and active audio), lower floors under scarcity, and full release on foreground, unknown state, disabling and startup.
-- Automatic floors: Main/GPU 32 MB, Renderer 43 MB, Utility `network` 16 MB, audio 46 MB (36 MB under scarcity); none passes 46 MB. Manual limits are per role or tag (4-256 MB, tag wins) and apply only in a selected trigger state.
+- Dashboard rewritten in TypeScript: Overview, Settings and Diagnostics, per-tag limits, manual trim, redacted copy-diagnostic, Copy versions (including Spotify's) and a prefilled Report issue form.
+- Update check asks GitHub Releases for a newer version, shows its notes and links the matching-architecture MSI or release page. It can be turned off; nothing downloads or installs by itself.
+- Episode policy replaces the adaptive engine: one trim per background episode after the configured delay, caps in every selected trigger state (including visible-but-unfocused, plentiful memory and active audio), lower floors under scarcity, and full release on foreground, unknown state, disabling and startup.
+- Automatic floors: Main/GPU 32 MB, Renderer 43 MB, Utility `network` 16 MB, other Utility/Helper 8 MB, Crashpad 4 MB, audio 46 MB (36 MB under scarcity); none passes 46 MB. Manual limits are per role or tag (4-256 MB, tag wins) and apply only in a selected trigger state.
 - Fresh settings select minimized + tray; visible-but-unfocused is opt-in and existing settings keep their choices. At least one trigger always stays selected.
-- MemLeash now provides discovery, classification, window state, cap/trim/release, pressure and installer process handling. Local API version 2 stops mismatched dashboard/server releases with a clear screen.
+- MemLeash now handles discovery, classification and memory operations. Local API version 2 stops mismatched dashboard/server releases with a clear screen.
 - Removed the package validator, nightly workflow, debug console/API and Spicetify Marketplace listing; installation is the official per-user MSI.
-- Release bodies carry the version changelog with every merged pull request and its author folded into a details block; update notes come from the changelog bullets.
+- Release bodies carry the version changelog plus every merged pull request and author folded into a details block.
 
 ## 1.0.0-rc.11 — Spicetify detection fix
 
