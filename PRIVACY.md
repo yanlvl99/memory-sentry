@@ -1,6 +1,6 @@
 # Privacy
 
-Memory Sentry runs on your PC. The only request it makes outside your PC is the update check below, and you can turn that off; the dashboard also talks to the local server on `127.0.0.1`.
+Memory Sentry runs on your PC. The only automatic request it makes outside your PC is the update check below, and you can turn that off; the dashboard also talks to the local server on `127.0.0.1`.
 
 ## Data collected
 
@@ -16,7 +16,7 @@ Settings, an internal per-install access token, a recovery file listing the proc
 
 When the dashboard opens, it asks the public GitHub Releases API whether a newer Memory Sentry exists (a prerelease install also sees newer prereleases). GitHub sees your IP address and user agent, as with any web request. Memory Sentry sends no settings, process data or identifiers with it, and nothing is downloaded or installed automatically. Settings > About has a switch to turn the automatic check off; a manual check remains available there.
 
-The dashboard keeps five things in the browser's `localStorage` inside Spotify: debug mode on/off, the dismissed update version, whether the low-limit warning was acknowledged, the automatic update-check switch, and the last update-check result (version, notes and timestamp, reused for 24 hours; if a later check fails, the last result is shown). Nothing else is stored there. Copy buttons write to the clipboard only when clicked.
+The dashboard keeps five things in the browser's `localStorage` inside Spotify: debug mode on/off, the dismissed update version, whether the low-limit warning was acknowledged, the automatic update-check switch, and the last update-check result (version, notes and timestamp, reused for 24 hours; if a later check fails, the last result is shown). Nothing else is stored there. Copy buttons write to the clipboard only when clicked. The Report issue button opens a prefilled GitHub issue form in your browser, carrying the version block and the redacted diagnostic in the URL; you review and edit it there, and nothing is submitted until you send the form.
 
 ## Local API
 

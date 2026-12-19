@@ -15,6 +15,7 @@ import {
   limitScope,
 } from "../src/contract";
 import { strings } from "../src/i18n";
+import { issueUrl, versionsText } from "../src/versions";
 import { notify } from "../src/react";
 import { decodeRelease, decodeReleases, decodeUpdateCache, fetchLatestUpdate, isNewerVersion, validCachedUpdate } from "../src/update";
 
@@ -461,4 +462,16 @@ test("offline paths keep their backslashes in both languages", () => {
     assert.ok(localeStrings.offlineStep2.includes("%LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify"));
     assert.ok(localeStrings.statusError.includes("%LOCALAPPDATA%\\MemorySentryForSpicetify\\logs"));
   }
+});
+
+test("versions text and prefilled issue url carry no host data beyond versions", () => {
+  const versions = versionsText("1.0.0-rc.11", "Windows 11 (build 26100)");
+  assert.equal(versions, "Memory Sentry: 1.0.0-rc.11\nSpotify: unknown\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
+  const url = issueUrl(versions, "{\"ok\":true}");
+  assert.ok(url?.startsWith("https://github.com/yanlvl99/memory-sentry/issues/new?template=plugin-bug.yml&"));
+  assert.ok(url?.includes(encodeURIComponent("Spotify: unknown").replace(/%20/g, "+")));
+  assert.equal(issueUrl(versions, "x".repeat(7000)), null);
+  assert.equal(decodeStatus(fixture("status.json")).helper.windowsVersion, "Windows 11 (build 26100)");
+  const old = statusFixture(); delete old.helper["windowsVersion"];
+  assert.equal(decodeStatus(old).helper.windowsVersion, "unknown");
 });

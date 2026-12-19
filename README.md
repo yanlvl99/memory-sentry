@@ -55,9 +55,9 @@ A lower working set is not memory freed: commit size does not drop, and pages ma
 
 ## Privacy and security
 
-Everything runs locally: no telemetry, analytics, crash reporting or remote logging. The one outside request is the dashboard checking GitHub Releases for a newer version when it opens; that can be turned off in Settings, and nothing downloads or installs by itself. The server API binds to `127.0.0.1` and requires a per-install token.
+Everything runs locally: no telemetry, analytics, crash reporting or remote logging. The one automatic outside request is the dashboard checking GitHub Releases for a newer version when it opens; that can be turned off in Settings, and nothing downloads or installs by itself. The server API binds to `127.0.0.1` and requires a per-install token.
 
-Details: [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md). Suggestions and bug reports are welcome in [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues) — the dashboard has a button to copy the versions to paste into the form. Vulnerabilities go through [private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
+Details: [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md). Suggestions and bug reports are welcome in [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues) — the dashboard can copy the versions, or open the issue form prefilled with them and the redacted diagnostic for you to review before submitting. Vulnerabilities go through [private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
 
 ## Documentation
 

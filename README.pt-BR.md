@@ -55,9 +55,9 @@ Working set menor não é memória liberada: o commit não cai, e as páginas po
 
 ## Privacidade e segurança
 
-Tudo roda localmente: sem telemetria, analytics, crash report ou log remoto. A única requisição externa é o painel verificar nas releases do GitHub se há versão nova ao abrir; dá para desligar em Configurações, e nada baixa ou instala sozinho. A API do servidor escuta só em `127.0.0.1` e exige um token por instalação.
+Tudo roda localmente: sem telemetria, analytics, crash report ou log remoto. A única requisição externa automática é o painel verificar nas releases do GitHub se há versão nova ao abrir; dá para desligar em Configurações, e nada baixa ou instala sozinho. A API do servidor escuta só em `127.0.0.1` e exige um token por instalação.
 
-Detalhes: [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.md). Sugestões e relatos de erro são bem-vindos nas [issues do GitHub](https://github.com/yanlvl99/memory-sentry/issues) — o painel tem um botão para copiar as versões e colar no formulário. Vulnerabilidades vão pelo [relato privado](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
+Detalhes: [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.md). Sugestões e relatos de erro são bem-vindos nas [issues do GitHub](https://github.com/yanlvl99/memory-sentry/issues) — o painel copia as versões ou abre o formulário de issue pré-preenchido com elas e o diagnóstico redigido, para você revisar antes de enviar. Vulnerabilidades vão pelo [relato privado](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
 
 ## Documentação
 
