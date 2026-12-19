@@ -151,6 +151,14 @@ struct Telemetry {
 }
 
 #[derive(Clone, Copy, Default)]
+pub(crate) struct Sample {
+    cpu_ms: u64,
+    faults: u64,
+    at_ms: u64,
+    derived: Derived,
+}
+
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Derived {
     cpu_percent: Option<f64>,
     page_faults_delta: Option<u64>,
@@ -182,9 +190,7 @@ pub(crate) struct AppState {
     policy: episode::Policy,
     /// Actions whose execution failed, with their next retry time.
     pending_actions: Vec<(episode::Action, u64)>,
-    page_fault_baselines: BTreeMap<episode::ProcessId, (u64, u64)>,
-    cpu_baselines: BTreeMap<episode::ProcessId, (u64, u64)>,
-    derived: BTreeMap<episode::ProcessId, Derived>,
+    samples: BTreeMap<episode::ProcessId, Sample>,
     telemetry: Telemetry,
     recent_events: VecDeque<Event>,
     last_error: String,
@@ -1210,9 +1216,12 @@ accept_snapshot(&mut state, Vec::new(), now);
             page_fault_count: 100,
             cpu_time_ms: 0.0,
         });
-        state.derived.insert(
+        state.samples.insert(
             episode::ProcessId { pid: 10, creation_time: 5 },
-            Derived { cpu_percent: Some(0.0), page_faults_delta: Some(30), page_faults_per_sec: Some(15.5) },
+            Sample {
+                derived: Derived { cpu_percent: Some(0.0), page_faults_delta: Some(30), page_faults_per_sec: Some(15.5) },
+                ..Sample::default()
+            },
         );
         state.processes.push(row);
         let payload = status_payload(&state);

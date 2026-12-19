@@ -62,9 +62,7 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         active_caps: BTreeMap::new(),
         policy,
         pending_actions: Vec::new(),
-        page_fault_baselines: BTreeMap::new(),
-        cpu_baselines: BTreeMap::new(),
-        derived: BTreeMap::new(),
+        samples: BTreeMap::new(),
         telemetry: Telemetry::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
@@ -228,7 +226,7 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
         MEMORY_SAMPLE_INTERVAL_MS
     };
     if now.saturating_sub(state.last_memory_sample_at_ms) >= memory_interval {
-        refresh_memory(state, now);
+        sample_memory(state, now, true);
     }
     maybe_episode_optimize(state, now, memory_pressure());
     state.shutdown_requested
@@ -239,68 +237,85 @@ pub(crate) fn accept_snapshot(
     processes: Vec<memleash::ScannedProcess>,
     captured_at_ms: u64,
 ) {
-    // Baselines pair with capture time, not acceptance: the channel can hold a snapshot for a poll interval, and stamping it late would shrink the next.
+    // Capture time pairs baselines; acceptance can lag a poll interval.
     let observed_at = if captured_at_ms > 0 { captured_at_ms } else { now_ms() };
-    state.derived.clear();
-    for process in &processes {
+    state.processes = processes;
+    sample_memory(state, observed_at, false);
+    state.snapshot_captured_at_ms = captured_at_ms;
+    state.snapshot_ok = true;
+    state.last_error.clear();
+}
+
+fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
+    let interval = (inspect && state.last_memory_sample_at_ms > 0)
+        .then(|| now.saturating_sub(state.last_memory_sample_at_ms));
+    let (mut fault_delta, mut fault_rate, mut measured) = (0u64, 0.0f64, 0u64);
+    for process in &mut state.processes {
+        if inspect {
+            match memleash::inspect(process.info.id) {
+                Ok(stats) => process.metrics = Some(stats),
+                Err(_) => continue,
+            }
+        }
         let id = episode::ProcessId {
             pid: process.info.id.pid,
             creation_time: process.info.id.creation_time,
         };
-        let metrics = process.metrics;
-        let cpu_percent = metrics.and_then(|metrics| {
-            state
-                .cpu_baselines
-                .get(&id)
-                .copied()
-                .and_then(|(previous_cpu, previous_at)| {
-                    estimate_cpu_percent(
-                        previous_cpu,
-                        metrics.cpu_time_ms as u64,
-                        observed_at.saturating_sub(previous_at),
-                    )
+        let Some(metrics) = process.metrics else {
+            if let Some(sample) = state.samples.get_mut(&id) {
+                sample.derived = Derived::default();
+            }
+            continue;
+        };
+        let previous = state.samples.get(&id).copied();
+        let elapsed = previous.map(|sample| now.saturating_sub(sample.at_ms));
+        let derived = Derived {
+            cpu_percent: previous
+                .zip(elapsed)
+                .and_then(|(sample, elapsed)| {
+                    estimate_cpu_percent(sample.cpu_ms, metrics.cpu_time_ms as u64, elapsed)
                 })
-                .map(|value| (value * 10.0).round() / 10.0)
-        });
-        if let Some(metrics) = metrics {
-            state.cpu_baselines.insert(id, (metrics.cpu_time_ms as u64, observed_at));
+                .map(|value| (value * 10.0).round() / 10.0),
+            page_faults_delta: previous
+                .map(|sample| faults_since(sample.faults, metrics.page_fault_count)),
+            page_faults_per_sec: previous.zip(elapsed).and_then(|(sample, elapsed)| {
+                estimate_faults_per_second(sample.faults, metrics.page_fault_count, elapsed)
+            }),
+        };
+        if inspect {
+            if let Some(delta) = derived.page_faults_delta {
+                fault_delta = fault_delta.saturating_add(delta);
+                fault_rate += derived.page_faults_per_sec.unwrap_or_default();
+                measured += 1;
+            }
         }
-        let previous_faults = state.page_fault_baselines.get(&id).copied();
-        let faults = metrics.map(|metrics| metrics.page_fault_count);
-        state.derived.insert(
+        state.samples.insert(
             id,
-            Derived {
-                cpu_percent,
-                page_faults_delta: previous_faults
-                    .zip(faults)
-                    .map(|((previous, _), current)| faults_since(previous, current)),
-                page_faults_per_sec: previous_faults.zip(faults).and_then(
-                    |((previous, previous_at), current)| {
-                        estimate_faults_per_second(
-                            previous,
-                            current,
-                            observed_at.saturating_sub(previous_at),
-                        )
-                    },
-                ),
+            Sample {
+                cpu_ms: metrics.cpu_time_ms as u64,
+                faults: metrics.page_fault_count,
+                at_ms: now,
+                derived,
             },
         );
-        if let Some(current) = faults {
-            state.page_fault_baselines.insert(id, (current, observed_at));
-        }
     }
-    let active: BTreeSet<episode::ProcessId> = processes
+    if let Some(interval_ms) = interval.filter(|_| measured > 0) {
+        state.telemetry.page_fault_delta = Some(fault_delta);
+        state.telemetry.page_faults_per_second = Some(fault_rate);
+        state.telemetry.sample_interval_ms = Some(interval_ms);
+    }
+    if inspect {
+        state.last_memory_sample_at_ms = now;
+    }
+    let active: BTreeSet<episode::ProcessId> = state
+        .processes
         .iter()
         .map(|p| episode::ProcessId {
             pid: p.info.id.pid,
             creation_time: p.info.id.creation_time,
         })
         .collect();
-    state.cpu_baselines.retain(|id, _| active.contains(id));
-    state.processes = processes;
-    state.snapshot_captured_at_ms = captured_at_ms;
-    state.snapshot_ok = true;
-    state.last_error.clear();
+    state.samples.retain(|id, _| active.contains(id));
 }
 
 pub(crate) fn spotify_process_is_foreground(
@@ -909,67 +924,6 @@ pub(crate) fn observe_window_state(
         state.root_pid = Some(window.pid);
     }
     (window, label, reason)
-}
-
-pub(crate) fn refresh_memory(state: &mut AppState, now: u64) {
-    let previous = state.last_memory_sample_at_ms;
-    let interval = if previous > 0 { Some(now.saturating_sub(previous)) } else { None };
-    let mut fault_delta = 0u64;
-    let mut fault_rate = 0.0f64;
-    let mut measured = 0u64;
-    for process in &mut state.processes {
-        let id = episode::ProcessId {
-            pid: process.info.id.pid,
-            creation_time: process.info.id.creation_time,
-        };
-        if let Ok(stats) = memleash::inspect(process.info.id) {
-            let derived = state.derived.entry(id).or_default();
-            if let Some((previous_cpu, previous_at)) = state.cpu_baselines.get(&id).copied() {
-                if let Some(percent) = estimate_cpu_percent(
-                    previous_cpu,
-                    stats.cpu_time_ms as u64,
-                    now.saturating_sub(previous_at),
-                ) {
-                    derived.cpu_percent = Some((percent * 10.0).round() / 10.0);
-                }
-            }
-            state.cpu_baselines.insert(id, (stats.cpu_time_ms as u64, now));
-            if let Some((previous_faults, previous_at)) =
-                state.page_fault_baselines.get(&id).copied()
-            {
-                let delta = faults_since(previous_faults, stats.page_fault_count);
-                derived.page_faults_delta = Some(delta);
-                if let Some(rate) = estimate_faults_per_second(
-                    previous_faults,
-                    stats.page_fault_count,
-                    now.saturating_sub(previous_at),
-                ) {
-                    derived.page_faults_per_sec = Some(rate);
-                    fault_rate += rate;
-                }
-                fault_delta = fault_delta.saturating_add(delta);
-                measured += 1;
-            }
-            process.metrics = Some(stats);
-            state.page_fault_baselines.insert(id, (stats.page_fault_count, now));
-        }
-    }
-    if let Some(interval_ms) = interval.filter(|_| measured > 0) {
-        state.telemetry.page_fault_delta = Some(fault_delta);
-        state.telemetry.page_faults_per_second = Some(fault_rate);
-        state.telemetry.sample_interval_ms = Some(interval_ms);
-    }
-    state.last_memory_sample_at_ms = now;
-    let active: BTreeSet<episode::ProcessId> = state
-        .processes
-        .iter()
-        .map(|p| episode::ProcessId {
-            pid: p.info.id.pid,
-            creation_time: p.info.id.creation_time,
-        })
-        .collect();
-    state.page_fault_baselines.retain(|id, _| active.contains(id));
-    state.derived.retain(|id, _| active.contains(id));
 }
 
 pub(crate) fn start_background_copy() -> Result<(), String> {

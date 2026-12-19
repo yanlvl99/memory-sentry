@@ -40,6 +40,11 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let capped = record.is_some();
         let current_cap = record.and_then(|r| r.applied_maximum_mb);
         let manual_cap = state.settings.manual_role_caps.get(role.label()).copied();
+        let derived = state
+            .samples
+            .get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time })
+            .map(|sample| sample.derived)
+            .unwrap_or_default();
         if !targets_buf.is_empty() {
             targets_buf.push(',');
         }
@@ -51,9 +56,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_quote(&p.identity),
             json_optional_number(p.metrics.map(|m| m.working_set_mb)),
             json_optional_number(p.metrics.and_then(|m| m.private_working_set_mb)),
-            json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.cpu_percent)),
-            json_optional_u64(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_delta)),
-            json_optional_number(state.derived.get(&episode::ProcessId { pid: p.info.id.pid, creation_time: p.info.id.creation_time }).and_then(|d| d.page_faults_per_sec)),
+            json_optional_number(derived.cpu_percent),
+            json_optional_u64(derived.page_faults_delta),
+            json_optional_number(derived.page_faults_per_sec),
             if p.metrics.is_none() { -1 } else { 0 },
             capped,
             record.map(|r| r.manual).unwrap_or(false),
