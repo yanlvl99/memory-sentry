@@ -28,6 +28,11 @@
 
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- ARP icon from assets/logo.png; the .msi file itself always shows the generic icon. -->
+    <Icon Id="MemorySentry.ico" SourceFile="memory-sentry.ico" />
+    <Property Id="ARPPRODUCTICON" Value="MemorySentry.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/yanlvl99/memory-sentry" />
+
     <!-- Show the real MPL-2.0 license (generated from LICENSE) in the setup End-User License
          Agreement dialog. Without WixUILicenseRtf the WiX UI falls back to a placeholder
          "Lorem ipsum" text, which is not our license. -->
