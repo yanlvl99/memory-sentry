@@ -705,6 +705,11 @@
   /* Page padding drops to 16 px here; halve the panel bleed so its radius
      stays on screen instead of running edge to edge. */
   .mss-role-detail { margin: 0 -8px 16px; padding: 16px 8px; }
+  /* Diagnostics table fits instead of scrolling: CPU/Faults are the least
+     useful columns and go first. */
+  .mss-table { min-width: 0; }
+  .mss-table th:nth-child(6), .mss-table td:nth-child(6),
+  .mss-table th:nth-child(7), .mss-table td:nth-child(7) { display: none; }
 }
 @media (max-width: 725px) {
   .mss-role-head, .mss-process-head { display: none; }
@@ -720,6 +725,8 @@
   .mss-setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 560px) {
+  .mss-nav { gap: 4px; }
+  .mss-tab { padding: 0 8px; gap: 6px; }
   .mss-header { padding: 16px 0 12px; gap: 4px 12px; }
   .mss-brand { gap: 8px; }
   .mss-brand > div { display: flex; align-items: baseline; gap: 8px; }
