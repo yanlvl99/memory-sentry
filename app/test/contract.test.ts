@@ -69,6 +69,12 @@ test("legacy server payload decodes as role cap and flags legacy", () => {
   };
   empty.memory.targets = [];
   assert.equal(decodeStatus(empty).legacyServer, true);
+  const outOfRange = JSON.parse(JSON.stringify(fixture("status.json"))) as {
+    memory: { targets: Record<string, unknown>[] };
+  };
+  outOfRange.memory.targets[2]!["roleManualCapMB"] = 3;
+  outOfRange.memory.targets[2]!["manualCapMB"] = 3;
+  assert.throws(() => decodeStatus(outOfRange), (err: unknown) => err instanceof ApiError);
 });
 
 test("config fixture decodes", () => {
