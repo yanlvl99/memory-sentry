@@ -1888,7 +1888,7 @@ function Diagnostics(props: {
     [t.roleColumn, false, (x) => `${x.role}${x.subLabel ? ` ${x.subLabel}` : ""}`],
     ["PID", true, (x) => String(x.pid)],
     [t.memoryColumn, true, (x) => `${formatMB(residentMB(status, x))} MB`],
-    [t.limitColumn, true, (x) => (x.capped && x.limitMB !== null ? `${x.limitMB} MB` : "—")],
+    [t.limitColumn, true, (x) => `${x.limitMB ?? x.tagManualCapMB ?? x.roleManualCapMB ?? x.defaultCapMB} MB`],
     [t.cpu, true, (x) => num1(x.cpuPercent, "%")],
     [t.faultsPerSec, true, (x) => num1(x.pageFaultsPerSec)],
   ];
