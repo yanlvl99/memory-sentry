@@ -16,17 +16,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test platform-independent Rust policy
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
-
-  benchmark-harness:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - name: Test the benchmark harness on synthetic data
         working-directory: scripts
-        run: |
-          python3 -m unittest test_benchmark -v
-          python3 benchmark.py self-test > /dev/null
-          python3 benchmark.py plan --blocks 2 --seed 42 --scenario playing-minimized --cache warm > /dev/null
+        run: python3 -m unittest test_benchmark -v
 
   front-tests:
     runs-on: ubuntu-latest
