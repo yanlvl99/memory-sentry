@@ -41,7 +41,6 @@ const en = {
   disabledRestoring:
     "Memory Sentry is off and still releasing limits on {count} processes; no new limits will be applied.",
   activated: "Memory Sentry activated",
-  deactivated: "Memory Sentry deactivated",
   activating: "Activating…",
   deactivating: "Deactivating…",
   trimming: "Trim…",
@@ -215,7 +214,6 @@ const pt: Strings = {
   disabledRestoring:
     "O Memory Sentry está desativado e ainda liberando limites de {count} processos; nenhum novo limite será aplicado.",
   activated: "Memory Sentry ativado",
-  deactivated: "Memory Sentry desativado",
   activating: "Ativando…",
   deactivating: "Desativando…",
   trimming: "Trim…",

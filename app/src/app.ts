@@ -488,7 +488,8 @@ export function App(): ReactElement {
   }, []);
 
   function announce(text: string, error = false): void {
-    if (!notify(text, error)) setMessage({ text, error });
+    if (notify(text, error)) setMessage(null);
+    else setMessage({ text, error });
   }
 
   async function copyWithFeedback(text: string, success = t.copied): Promise<void> {
@@ -573,7 +574,7 @@ export function App(): ReactElement {
     setWarning(null);
     setMessage(null);
     if (await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating))
-      announce(enabled ? t.activated : t.deactivated);
+      announce(enabled ? t.activated : t.disabled);
   }
 
   function setTrigger(key: TriggerKey, value: boolean): void {
@@ -634,7 +635,7 @@ export function App(): ReactElement {
     const role = first.role;
     const key = scopeKey(role, tag);
     const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
-    if (!config || busy || connection !== "online" || !config.enabled) return false;
+    if (!config || busy || saving || connection !== "online" || !config.enabled) return false;
     const origin = origins.current.get(key) ?? (currentCap === null ? "" : String(currentCap));
     origins.current.delete(key);
     if (!value.trim()) {
@@ -693,7 +694,8 @@ export function App(): ReactElement {
       ...content,
     );
   const shell = (content: ReactElement): ReactElement =>
-    h("main", { className: "mss-page" }, header, panel(content));
+    h("main", { className: "mss-page" }, header,
+      message ? banner(message.text, message.error ? "error" : "") : null, panel(content));
 
   if (connection === "incompatible" && !status) {
     return shell(
@@ -729,7 +731,7 @@ export function App(): ReactElement {
     role,
     processes: targets.filter((target) => target.role === role),
   })).filter((entry) => entry.processes.length > 0);
-  const editable = config.enabled && connection === "online" && !busy;
+  const editable = config.enabled && connection === "online" && !busy && !saving;
   const detailEntry = roles.find((entry) => entry.role === expandedRole) ?? null;
   const roleProps = (entry: { role: Role; processes: Target[] }) => ({
     status,
@@ -816,7 +818,7 @@ export function App(): ReactElement {
           windowLabel(status.spotify.windowState),
         ),
       ),
-      modeSwitch(config.enabled, saving || connection !== "online",
+      modeSwitch(config.enabled, saving || busy || connection !== "online",
         (enabled: boolean) => void setMode(enabled)),
     ) : null,
     !detailEntry && !config.enabled && cappedCount
@@ -1270,7 +1272,7 @@ function Header(props: {
     : props.connection === "online" && props.enabled === false
     ? t.disabled
     : { online: "", lost: t.reconnecting, loading: t.waiting, missing: t.unavailable, incompatible: t.unavailable }[props.connection];
-  const tone = props.activity === t.saved ? "saved" : props.activity && props.connection === "online" ? "busy" : label === t.disabled ? "disabled" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
+  const tone = props.activity === t.saved && props.connection === "online" ? "saved" : props.activity && props.connection === "online" ? "busy" : label === t.disabled ? "disabled" : props.connection === "lost" || props.connection === "loading" ? "warn" : "error";
   return h(
     "header",
     { className: "mss-header" },
