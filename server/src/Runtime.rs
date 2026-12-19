@@ -1549,6 +1549,10 @@ accept_snapshot(&mut state, Vec::new(), now);
                 && payload.contains(r#""windowState":"minimized""#),
             "spotify block: {payload}"
         );
+        assert!(
+            payload.contains(r#""policy":{"minMB":4,"maxMB":256}"#),
+            "policy range: {payload}"
+        );
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
         assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"manualCapMB":40,"defaultCapMB":32"#), "renderer: {payload}");
         assert!(payload.contains(r#""capped":false,"manual":false,"limitMB":null,"manualCapMB":null,"defaultCapMB":8"#), "utility: {payload}");

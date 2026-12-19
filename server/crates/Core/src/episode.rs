@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn manual_role_limit_sets_the_cap_value() {
-        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(48));
+        let config = Config::default().with_manual_cap(ProcessRole::Renderer, Some(256));
         let processes = [process(1, ProcessRole::Renderer)];
         let (_, actions) = acted(config, MemoryPressure::High, &processes);
         assert_eq!(actions, vec![Action::Trim { id: id(1) }]);
@@ -654,7 +654,10 @@ mod tests {
             let (_, actions) = acted(config, pressure, &processes);
             assert_eq!(
                 actions,
-                vec![Action::TrimAndCap { id: id(1), cap_mb: 48 }],
+                vec![Action::TrimAndCap {
+                    id: id(1),
+                    cap_mb: 256
+                }],
                 "{pressure:?}"
             );
         }
@@ -908,13 +911,19 @@ mod tests {
 
     #[test]
     fn floors_literals() {
-        for role in [ProcessRole::Main, ProcessRole::Gpu, ProcessRole::Renderer] {
-            assert_eq!(provisional_floor_mb(role), 32, "{role:?}");
-            assert_eq!(provisional_minimum_floor_mb(role), 8, "{role:?}");
+        // (role, normal floor, scarce floor); Audio is a field observation, not calibration.
+        for (role, normal, scarce) in [
+            (ProcessRole::Main, 32, 8),
+            (ProcessRole::Gpu, 32, 8),
+            (ProcessRole::Renderer, 32, 8),
+            (ProcessRole::Utility, 8, 4),
+            (ProcessRole::Crashpad, 4, 4),
+            (ProcessRole::Helper, 8, 4),
+            (ProcessRole::Audio, 36, 25),
+        ] {
+            assert_eq!(provisional_floor_mb(role), normal, "{role:?} normal");
+            assert_eq!(provisional_minimum_floor_mb(role), scarce, "{role:?} scarce");
         }
-        // Field observation, not calibration.
-        assert_eq!(provisional_floor_mb(ProcessRole::Audio), 36);
-        assert_eq!(provisional_minimum_floor_mb(ProcessRole::Audio), 25);
         let processes = [process(1, ProcessRole::Audio)];
         let (_, normal) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
