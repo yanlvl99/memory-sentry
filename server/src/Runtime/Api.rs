@@ -400,22 +400,6 @@ fn restore_map_entry(map: &mut BTreeMap<String, u32>, key: String, previous: Opt
 }
 
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    set_manual_cap_with(
-        state,
-        body,
-        |state| write_settings(&state.settings_path, &state.settings),
-        |state| maybe_episode_optimize(state, now_ms()),
-    )
-}
-
-/// Seam over persistence and reconciliation so rejection, rollback and the
-/// no-op clear are testable without touching real processes.
-pub(crate) fn set_manual_cap_with(
-    state: &mut AppState,
-    body: &str,
-    write: impl FnOnce(&AppState) -> Result<(), String>,
-    reconcile: impl FnOnce(&mut AppState),
-) -> Result<(), String> {
     let role = manual_cap_role(state, body, "setting")?;
     let cap_mb = parse_json_number(body, "capMB")
         .and_then(|value| u32::try_from(value).ok())
@@ -426,60 +410,33 @@ pub(crate) fn set_manual_cap_with(
         ));
     }
     let previous = state.settings.manual_role_caps.insert(role.clone(), cap_mb);
-    if let Err(error) = write(state) {
+    if let Err(error) = write_settings(&state.settings_path, &state.settings) {
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
     // Reconcile now; the pass itself only caps while a trigger holds, so a
     // foreground process is never capped from here.
-    reconcile(state);
+    maybe_episode_optimize(state, now_ms());
     Ok(())
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    clear_manual_cap_with(
-        state,
-        body,
-        |state| write_settings(&state.settings_path, &state.settings),
-        |state| maybe_episode_optimize(state, now_ms()),
-    )
-}
-
-pub(crate) fn clear_manual_cap_with(
-    state: &mut AppState,
-    body: &str,
-    write: impl FnOnce(&AppState) -> Result<(), String>,
-    reconcile: impl FnOnce(&mut AppState),
-) -> Result<(), String> {
     let role = manual_cap_role(state, body, "clearing")?;
     let previous = state.settings.manual_role_caps.remove(&role);
     if previous.is_none() {
         return Ok(());
     }
-    if let Err(error) = write(state) {
+    if let Err(error) = write_settings(&state.settings_path, &state.settings) {
         restore_map_entry(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
     // Reconcile now: back to the automatic floor, or released where no cap
     // applies; the pass only acts while a trigger holds.
-    reconcile(state);
+    maybe_episode_optimize(state, now_ms());
     Ok(())
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
-    update_config_with(state, body, |state, next| {
-        write_settings(&state.settings_path, next)
-    })
-}
-
-/// Seam over persistence so the clamps and the write-before-assign order
-/// are testable: a failed write must leave the live settings untouched,
-/// never diverged from what is on disk.
-pub(crate) fn update_config_with(
-    state: &mut AppState,
-    body: &str,
-    write: impl FnOnce(&AppState, &Settings) -> Result<(), String>,
-) -> Result<(), String> {
     let mut next = state.settings.clone();
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
@@ -506,7 +463,9 @@ pub(crate) fn update_config_with(
         .clamp(250, 10_000);
 
     let disabling = state.settings.enabled && !next.enabled;
-    write(state, &next)?;
+    // Write before assigning: a failed write leaves the live settings
+    // untouched, never diverged from what is on disk.
+    write_settings(&state.settings_path, &next)?;
     state.settings = next;
     log_event(
         state,
@@ -543,21 +502,6 @@ pub(crate) fn update_config_with(
 }
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
-    api_action_with(state, body, |state| {
-        restore_all(state, "installer shutdown request")
-    })
-}
-
-/// Seam over the shutdown restore so the partial/full shutdown bookkeeping
-/// and the unknown-action rejection are testable without Win32: only a
-/// partial shutdown (server keeps running) forgets the released caps in
-/// the policy; a full shutdown leaves the episode alone and asks the
-/// monitor loop to exit, so no pass can re-cap before it does.
-pub(crate) fn api_action_with(
-    state: &mut AppState,
-    body: &str,
-    mut restore: impl FnMut(&mut AppState) -> (usize, usize),
-) -> (u16, &'static str, String) {
     let action = parse_json_string(body, "action").unwrap_or_default();
     match action.as_str() {
         "setManualCap" | "clearManualCap" => {
@@ -580,7 +524,11 @@ pub(crate) fn api_action_with(
             }
         }
         "shutdown" => {
-            let result = restore(state);
+            // Only a partial shutdown (server keeps running) forgets the
+            // released caps in the policy; a full shutdown leaves the
+            // episode alone and asks the monitor loop to exit, so no pass
+            // can re-cap before it does.
+            let result = restore_all(state, "installer shutdown request");
             if result.1 > 0 {
                 // A partial shutdown leaves this server running: caps just
                 // released outside the policy must not stay "applied" in

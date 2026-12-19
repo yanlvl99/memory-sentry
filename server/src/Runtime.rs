@@ -961,16 +961,22 @@ mod tests {
         executed.borrow_mut().clear();
 
         // A removed action is rejected and touches nothing.
-        let (status, _, payload) =
-            api_action_with(&mut state, r#"{"action":"restoreNow"}"#, |_| (0, 0));
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"restoreNow"}"#);
         assert_eq!(status, 400);
         assert!(payload.contains("Unknown action"), "{payload}");
         assert!(!state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
 
-        // Partial shutdown: the server keeps running, the released caps are
-        // forgotten, and the next pass re-caps without a second trim.
-        let (status, _, _) = api_action_with(&mut state, r#"{"action":"shutdown"}"#, |_| (1, 1));
+        // Partial shutdown: one record's process is gone, the System
+        // process denies its release. The server keeps running, the
+        // released caps are forgotten, and the next pass re-caps without
+        // a second trim.
+        for pid in [u32::MAX - 3, 4] {
+            let mut record = BackupRecord::new(pid, 100, ProcessRole::Renderer, false);
+            record.record_applied_cap(ProcessRole::Renderer, 16, false);
+            state.active_caps.insert(pid, record);
+        }
+        let (status, _, _) = api_action(&mut state, r#"{"action":"shutdown"}"#);
         assert_eq!(status, 409);
         assert!(!state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), None);
@@ -1012,9 +1018,12 @@ mod tests {
         );
         executed.borrow_mut().clear();
 
-        // Full shutdown: caps are not forgotten, exit is requested, and no
-        // later pass re-caps — not even a pressure drop that would tighten.
-        let (status, _, _) = api_action_with(&mut state, r#"{"action":"shutdown"}"#, |_| (2, 0));
+        // Full shutdown: every record releases (the denied record is
+        // gone from the books), caps are not forgotten, exit is
+        // requested, and no later pass re-caps — not even a pressure
+        // drop that would tighten.
+        state.active_caps.clear();
+        let (status, _, _) = api_action(&mut state, r#"{"action":"shutdown"}"#);
         assert_eq!(status, 200);
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
@@ -1619,9 +1628,9 @@ mod tests {
     fn manual_cap_api_rejects_identity_and_range_and_rolls_back() {
         let base = std::env::temp_dir().join(format!("mss-manual-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        let calls = std::cell::RefCell::new(Vec::new());
         // A per-process identity is rejected under either key, never
         // widened to the role; unknown roles and out-of-range values too.
+        // Rejection writes nothing: no settings file appears.
         for body in [
             r#"{"role":"Renderer:#7","capMB":40}"#,
             r#"{"identity":"Renderer:#7","capMB":40}"#,
@@ -1629,141 +1638,64 @@ mod tests {
             r#"{"role":"Renderer","capMB":3}"#,
             r#"{"role":"Renderer","capMB":65}"#,
         ] {
-            assert!(
-                set_manual_cap_with(
-                    &mut state,
-                    body,
-                    |_| {
-                        calls.borrow_mut().push("write");
-                        Ok(())
-                    },
-                    |_| calls.borrow_mut().push("reconcile"),
-                )
-                .is_err(),
-                "{body} must be rejected"
-            );
+            assert!(set_manual_cap(&mut state, body).is_err(), "{body} must be rejected");
         }
         assert!(state.settings.manual_role_caps.is_empty());
-        assert!(calls.borrow().is_empty(), "rejection writes and reconciles nothing");
+        assert!(!state.settings_path.exists(), "rejection writes nothing");
 
-        // Range boundaries are accepted, persisted, then reconciled.
+        // Range boundaries are accepted and persisted.
         for cap_mb in [MIN_CAP_MB, MAX_CAP_MB] {
-            set_manual_cap_with(
-                &mut state,
-                &format!(r#"{{"role":"Renderer","capMB":{cap_mb}}}"#),
-                |state| {
-                    calls.borrow_mut().push("write");
-                    assert_eq!(
-                        state.settings.manual_role_caps.get("Renderer"),
-                        Some(&cap_mb),
-                        "the new value is what gets persisted"
-                    );
-                    Ok(())
-                },
-                |_| calls.borrow_mut().push("reconcile"),
-            )
-            .expect("boundary value");
+            set_manual_cap(&mut state, &format!(r#"{{"role":"Renderer","capMB":{cap_mb}}}"#))
+                .expect("boundary value");
+            let persisted = load_settings(&state.settings_path).expect("persisted");
+            assert_eq!(persisted.manual_role_caps.get("Renderer"), Some(&cap_mb));
         }
-        assert_eq!(*calls.borrow(), vec!["write", "reconcile", "write", "reconcile"]);
 
-        // A failed write rolls the map back to the previous value and
-        // never reconciles; with no previous value the entry disappears.
-        assert!(set_manual_cap_with(
-            &mut state,
-            r#"{"role":"Renderer","capMB":40}"#,
-            |_| Err("disk full".to_string()),
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .is_err());
+        // A failed write rolls the map back to the previous value; with
+        // no previous value the entry disappears. The settings path
+        // under a plain file cannot be written.
+        let blocker = base.join("blocker");
+        fs::write(&blocker, "file").expect("blocker file");
+        let good_path = state.settings_path.clone();
+        state.settings_path = blocker.join("settings.json");
+        assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":40}"#).is_err());
         assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&MAX_CAP_MB));
-        assert!(set_manual_cap_with(
-            &mut state,
-            r#"{"role":"GPU","capMB":40}"#,
-            |_| Err("disk full".to_string()),
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .is_err());
+        assert!(set_manual_cap(&mut state, r#"{"role":"GPU","capMB":40}"#).is_err());
         assert!(!state.settings.manual_role_caps.contains_key("GPU"));
-        assert_eq!(calls.borrow().len(), 4, "failed writes reconcile nothing");
+        state.settings_path = good_path;
 
-        // Clearing a role with no manual limit is a no-op: no write, no
-        // reconcile. Clearing a set one persists the removal, then
-        // reconciles; a failed write restores it.
-        clear_manual_cap_with(
-            &mut state,
-            r#"{"role":"GPU"}"#,
-            |_| {
-                calls.borrow_mut().push("write");
-                Ok(())
-            },
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .expect("clearing an unset role");
-        assert_eq!(calls.borrow().len(), 4, "no-op clear writes and reconciles nothing");
-        assert!(clear_manual_cap_with(
-            &mut state,
-            r#"{"role":"Renderer"}"#,
-            |_| Err("disk full".to_string()),
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .is_err());
+        // Clearing a role with no manual limit is a no-op: the settings
+        // file is not rewritten. Clearing a set one persists the
+        // removal; a failed write restores it.
+        let before = fs::read_to_string(&state.settings_path).expect("settings file");
+        clear_manual_cap(&mut state, r#"{"role":"GPU"}"#).expect("clearing an unset role");
+        assert_eq!(fs::read_to_string(&state.settings_path).unwrap(), before);
+        state.settings_path = blocker.join("settings.json");
+        assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
         assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&MAX_CAP_MB));
-        clear_manual_cap_with(
-            &mut state,
-            r#"{"identity":"Renderer"}"#,
-            |state| {
-                calls.borrow_mut().push("write");
-                assert!(!state.settings.manual_role_caps.contains_key("Renderer"));
-                Ok(())
-            },
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .expect("clearing a set role");
+        state.settings_path = base.join("settings.json");
+        clear_manual_cap(&mut state, r#"{"identity":"Renderer"}"#).expect("clearing a set role");
         assert!(state.settings.manual_role_caps.is_empty());
-        assert_eq!(calls.borrow().len(), 6);
+        let persisted = load_settings(&state.settings_path).expect("persisted");
+        assert!(persisted.manual_role_caps.is_empty());
 
-        // Disabled rejects even a valid body: neither set nor clear may
-        // write, reconcile, or touch the stored limit.
-        state
-            .settings
-            .manual_role_caps
-            .insert("Renderer".to_string(), 40);
+        // Disabled rejects even a valid body and touches nothing stored.
+        state.settings.manual_role_caps.insert("Renderer".to_string(), 40);
         state.settings.enabled = false;
-        assert!(set_manual_cap_with(
-            &mut state,
-            r#"{"role":"Renderer","capMB":52}"#,
-            |_| {
-                calls.borrow_mut().push("write");
-                Ok(())
-            },
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .is_err());
-        assert!(clear_manual_cap_with(
-            &mut state,
-            r#"{"role":"Renderer"}"#,
-            |_| {
-                calls.borrow_mut().push("write");
-                Ok(())
-            },
-            |_| calls.borrow_mut().push("reconcile"),
-        )
-        .is_err());
+        assert!(set_manual_cap(&mut state, r#"{"role":"Renderer","capMB":52}"#).is_err());
+        assert!(clear_manual_cap(&mut state, r#"{"role":"Renderer"}"#).is_err());
         assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&40));
-        assert_eq!(calls.borrow().len(), 6, "disabled writes and reconciles nothing");
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn manual_cap_actions_dispatch_to_set_and_clear() {
         let base = std::env::temp_dir().join(format!("mss-dispatch-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         // setManualCap stores and persists the role limit; swapping the
         // dispatch arms would clear (a no-op here) instead.
-        let (status, _, _) = api_action_with(
+        let (status, _, _) = api_action(
             &mut state,
             r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#,
-            |_| (0, 0),
         );
         assert_eq!(status, 200);
         assert_eq!(state.settings.manual_role_caps.get("Renderer"), Some(&40));
@@ -1771,10 +1703,9 @@ mod tests {
         assert_eq!(persisted.manual_role_caps.get("Renderer"), Some(&40));
         // clearManualCap removes and persists the removal; the set arm
         // would reject this body for the missing capMB.
-        let (status, _, _) = api_action_with(
+        let (status, _, _) = api_action(
             &mut state,
             r#"{"action":"clearManualCap","role":"Renderer"}"#,
-            |_| (0, 0),
         );
         assert_eq!(status, 200);
         assert!(state.settings.manual_role_caps.is_empty());
@@ -1787,7 +1718,7 @@ mod tests {
             r#"{"action":"setManualCap","role":"Renderer","capMB":65}"#,
             r#"{"action":"clearManualCap","role":"Browser"}"#,
         ] {
-            let (status, _, payload) = api_action_with(&mut state, body, |_| (0, 0));
+            let (status, _, payload) = api_action(&mut state, body);
             assert_eq!(status, 400, "{body}");
             assert!(payload.contains(r#""ok":false"#), "{body}: {payload}");
             assert!(payload.contains(r#""error":"#), "{body}: {payload}");
@@ -1795,59 +1726,34 @@ mod tests {
         assert!(state.settings.manual_role_caps.is_empty());
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn update_config_clamps_delay_and_refresh_and_writes_before_assigning() {
         let base = std::env::temp_dir().join(format!("mss-clamps-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        let written = std::cell::RefCell::new(Vec::new());
         // Below the floors: delay 0 would cap the instant Spotify
         // minimizes, refresh 0 would hammer sampling.
-        update_config_with(
-            &mut state,
-            r#"{"hiddenDelaySeconds":0,"refreshIntervalMs":0}"#,
-            |state, next| {
-                // The live settings still hold the old values while the
-                // new ones are written.
-                assert_eq!(state.settings.hidden_delay_seconds, DEFAULT_HIDDEN_DELAY_SECONDS);
-                assert_eq!(state.settings.refresh_interval_ms, DEFAULT_REFRESH_INTERVAL_MS);
-                written
-                    .borrow_mut()
-                    .push((next.hidden_delay_seconds, next.refresh_interval_ms));
-                Ok(())
-            },
-        )
-        .expect("low values clamp");
+        update_config(&mut state, r#"{"hiddenDelaySeconds":0,"refreshIntervalMs":0}"#)
+            .expect("low values clamp");
         assert_eq!(state.settings.hidden_delay_seconds, 0.5);
         assert_eq!(state.settings.refresh_interval_ms, 250);
+        let persisted = load_settings(&state.settings_path).expect("persisted");
+        assert_eq!(persisted.hidden_delay_seconds, 0.5);
+        assert_eq!(persisted.refresh_interval_ms, 250);
         // Above the ceilings.
-        update_config_with(
-            &mut state,
-            r#"{"hiddenDelaySeconds":3600,"refreshIntervalMs":60000}"#,
-            |_, next| {
-                written
-                    .borrow_mut()
-                    .push((next.hidden_delay_seconds, next.refresh_interval_ms));
-                Ok(())
-            },
-        )
-        .expect("high values clamp");
+        update_config(&mut state, r#"{"hiddenDelaySeconds":3600,"refreshIntervalMs":60000}"#)
+            .expect("high values clamp");
         assert_eq!(state.settings.hidden_delay_seconds, 60.0);
         assert_eq!(state.settings.refresh_interval_ms, 10_000);
-        assert_eq!(*written.borrow(), vec![(0.5, 250), (60.0, 10_000)]);
         // A failed write leaves the live settings exactly as they were,
         // never diverged from disk.
-        assert!(update_config_with(
-            &mut state,
-            r#"{"hiddenDelaySeconds":5,"refreshIntervalMs":1000}"#,
-            |_, _| Err("disk full".to_string()),
-        )
-        .is_err());
+        let blocker = base.join("blocker");
+        fs::write(&blocker, "file").expect("blocker file");
+        state.settings_path = blocker.join("settings.json");
+        assert!(update_config(&mut state, r#"{"hiddenDelaySeconds":5,"refreshIntervalMs":1000}"#).is_err());
         assert_eq!(state.settings.hidden_delay_seconds, 60.0);
         assert_eq!(state.settings.refresh_interval_ms, 10_000);
         let _ = fs::remove_dir_all(base);
     }
-
     #[test]
     fn window_state_beacon_requires_focused_and_visible() {
         let base = std::env::temp_dir().join(format!("mss-beacon-assembly-{}-{}", std::process::id(), now_ms()));
@@ -2106,10 +2012,9 @@ mod tests {
         // queued, exactly as a refused pin on a real process would).
         let base = std::env::temp_dir().join(format!("mss-manual-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
-        let (status, _, payload) = api_action_with(
+        let (status, _, payload) = api_action(
             &mut state,
             r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#,
-            |_| (0, 0),
         );
         assert_eq!(status, 200);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
@@ -2140,10 +2045,9 @@ mod tests {
         let now = state.snapshot.captured_at_ms;
         maybe_episode_optimize_with(&mut state, now, MemoryPressure::Normal, |_, _, _| Ok(()));
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
-        let (status, _, payload) = api_action_with(
+        let (status, _, payload) = api_action(
             &mut state,
             r#"{"action":"clearManualCap","role":"Renderer"}"#,
-            |_| (0, 0),
         );
         assert_eq!(status, 200);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(16));
