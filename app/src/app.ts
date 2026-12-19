@@ -649,16 +649,8 @@ function Header(props: { connection: Connection; onCopyDiagnostic: () => void })
 }
 
 function Footer(): ReactElement {
-  return h(
-    "footer",
-    { className: "mss-footer" },
-    h("span", null, t.footer),
-    h(
-      "a",
-      { href: ISSUES_URL, target: "_blank", rel: "noopener noreferrer" },
-      t.issues,
-    ),
-  );
+  // Contact lives in the header, always visible; not repeated here.
+  return h("footer", { className: "mss-footer" }, h("span", null, t.footer));
 }
 
 function NoticePanel(props: { title: string; body: string; detail: string }): ReactElement {
