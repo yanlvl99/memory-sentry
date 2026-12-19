@@ -295,6 +295,7 @@ fn run_spicetify(
 ) -> Result<(bool, String, bool), String> {
     let logs = data_dir()?.join("logs");
     let output_path = logs.join(format!("spicetify-{}.tmp", std::process::id()));
+    let started = Instant::now();
     let (success, output, timed_out) = match run_command(cli, args, timeout, &output_path) {
         Ok(result) => result,
         Err(error) => {
@@ -313,9 +314,10 @@ fn run_spicetify(
     let _ = append_log_line(
         &logs.join("setup.log"),
         &format!(
-            "[{}] [SPICETIFY] spicetify {}: {shown}",
+            "[{}] [SPICETIFY] spicetify {} ({} ms): {shown}",
             iso_now(),
-            args.join(" ")
+            args.join(" "),
+            started.elapsed().as_millis()
         ),
     );
     Ok((success, output, timed_out))
@@ -342,7 +344,9 @@ fn needs_backup(output: &str) -> bool {
     output.contains("You haven't backed up")
 }
 
-fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
+/// Returns the CLI and whether the legacy pre-split app is still registered,
+/// read from the same config listing so cleanup needs no extra CLI call.
+fn configure_spicetify(app_name: &str) -> Result<(PathBuf, bool), String> {
     let (cli, checked) = find_spicetify();
     let cli = cli.ok_or_else(|| {
         let locations = checked
@@ -362,9 +366,13 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
             &current_value,
         ));
     }
-    let already_listed = current_value
-        .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
-        .any(|item| item.eq_ignore_ascii_case(app_name));
+    let listed = |name: &str| {
+        current_value
+            .split(|ch: char| ch == '|' || ch.is_whitespace() || ch == '=')
+            .any(|item| item.eq_ignore_ascii_case(name))
+    };
+    let already_listed = listed(app_name);
+    let legacy_listed = listed(LEGACY_APP_NAME);
     if !already_listed {
         let (registered, output, _) = run_spicetify(
             &cli,
@@ -378,7 +386,7 @@ fn configure_spicetify(app_name: &str) -> Result<PathBuf, String> {
             ));
         }
     }
-    Ok(cli)
+    Ok((cli, legacy_listed))
 }
 
 fn apply_spicetify(cli: &Path) -> Result<(), String> {
@@ -410,13 +418,17 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
 }
 
 /// Pre-split app would duplicate the icon.
-fn cleanup_legacy_custom_app(cli: &Path) {
-    let removal = format!("{LEGACY_APP_NAME}-");
-    let _ = run_spicetify(
-        cli,
-        &["config", "custom_apps", removal.as_str()],
-        Duration::from_secs(30),
-    );
+fn cleanup_legacy_custom_app(cli: &Path, legacy_listed: bool) {
+    // Every install used to pay a Spicetify CLI launch here even when the
+    // legacy app was never registered; only deregister when it is listed.
+    if legacy_listed {
+        let removal = format!("{LEGACY_APP_NAME}-");
+        let _ = run_spicetify(
+            cli,
+            &["config", "custom_apps", removal.as_str()],
+            Duration::from_secs(30),
+        );
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let legacy_dir = PathBuf::from(appdata)
             .join("spicetify")
@@ -472,8 +484,8 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     write_configured_app(&index_path, &settings.token)?;
     write_settings(&settings_path, &settings)?;
     // API first: no startup race on first render.
-    let cli = configure_spicetify(APP_NAME)?;
-    cleanup_legacy_custom_app(&cli);
+    let (cli, legacy_listed) = configure_spicetify(APP_NAME)?;
+    cleanup_legacy_custom_app(&cli, legacy_listed);
     if let Err(error) = launch_monitor() {
         return Err(stop_monitor_after_setup_failure(&format!(
             "Could not start the server before applying Spicetify: {error}"

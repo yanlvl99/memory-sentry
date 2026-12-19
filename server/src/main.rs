@@ -59,7 +59,7 @@ fn main() {
         };
         if let Err(error) = result {
             let first = args.first().map(String::as_str);
-            if first == Some("--configure") {
+            if matches!(first, Some("--configure" | "--pre-uninstall")) {
                 log_setup_failure(&error);
             }
             eprintln!("Memory Sentry: {error}");
