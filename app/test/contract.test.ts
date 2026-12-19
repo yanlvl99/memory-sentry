@@ -25,6 +25,7 @@ test("status fixture decodes with policy values intact", () => {
   assert.equal(status.memory.targets[1]?.limitMB, 46);
   assert.equal(status.memory.targets[0]?.defaultCapMB, 32);
   assert.equal(status.spotify.windowState, "minimized");
+  assert.equal(status.helper.architecture, "x64");
 });
 
 test("config fixture decodes", () => {
@@ -62,15 +63,34 @@ test("a different contract version is incompatible, not a decode error", () => {
   );
 });
 
-test("malformed fields fail closed with the field path", () => {
+test("unknown enums are incompatible, malformed fields fail closed", () => {
   const payload = JSON.parse(JSON.stringify(fixture("status.json"))) as {
     memory: { targets: Record<string, unknown>[] };
+    config: Record<string, unknown>;
   };
   payload.memory.targets[0]!["role"] = "Nope";
   assert.throws(
     () => decodeStatus(payload),
+    (err: unknown) => err instanceof ApiError && err.kind === "incompatible",
+  );
+  payload.memory.targets[0]!["role"] = "Main";
+  payload.config["hiddenDelaySeconds"] = 999;
+  assert.throws(
+    () => decodeStatus(payload),
     (err: unknown) =>
-      err instanceof ApiError && err.kind === "decode" && err.message.includes("targets[0].role"),
+      err instanceof ApiError && err.kind === "decode" && err.message.includes("hiddenDelaySeconds"),
+  );
+});
+
+test("ok must be true on success payloads", () => {
+  const payload = fixture("status.json") as Record<string, unknown>;
+  assert.throws(
+    () => decodeStatus({ ...payload, ok: false, error: "Nope.", errorCode: "bad_request" }),
+    (err: unknown) => err instanceof ApiError && err.kind === "http" && err.code === "bad_request",
+  );
+  assert.throws(
+    () => decodeStatus({ ...payload, ok: undefined }),
+    (err: unknown) => err instanceof ApiError && err.kind === "decode",
   );
 });
 

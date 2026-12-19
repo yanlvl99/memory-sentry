@@ -1,7 +1,7 @@
 {
   "ok": true,
   "contractVersion": 1,
-  "helper": { "version": "1.0.0", "startedAt": "2026-12-19T00:00:00Z" },
+  "helper": { "version": "1.0.0", "startedAt": "2026-12-19T00:00:00Z", "architecture": "x64" },
   "spotify": {
     "rootPid": 100,
     "windowState": "minimized",

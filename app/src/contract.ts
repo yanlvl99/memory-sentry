@@ -15,6 +15,7 @@ export type WindowState =
   | "not-detected";
 export type Pressure = "scarce" | "normal" | "plentiful";
 export type EventLevel = "info" | "warn" | "error";
+export type Architecture = "x64" | "arm64";
 export type ErrorCode =
   | "bad_request"
   | "unknown_action"
@@ -54,7 +55,7 @@ export interface Target {
 }
 
 export interface Status {
-  helper: { version: string; startedAt: string };
+  helper: { version: string; startedAt: string; architecture: Architecture };
   spotify: {
     rootPid: number | null;
     windowState: WindowState;
@@ -129,6 +130,19 @@ function num(value: unknown, path: string): number {
 function numOrNull(value: unknown, path: string): number | null {
   return value === null ? null : num(value, path);
 }
+function numIn(value: unknown, path: string, min: number, max: number): number {
+  const n = num(value, path);
+  if (n < min || n > max) fail(path);
+  return n;
+}
+function intIn(value: unknown, path: string, min: number, max: number): number {
+  const n = numIn(value, path, min, max);
+  if (!Number.isInteger(n)) fail(path);
+  return n;
+}
+function numOrNullIn(value: unknown, path: string, min: number, max: number): number | null {
+  return value === null ? null : numIn(value, path, min, max);
+}
 function strOrNull(value: unknown, path: string): string | null {
   return value === null ? null : str(value, path);
 }
@@ -138,7 +152,9 @@ function arr(value: unknown, path: string): unknown[] {
 }
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
   const text = str(value, path);
-  if (!(allowed as readonly string[]).includes(text)) fail(path);
+  // An enum this build cannot render means the other side moved on.
+  if (!(allowed as readonly string[]).includes(text))
+    throw new ApiError("incompatible", `Unknown value at ${path}: ${text}.`);
   return text as T;
 }
 
@@ -167,6 +183,8 @@ const ERROR_CODES: readonly ErrorCode[] = [
 /** Gate every payload on the contract version before reading any other field. */
 export function checkContract(payload: unknown): Obj {
   const root = obj(payload, "$");
+  if (root["ok"] === false) throw decodeError(root, null);
+  if (root["ok"] !== true) fail("$.ok");
   if (root["contractVersion"] !== CONTRACT_VERSION) {
     throw new ApiError(
       "incompatible",
@@ -179,37 +197,39 @@ export function checkContract(payload: unknown): Obj {
 export function decodeConfig(value: unknown, path = "config"): Config {
   const c = obj(value, path);
   const policy = obj(c["policy"], `${path}.policy`);
-  return {
+  const minMB = intIn(policy["minMB"], `${path}.policy.minMB`, 1, 65536);
+  const config: Config = {
     enabled: bool(c["enabled"], `${path}.enabled`),
-    hiddenDelaySeconds: num(c["hiddenDelaySeconds"], `${path}.hiddenDelaySeconds`),
-    refreshIntervalMs: num(c["refreshIntervalMs"], `${path}.refreshIntervalMs`),
+    // Server clamps (Runtime.rs): delay 0.5-60 s, refresh 250-10000 ms.
+    hiddenDelaySeconds: numIn(c["hiddenDelaySeconds"], `${path}.hiddenDelaySeconds`, 0.5, 60),
+    refreshIntervalMs: intIn(c["refreshIntervalMs"], `${path}.refreshIntervalMs`, 250, 10000),
     optimizeWhenBackground: bool(c["optimizeWhenBackground"], `${path}.optimizeWhenBackground`),
     optimizeWhenMinimized: bool(c["optimizeWhenMinimized"], `${path}.optimizeWhenMinimized`),
     optimizeWhenHidden: bool(c["optimizeWhenHidden"], `${path}.optimizeWhenHidden`),
-    policy: {
-      minMB: num(policy["minMB"], `${path}.policy.minMB`),
-      maxMB: num(policy["maxMB"], `${path}.policy.maxMB`),
-    },
+    policy: { minMB, maxMB: intIn(policy["maxMB"], `${path}.policy.maxMB`, minMB, 65536) },
   };
+  if (!config.optimizeWhenBackground && !config.optimizeWhenMinimized && !config.optimizeWhenHidden)
+    fail(path);
+  return config;
 }
 
-function decodeTarget(value: unknown, path: string): Target {
+function decodeTarget(value: unknown, path: string, policy: Config["policy"]): Target {
   const t = obj(value, path);
   return {
-    pid: num(t["pid"], `${path}.pid`),
+    pid: intIn(t["pid"], `${path}.pid`, 1, 4294967295),
     creation: str(t["creation"], `${path}.creation`),
     role: oneOf(t["role"], ROLES, `${path}.role`),
     subLabel: strOrNull(t["subLabel"], `${path}.subLabel`),
-    workingSetMB: numOrNull(t["workingSetMB"], `${path}.workingSetMB`),
-    privateWorkingSetMB: numOrNull(t["privateWorkingSetMB"], `${path}.privateWorkingSetMB`),
-    cpuPercent: numOrNull(t["cpuPercent"], `${path}.cpuPercent`),
-    pageFaultsDelta: numOrNull(t["pageFaultsDelta"], `${path}.pageFaultsDelta`),
-    pageFaultsPerSec: numOrNull(t["pageFaultsPerSec"], `${path}.pageFaultsPerSec`),
+    workingSetMB: numOrNullIn(t["workingSetMB"], `${path}.workingSetMB`, 0, 1048576),
+    privateWorkingSetMB: numOrNullIn(t["privateWorkingSetMB"], `${path}.privateWorkingSetMB`, 0, 1048576),
+    cpuPercent: numOrNullIn(t["cpuPercent"], `${path}.cpuPercent`, 0, 100),
+    pageFaultsDelta: numOrNullIn(t["pageFaultsDelta"], `${path}.pageFaultsDelta`, 0, Number.MAX_SAFE_INTEGER),
+    pageFaultsPerSec: numOrNullIn(t["pageFaultsPerSec"], `${path}.pageFaultsPerSec`, 0, Number.MAX_SAFE_INTEGER),
     capped: bool(t["capped"], `${path}.capped`),
     manual: bool(t["manual"], `${path}.manual`),
-    limitMB: numOrNull(t["limitMB"], `${path}.limitMB`),
-    manualCapMB: numOrNull(t["manualCapMB"], `${path}.manualCapMB`),
-    defaultCapMB: num(t["defaultCapMB"], `${path}.defaultCapMB`),
+    limitMB: t["limitMB"] === null ? null : intIn(t["limitMB"], `${path}.limitMB`, 1, policy.maxMB),
+    manualCapMB: t["manualCapMB"] === null ? null : intIn(t["manualCapMB"], `${path}.manualCapMB`, policy.minMB, policy.maxMB),
+    defaultCapMB: intIn(t["defaultCapMB"], `${path}.defaultCapMB`, 1, policy.maxMB),
   };
 }
 
@@ -219,6 +239,9 @@ export function decodeStatus(payload: unknown): Status {
   const spotify = obj(root["spotify"], "spotify");
   const memory = obj(root["memory"], "memory");
   const telemetry = obj(root["telemetry"], "telemetry");
+  const config = decodeConfig(root["config"]);
+  const version = str(helper["version"], "helper.version");
+  if (!version) fail("helper.version");
   const lastAction =
     root["lastAction"] === null
       ? null
@@ -226,7 +249,7 @@ export function decodeStatus(payload: unknown): Status {
           const a = obj(root["lastAction"], "lastAction");
           return {
             time: str(a["time"], "lastAction.time"),
-            applied: num(a["applied"], "lastAction.applied"),
+            applied: intIn(a["applied"], "lastAction.applied", 0, 100000),
             failures: arr(a["failures"], "lastAction.failures").map((f, i) =>
               str(f, `lastAction.failures[${i}]`),
             ),
@@ -234,49 +257,56 @@ export function decodeStatus(payload: unknown): Status {
         })();
   return {
     helper: {
-      version: str(helper["version"], "helper.version"),
+      version,
       startedAt: str(helper["startedAt"], "helper.startedAt"),
+      architecture: oneOf(helper["architecture"], ["x64", "arm64"] as const, "helper.architecture"),
     },
     spotify: {
-      rootPid: numOrNull(spotify["rootPid"], "spotify.rootPid"),
+      rootPid: spotify["rootPid"] === null ? null : intIn(spotify["rootPid"], "spotify.rootPid", 1, 4294967295),
       windowState: oneOf(spotify["windowState"], WINDOW_STATES, "spotify.windowState"),
       windowStateReason: str(spotify["windowStateReason"], "spotify.windowStateReason"),
-      hiddenSeconds: num(spotify["hiddenSeconds"], "spotify.hiddenSeconds"),
+      hiddenSeconds: numIn(spotify["hiddenSeconds"], "spotify.hiddenSeconds", 0, Number.MAX_SAFE_INTEGER),
       clientForeground: bool(spotify["clientForeground"], "spotify.clientForeground"),
-      clientStateAgeSeconds: numOrNull(
+      clientStateAgeSeconds: numOrNullIn(
         spotify["clientStateAgeSeconds"],
         "spotify.clientStateAgeSeconds",
+        0,
+        Number.MAX_SAFE_INTEGER,
       ),
     },
-    config: decodeConfig(root["config"]),
+    config,
     memory: {
       privateWorkingSet: bool(memory["privateWorkingSet"], "memory.privateWorkingSet"),
-      systemTotalMB: num(memory["systemTotalMB"], "memory.systemTotalMB"),
-      systemAvailableMB: num(memory["systemAvailableMB"], "memory.systemAvailableMB"),
+      systemTotalMB: numIn(memory["systemTotalMB"], "memory.systemTotalMB", 0, 1048576),
+      systemAvailableMB: numIn(memory["systemAvailableMB"], "memory.systemAvailableMB", 0, 1048576),
       pressureLevel: oneOf(
         memory["pressureLevel"],
         ["scarce", "normal", "plentiful"] as const,
         "memory.pressureLevel",
       ),
       targets: arr(memory["targets"], "memory.targets").map((t, i) =>
-        decodeTarget(t, `memory.targets[${i}]`),
+        decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
     lastAction,
     telemetry: {
-      lastRestoreDurationMs: numOrNull(
+      lastRestoreDurationMs: numOrNullIn(
         telemetry["lastRestoreDurationMs"],
         "telemetry.lastRestoreDurationMs",
+        0,
+        Number.MAX_SAFE_INTEGER,
       ),
       lastRestoreAt: strOrNull(telemetry["lastRestoreAt"], "telemetry.lastRestoreAt"),
-      lastRestoreRestored: num(telemetry["lastRestoreRestored"], "telemetry.lastRestoreRestored"),
-      lastRestoreFailures: num(telemetry["lastRestoreFailures"], "telemetry.lastRestoreFailures"),
-      pageFaultDelta: numOrNull(telemetry["pageFaultDelta"], "telemetry.pageFaultDelta"),
-      pageFaultsPerSecond: numOrNull(
+      lastRestoreRestored: intIn(telemetry["lastRestoreRestored"], "telemetry.lastRestoreRestored", 0, 100000),
+      lastRestoreFailures: intIn(telemetry["lastRestoreFailures"], "telemetry.lastRestoreFailures", 0, 100000),
+      pageFaultDelta: numOrNullIn(telemetry["pageFaultDelta"], "telemetry.pageFaultDelta", 0, Number.MAX_SAFE_INTEGER),
+      pageFaultsPerSecond: numOrNullIn(
         telemetry["pageFaultsPerSecond"],
         "telemetry.pageFaultsPerSecond",
+        0,
+        Number.MAX_SAFE_INTEGER,
       ),
-      sampleIntervalMs: numOrNull(telemetry["sampleIntervalMs"], "telemetry.sampleIntervalMs"),
+      sampleIntervalMs: numOrNullIn(telemetry["sampleIntervalMs"], "telemetry.sampleIntervalMs", 0, Number.MAX_SAFE_INTEGER),
     },
     lastError: str(root["lastError"], "lastError"),
     recentEvents: arr(root["recentEvents"], "recentEvents").map((value, i) => {
@@ -300,8 +330,8 @@ export function decodeActionResponse(payload: unknown): Status {
 }
 
 /** Turn an error payload into a typed ApiError; unknown codes stay unknown. */
-export function decodeError(payload: unknown, status: number): ApiError {
-  let message = `HTTP ${status}`;
+export function decodeError(payload: unknown, status: number | null): ApiError {
+  let message = status === null ? "Server error." : `HTTP ${status}`;
   let code: ErrorCode = "unknown";
   if (typeof payload === "object" && payload !== null) {
     const root = payload as Obj;

@@ -138,9 +138,10 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
 
     format!(
-        "{{\"ok\":true,\"contractVersion\":1,\"helper\":{{\"version\":{},\"startedAt\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":1,\"helper\":{{\"version\":{},\"startedAt\":{},\"architecture\":{}}},\"spotify\":{{\"rootPid\":{},\"windowState\":{},\"windowStateReason\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"lastAction\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
         json_quote(VERSION),
         json_quote(&state.started_at),
+        json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
         state.root_pid.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
         json_quote(window_state_label(state)),
         json_quote(&state.window_state_reason),
@@ -766,8 +767,14 @@ mod tests {
         for fixture in [status, config, error] {
             assert!(fixture.contains("\"contractVersion\": 1"), "{fixture}");
         }
-        for key in ["helper", "spotify", "config", "memory", "telemetry", "recentEvents"] {
+        for key in [
+            "helper", "architecture", "spotify", "windowState", "config", "policy", "memory",
+            "targets", "defaultCapMB", "telemetry", "lastError", "recentEvents",
+        ] {
             assert!(status.contains(&format!("\"{key}\"")), "fixture key {key}");
+        }
+        for key in ["enabled", "hiddenDelaySeconds", "refreshIntervalMs", "policy", "minMB", "maxMB"] {
+            assert!(config.contains(&format!("\"{key}\"")), "config fixture key {key}");
         }
         assert!(error.contains("\"errorCode\": \"bad_request\""));
         assert_eq!(
