@@ -676,11 +676,17 @@ mod tests {
         let mut tagged = process(1, ProcessRole::Renderer);
         tagged.tag = Some("#7".to_owned());
         let other = process(2, ProcessRole::Renderer);
-        let (_, actions) = acted(config, MemoryPressure::Normal, &[tagged, other]);
+        let mut unmatched = process(3, ProcessRole::Renderer);
+        unmatched.tag = Some("#3".to_owned());
+        let (_, actions) = acted(config.clone(), MemoryPressure::Normal, &[tagged, other, unmatched]);
         assert_eq!(actions, vec![
             Action::TrimAndCap { id: id(1), cap_mb: 80 },
             Action::TrimAndCap { id: id(2), cap_mb: 40 },
+            Action::TrimAndCap { id: id(3), cap_mb: 40 },
         ]);
+        let cleared = config.with_manual_cap(ProcessRole::Renderer, Some("#7"), None);
+        assert_eq!(cleared.manual_cap_mb(ProcessRole::Renderer, Some("#7")), Some(40));
+        assert_eq!(cleared.manual_cap_mb(ProcessRole::Renderer, None), Some(40));
     }
 
     #[test]

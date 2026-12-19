@@ -311,7 +311,7 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, P
     let Some(root) = state
         .processes
         .iter()
-        .find(|p| Some(p.info.id.pid) == state.root_pid && p.is_main)
+        .find(|p| Some(episode_id(p.info.id)) == state.root_pid && p.is_main)
     else {
         return Vec::new();
     };
@@ -320,7 +320,14 @@ pub(crate) fn descendants(state: &AppState) -> Vec<(&memleash::ScannedProcess, P
         state
             .processes
             .iter()
-            .filter(|p| p.info.id.creation_time >= root_creation)
+            .filter(|p| {
+                p.info.id.creation_time >= root_creation
+                    && (p.info.id.pid == root_pid
+                        || state.processes.iter().any(|parent| {
+                            parent.info.id.pid == p.info.parent_pid
+                                && parent.info.id.creation_time <= p.info.id.creation_time
+                        }))
+            })
             .map(|p| (p.info.id.pid, p.info.parent_pid)),
         root_pid,
     );
@@ -859,7 +866,11 @@ pub(crate) fn observe_window_state(
         None => format!("{rule} foreground={is_foreground}"),
     };
     if let Some(window) = chosen {
-        state.root_pid = Some(window.pid);
+        state.root_pid = state
+            .processes
+            .iter()
+            .find(|p| p.info.id.pid == window.pid && p.is_main)
+            .map(|p| episode_id(p.info.id));
     }
     (window, reason)
 }

@@ -160,7 +160,7 @@ pub(crate) struct AppState {
     processes: Vec<memleash::ScannedProcess>,
     snapshot_captured_at_ms: u64,
     snapshot_ok: bool,
-    root_pid: Option<u32>,
+    root_pid: Option<episode::ProcessId>,
     window_state: episode::WindowState,
     window_state_reason: String,
     hidden_since_ms: u64,
@@ -284,7 +284,7 @@ mod tests {
     fn capped_episode_state(base: &std::path::Path) -> AppState {
         let mut state = build_state(base.to_path_buf(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -649,7 +649,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-pass-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -720,7 +720,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-shutdown-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -784,7 +784,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-beacon-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -822,7 +822,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("mss-purge-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let mut main = scanned(1, Some("spotify.exe"));
         main.info.parent_pid = 0;
         let mut renderer = scanned(2, Some("spotify.exe --type=renderer"));
@@ -1101,7 +1101,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     #[test]
     fn sampler_derives_rates() {
         let mut state = build_state(std::env::temp_dir().join("mss-sampler-test"), test_settings());
-        state.root_pid = Some(10);
+        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 100 });
         let row = |cpu_time_ms, page_fault_count| {
             let mut row = scanned(10, Some("spotify.exe"));
             row.info.id.creation_time = 5;
@@ -1128,7 +1128,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let mut live = scanned(me.pid, Some("spotify.exe"));
         live.info.id = me;
         state.processes = vec![live];
-        state.root_pid = Some(me.pid);
+        state.root_pid = Some(episode_id(me));
         let now = now_ms();
         state.last_status_request_ms = now;
         monitor_pass(&mut state, now);
@@ -1142,7 +1142,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
         state.samples.insert(episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }, Sample { cpu_percent: Some(9.0), page_faults_delta: Some(3), page_faults_per_sec: Some(1.5), ..Sample::default() });
         state.processes = vec![dead];
-        state.root_pid = Some(u32::MAX - 3);
+        state.root_pid = Some(episode::ProcessId { pid: u32::MAX - 3, creation_time: 100 });
         state.last_status_request_ms = now + 4_000;
         monitor_pass(&mut state, now + 4_000);
         assert!(state.processes[0].metrics.is_none(), "inspect error clears metrics");
@@ -1207,7 +1207,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         orphan_child.info.id.creation_time = 150;
         state.processes.push(orphan);
         state.processes.push(orphan_child);
-        state.root_pid = Some(1);
+        // Orphan of a reused intermediate pid stays out too.
+        state.processes[1].info.id.creation_time = 200;
+        state.processes[2].info.id.creation_time = 250;
+        let mut mid_orphan = row(6, 2, "spotify.exe --type=utility");
+        mid_orphan.info.id.creation_time = 150;
+        state.processes.push(mid_orphan);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let targets: Vec<(u32, ProcessRole)> =
             descendants(&state).iter().map(|(p, role)| (p.info.id.pid, *role)).collect();
         assert_eq!(
@@ -1218,7 +1224,7 @@ accept_snapshot(&mut state, Vec::new(), now);
                 (3, ProcessRole::Utility)
             ]
         );
-        state.root_pid = Some(10);
+        state.root_pid = Some(episode::ProcessId { pid: 10, creation_time: 100 });
         let targets: Vec<u32> = descendants(&state).iter().map(|(p, _)| p.info.id.pid).collect();
         assert_eq!(targets, vec![10, 11]);
         state.root_pid = None;
@@ -1367,7 +1373,7 @@ accept_snapshot(&mut state, Vec::new(), now);
     fn window_state_mapping_and_empty_snapshot() {
         let base = std::env::temp_dir().join(format!("mss-window-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
-        state.root_pid = Some(1);
+        state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
         let (window, _) = observe_window_state(&mut state, false);
         state.window_state = window;
         assert_eq!((window, window_state_label(&state)), (episode::WindowState::Unknown, "not-running"));
@@ -1525,8 +1531,15 @@ accept_snapshot(&mut state, Vec::new(), now);
     fn tag_cap_api_and_round_trip() {
         let base = std::env::temp_dir().join(format!("mss-tag-api-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
-        let (status, _, _) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#7","capMB":80}"##);
+        state.processes[1].sub_label = Some("#7".to_owned());
+        let (status, _, payload) = api_action(&mut state, r##"{"action":"setManualCap","role":"Renderer","tag":"#7","capMB":80}"##);
         assert_eq!(status, 200);
+        assert_eq!(
+            state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
+            Some(80),
+            "tag reaches the episode policy"
+        );
+        assert!(payload.contains(r#""manual":true"#), "{payload}");
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, Some("#7".to_owned()))), Some(&80));
         assert!(!state.settings.manual_role_caps.contains_key(&(ProcessRole::Renderer, None)));
         let loaded = load_settings(&state.settings_path).expect("reload");

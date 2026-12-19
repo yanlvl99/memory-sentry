@@ -224,7 +224,9 @@ test("action bodies carry scope exactly", async () => {
     { action: "trimRole", role: "Renderer" },
   ]);
   const target = decodeStatus(fixture("status.json")).memory.targets[2]!;
-  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40 }), 40);
+  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40, tagManualCapMB: 80 }), 80);
+  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: 40, tagManualCapMB: null }), 40);
+  assert.equal(effectiveCapMB({ ...target, roleManualCapMB: null, tagManualCapMB: null }), null);
   assert.equal(scopeKey("Renderer", "#7"), "Renderer:#7");
   assert.ok(scopeKey("Renderer", "#7") !== scopeKey("Renderer", "#3"));
 });
