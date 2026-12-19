@@ -565,7 +565,6 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config
 }
 
-
 /// User-requested trim: frees resident pages only, never applies a cap and
 /// needs no trigger. Identity is revalidated by MemLeash on the same handle.
 pub(crate) enum TrimTarget {
