@@ -112,6 +112,19 @@ function ExtLink(props: {
   );
 }
 
+function linkButton(
+  href: string,
+  label: string,
+  primary = false,
+  ...children: ReactNode[]
+): ReactElement {
+  return h(
+    ExtLink,
+    { className: primary ? "mss-btn mss-btn-primary" : "mss-btn", href, label },
+    ...children,
+  );
+}
+
 function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): ReactElement {
   return h(
     "div",
@@ -1403,25 +1416,8 @@ function UpdateScreen(props: {
     h(
       "div",
       { className: "mss-actions" },
-      h(
-        ExtLink,
-        {
-          className: "mss-btn mss-btn-primary",
-          href: update.downloadUrl,
-          label: downloadLabel,
-        },
-        icon("download"), downloadLabel,
-      ),
-      h(
-        ExtLink,
-        {
-          className: "mss-btn",
-          href: update.url,
-          label: t.viewRelease,
-        },
-        icon("link-external"),
-        t.viewRelease,
-      ),
+      linkButton(update.downloadUrl, downloadLabel, true, icon("download"), downloadLabel),
+      linkButton(update.url, t.viewRelease, false, icon("link-external"), t.viewRelease),
       h("button", { className: "mss-link-btn", onClick: props.onLater }, t.updateLater),
     ),
   );
@@ -1534,22 +1530,8 @@ export function NoticePanel(props: { title: string; body: string; detail?: strin
     h(
       "div",
       { className: "mss-actions" },
-      h(
-        ExtLink,
-        {
-          className: "mss-btn mss-btn-primary",
-          href: RELEASES_URL,
-          label: t.downloadSetup,
-        },
-      ),
-      h(
-        ExtLink,
-        {
-          className: "mss-btn",
-          href: ISSUES_URL,
-          label: t.contact,
-        },
-      ),
+      linkButton(RELEASES_URL, t.downloadSetup, true),
+      linkButton(ISSUES_URL, t.contact),
       props.onCopy ? copyDiagnosticButton(props.onCopy) : null,
     ),
   );
@@ -1577,22 +1559,8 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
         { className: "mss-btn mss-btn-primary", onClick: props.onRetry },
         t.retry,
       ),
-      h(
-        ExtLink,
-        {
-          className: "mss-btn",
-          href: RELEASES_URL,
-          label: t.downloadSetup,
-        },
-      ),
-      h(
-        ExtLink,
-        {
-          className: "mss-btn",
-          href: INSTALL_GUIDE_URL,
-          label: t.installGuide,
-        },
-      ),
+      linkButton(RELEASES_URL, t.downloadSetup),
+      linkButton(INSTALL_GUIDE_URL, t.installGuide),
       copyDiagnosticButton(props.onCopy),
     ),
   );
