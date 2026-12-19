@@ -677,7 +677,12 @@ export function App(): ReactElement {
               onCommit: (target: Target, value: string, tag?: string) =>
                 commitManual(target, value, tag),
               onMenu: (x: number, y: number, target: Target | null) =>
-                setMenu({ x, y, target, role: entry.role }),
+                setMenu({
+                  x: Math.max(8, Math.min(x, window.innerWidth - 224)),
+                  y: Math.max(8, Math.min(y, window.innerHeight - 176)),
+                  target,
+                  role: entry.role,
+                }),
               onPin: (target: Target, tag?: string) =>
                 void applyManual(entry.role, target.defaultCapMB, tag),
               onClear: (target: Target, tag?: string) =>
