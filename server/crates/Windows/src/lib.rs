@@ -75,11 +75,12 @@ extern "system" {
 
 /// Detached children must not inherit installer pipes.
 pub fn detach_stdio_from_children() {
+    const STD_INPUT_HANDLE: i32 = -10;
     const STD_OUTPUT_HANDLE: i32 = -11;
     const STD_ERROR_HANDLE: i32 = -12;
     const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
     unsafe {
-        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
             let handle = GetStdHandle(which);
             if !handle.is_null() && handle as isize != -1 {
                 SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);

@@ -301,7 +301,12 @@ fn run_spicetify(
         Err(error) => {
             let _ = append_log_line(
                 &logs.join("setup.log"),
-                &format!("[{}] [SPICETIFY] spicetify {}: {error}", iso_now(), args.join(" ")),
+                &format!(
+                    "[{}] [SPICETIFY] spicetify {} ({} ms): {error}",
+                    iso_now(),
+                    args.join(" "),
+                    started.elapsed().as_millis()
+                ),
             );
             return Err(error);
         }
@@ -441,6 +446,8 @@ fn cleanup_legacy_custom_app(cli: &Path, legacy_listed: bool) {
 }
 
 pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
+    // Children must not inherit the installer's pipes and hold it open.
+    windows::detach_stdio_from_children();
     let (os_name, build) = windows::detect_supported_client_os()?;
     // Reject mismatched-architecture installers.
     let built_arch = match std::env::consts::ARCH {
@@ -731,6 +738,7 @@ pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
 }
 
 pub fn pre_uninstall() -> Result<(), String> {
+    windows::detach_stdio_from_children();
     // Do not make the user close Spotify just to uninstall.
     let base = data_dir()?;
     prepare_upgrade()?;
