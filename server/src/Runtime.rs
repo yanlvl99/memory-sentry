@@ -244,7 +244,6 @@ fn default_settings() -> Settings {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::fs;
 
     use super::*;
@@ -325,72 +324,50 @@ mod tests {
     }
 
     #[test]
-    fn renderer_and_utility_sub_labels_disambiguate_same_role_processes() {
-        let renderer_a = process_row(1, "spotify.exe --type=renderer --renderer-client-id=7");
-        let renderer_b = process_row(2, "spotify.exe --type=renderer --renderer-client-id=3");
-        assert_eq!(renderer_a.sub_label.as_deref(), Some("#7"));
-        assert_eq!(renderer_b.sub_label.as_deref(), Some("#3"));
-        let utility = process_row(3, "spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService");
-        assert_eq!(utility.sub_label.as_deref(), Some("network"));
-        let ext = process_row(4, "spotify.exe --type=renderer --extension-process");
-        assert_eq!(ext.sub_label.as_deref(), Some("ext"));
-        assert_eq!(ext.identity, "Renderer:ext");
-        assert_eq!(process_row(5, "spotify.exe --type=renderer").sub_label, None);
-        assert_eq!(renderer_a.identity, "Renderer:#7");
-        assert_eq!(utility.identity, "Utility:network");
-        let mut audio = scanned(6, Some("spotify.exe --type=renderer --renderer-client-id=7"));
-        audio.role = "Audio".to_string();
-        audio.identity = "Audio".to_string();
-        audio.sub_label = None;
-        assert_eq!((audio.identity.as_str(), audio.sub_label.as_deref()), ("Audio", None));
+    fn classification_table_covers_roles_sub_labels_and_main() {
+        // cmd, is_root, audio, role, sub-label, identity, is_main
+        for (cmd, root, audio, role, sub, identity, main) in [
+            ("spotify.exe", true, false, "Main", None, "Main", true),
+            ("spotify.exe --type=renderer --renderer-client-id=7", false, false, "Renderer", Some("#7"), "Renderer:#7", false),
+            ("spotify.exe --type=renderer --renderer-client-id=3", false, false, "Renderer", Some("#3"), "Renderer:#3", false),
+            ("spotify.exe --type = renderer", false, false, "Renderer", None, "Renderer", false),
+            ("spotify.exe --type=renderer --extension-process", false, false, "Renderer", Some("ext"), "Renderer:ext", false),
+            ("spotify.exe --type=renderer --crashpad-handler", false, false, "Renderer", None, "Renderer", false),
+            ("spotify.exe --type=gpu-process", false, false, "GPU", None, "GPU", false),
+            ("Spotify.exe --type = gpu-process", false, false, "GPU", None, "GPU", false),
+            ("spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService", false, false, "Utility", Some("network"), "Utility:network", false),
+            ("spotify.exe --crashpad-handler", false, false, "Crashpad", None, "Crashpad", true),
+            ("spotify.exe --no-capture-audio", false, false, "Helper", None, "Helper", true),
+            ("spotify.exe --utility-sub-type=audio.mojom.AudioService", false, false, "Audio", None, "Audio", true),
+            ("spotify.exe --type=utility --utility-sub-type=audio", false, false, "Audio", None, "Audio", false),
+            ("spotify.exe --type=renderer", true, true, "Audio", None, "Audio", false),
+            ("", false, false, "Helper", None, "Helper", false),
+        ] {
+            let class = spotify_profile().classify(cmd, root, audio);
+            assert_eq!((class.role, class.sub_label.as_deref(), class.identity.as_str(), class.is_main), (role, sub, identity, main), "{cmd}");
+        }
+        assert_eq!(spotify_profile().exe_name(), "Spotify.exe");
         assert!(scanned(7, None).metrics.is_none());
     }
 
     #[test]
     fn scan_guard_rejects_partial_and_broad_discovery_failures() {
-        assert!(guard_scan(app_snapshot(vec![], 0)).is_ok());
-        assert!(guard_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0)).is_ok());
-        assert!(guard_scan(app_snapshot(vec![scanned(1, Some("spotify.exe"))], 1)).is_err());
-        assert!(guard_scan(app_snapshot(vec![], 2)).is_err());
-        assert!(guard_scan(app_snapshot(vec![scanned(1, None), scanned(2, None)], 0)).is_err());
-        let mut no_audio = app_snapshot(vec![scanned(1, Some("spotify.exe"))], 0);
+        let one = || vec![scanned(1, Some("spotify.exe"))];
+        let mut no_audio = app_snapshot(one(), 0);
         no_audio.audio_available = false;
-        assert!(guard_scan(no_audio).is_err());
-        assert!(guard_scan(app_snapshot(
-            vec![scanned(1, Some("spotify.exe")), scanned(2, None)],
-            0
-        ))
-        .is_ok());
+        for (snapshot, ok) in [
+            (app_snapshot(vec![], 0), true),
+            (app_snapshot(one(), 0), true),
+            (app_snapshot(one(), 1), false),
+            (app_snapshot(vec![], 2), false),
+            (app_snapshot(vec![scanned(1, None), scanned(2, None)], 0), false),
+            (no_audio, false),
+            (app_snapshot(vec![scanned(1, Some("spotify.exe")), scanned(2, None)], 0), true),
+        ] {
+            assert_eq!(guard_scan(snapshot).is_ok(), ok);
+        }
     }
 
-    #[test]
-    fn roles_follow_the_chromium_command_line_tokens() {
-        let role = |cmd: &str, pid: u32, root: Option<u32>, audio: &BTreeSet<u32>| {
-            ProcessRole::from_label(spotify_profile().classify(cmd, Some(pid) == root, audio.contains(&pid)).role).unwrap()
-        };
-        let none = BTreeSet::new();
-        assert_eq!(role("spotify.exe", 1, Some(1), &none), ProcessRole::Main);
-        assert_eq!(role("spotify.exe --type=renderer --renderer-client-id=7", 2, Some(1), &none), ProcessRole::Renderer);
-        assert_eq!(role("spotify.exe --type = renderer", 2, Some(1), &none), ProcessRole::Renderer);
-        assert_eq!(role("spotify.exe --type=gpu-process", 3, Some(1), &none), ProcessRole::Gpu);
-        assert_eq!(role("spotify.exe --type=utility --utility-sub-type=network.mojom.NetworkService", 4, Some(1), &none), ProcessRole::Utility);
-        assert_eq!(
-            role("spotify.exe --type=renderer --crashpad-handler", 5, Some(1), &none),
-            ProcessRole::Renderer,
-            "the renderer type token wins over a stray crashpad substring"
-        );
-        assert_eq!(role("spotify.exe --crashpad-handler", 6, Some(1), &none), ProcessRole::Crashpad);
-        assert_eq!(role("spotify.exe --no-capture-audio", 7, Some(1), &none), ProcessRole::Helper);
-        assert_eq!(role("spotify.exe --utility-sub-type=audio.mojom.AudioService", 8, Some(1), &none), ProcessRole::Audio);
-        assert_eq!(role("spotify.exe --type=utility --utility-sub-type=audio", 8, Some(1), &none), ProcessRole::Audio);
-        let audio = BTreeSet::from([9]);
-        assert_eq!(role("spotify.exe --type=renderer", 9, Some(9), &audio), ProcessRole::Audio);
-        assert!(!spotify_profile().classify("spotify.exe --type=renderer", false, false).is_main);
-        assert!(!spotify_profile().classify("Spotify.exe --type = gpu-process", false, false).is_main);
-        assert!(spotify_profile().classify("spotify.exe", true, false).is_main);
-        assert!(!spotify_profile().classify("", false, false).is_main);
-        assert_eq!(spotify_profile().exe_name(), "Spotify.exe");
-    }
 
     #[test]
     fn manual_caps_are_per_role_and_identity_pins_are_dropped() {
@@ -440,37 +417,25 @@ mod tests {
 
     #[test]
     fn episode_config_honors_asymmetric_triggers_delay_and_disabled() {
-        let mut settings = test_settings();
-        settings.optimize_when_background = false;
-        settings.optimize_when_hidden = false;
-        settings.hidden_delay_seconds = 5.0;
-        let config = episode_config(&settings);
-        assert!(config.triggered(episode::WindowState::Minimized));
-        assert!(!config.triggered(episode::WindowState::VisibleBackground));
-        assert!(!config.triggered(episode::WindowState::Tray));
-        assert_eq!(config.background_delay_ms, 5_000);
-        settings.enabled = false;
-        assert!(!episode_config(&settings).triggered(episode::WindowState::Minimized));
-        let mut settings = test_settings();
-        settings.optimize_when_background = false;
-        let config = episode_config(&settings);
-        assert!(config.triggered(episode::WindowState::Minimized));
-        assert!(!config.triggered(episode::WindowState::VisibleBackground));
-        assert!(config.triggered(episode::WindowState::Tray));
-        let mut settings = test_settings();
-        settings.optimize_when_hidden = false;
-        let config = episode_config(&settings);
-        assert!(config.triggered(episode::WindowState::Minimized));
-        assert!(config.triggered(episode::WindowState::VisibleBackground));
-        assert!(!config.triggered(episode::WindowState::Tray));
-        let mut settings = test_settings();
-        settings.optimize_when_background = false;
-        settings.optimize_when_minimized = false;
-        settings.optimize_when_hidden = false;
-        let config = episode_config(&settings);
-        assert!(config.triggered(episode::WindowState::Minimized));
-        assert!(config.triggered(episode::WindowState::VisibleBackground));
-        assert!(config.triggered(episode::WindowState::Tray));
+        use episode::WindowState::{Minimized, Tray, VisibleBackground};
+        // background, minimized, hidden, enabled -> triggered (visible, minimized, tray)
+        for (bg, min, hid, enabled, expected) in [
+            (false, true, false, true, (false, true, false)),
+            (false, true, true, true, (false, true, true)),
+            (true, true, false, true, (true, true, false)),
+            (false, false, false, true, (true, true, true)),
+            (true, true, true, false, (false, false, false)),
+        ] {
+            let mut settings = test_settings();
+            settings.optimize_when_background = bg;
+            settings.optimize_when_minimized = min;
+            settings.optimize_when_hidden = hid;
+            settings.enabled = enabled;
+            settings.hidden_delay_seconds = 5.0;
+            let config = episode_config(&settings);
+            assert_eq!((config.triggered(VisibleBackground), config.triggered(Minimized), config.triggered(Tray)), expected);
+            assert_eq!(config.background_delay_ms, 5_000);
+        }
     }
 
     #[test]
@@ -493,47 +458,34 @@ mod tests {
 
     #[test]
     fn retry_decision_guards_stale_trigger_and_desired_value() {
+        use episode::Action::{Cap, Release, ReleaseAll, Trim, TrimAndCap};
+        use RetryDecision::{Drop, Execute, Keep};
         let id = episode::ProcessId { pid: 7, creation_time: 100 };
-        let release = episode::Action::Release { id };
-        assert_eq!(retry_decision(release, true, false, false, None), RetryDecision::Execute(release));
-        assert_eq!(retry_decision(release, true, true, true, Some(16)), RetryDecision::Drop);
-        assert_eq!(
-            retry_decision(episode::Action::ReleaseAll, false, false, false, None),
-            RetryDecision::Execute(episode::Action::ReleaseAll)
-        );
-        assert_eq!(
-            retry_decision(episode::Action::ReleaseAll, true, true, false, None),
-            RetryDecision::Execute(episode::Action::ReleaseAll)
-        );
-        assert_eq!(
-            retry_decision(episode::Action::ReleaseAll, true, true, false, None),
-            RetryDecision::Execute(episode::Action::ReleaseAll)
-        );
-        let trim = episode::Action::Trim { id };
-        assert_eq!(retry_decision(trim, true, false, true, None), RetryDecision::Keep);
-        assert_eq!(retry_decision(trim, false, true, true, None), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim, false, false, true, None), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim, true, true, false, None), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim, true, true, true, None), RetryDecision::Execute(trim));
-        assert_eq!(retry_decision(trim, true, true, true, Some(16)), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim, true, false, true, Some(16)), RetryDecision::Drop);
-        let trim_and_cap = episode::Action::TrimAndCap { id, cap_mb: 16 };
-        assert_eq!(
-            retry_decision(trim_and_cap, true, true, true, Some(16)),
-            RetryDecision::Execute(episode::Action::Cap { id, cap_mb: 16 })
-        );
-        assert_eq!(retry_decision(trim_and_cap, true, true, true, Some(8)), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim_and_cap, true, true, true, None), RetryDecision::Drop);
-        assert_eq!(retry_decision(trim_and_cap, true, false, true, Some(16)), RetryDecision::Keep);
-        assert_eq!(retry_decision(trim_and_cap, false, false, true, Some(16)), RetryDecision::Drop);
-        let cap = episode::Action::Cap { id, cap_mb: 16 };
-        assert_eq!(
-            retry_decision(cap, true, true, true, Some(16)),
-            RetryDecision::Execute(cap)
-        );
-        assert_eq!(retry_decision(cap, true, false, true, Some(16)), RetryDecision::Keep);
-        assert_eq!(retry_decision(cap, true, true, false, Some(16)), RetryDecision::Drop);
-        assert_eq!(retry_decision(cap, false, false, true, Some(16)), RetryDecision::Drop);
+        // action, triggered, fresh, still_target, desired -> decision
+        for (action, triggered, fresh, target, desired, expected) in [
+            (Release { id }, true, false, false, None, Execute(Release { id })),
+            (Release { id }, true, true, true, Some(16), Drop),
+            (ReleaseAll, false, false, false, None, Execute(ReleaseAll)),
+            (ReleaseAll, true, true, false, None, Execute(ReleaseAll)),
+            (Trim { id }, true, false, true, None, Keep),
+            (Trim { id }, false, true, true, None, Drop),
+            (Trim { id }, false, false, true, None, Drop),
+            (Trim { id }, true, true, false, None, Drop),
+            (Trim { id }, true, true, true, None, Execute(Trim { id })),
+            (Trim { id }, true, true, true, Some(16), Drop),
+            (Trim { id }, true, false, true, Some(16), Drop),
+            (TrimAndCap { id, cap_mb: 16 }, true, true, true, Some(16), Execute(Cap { id, cap_mb: 16 })),
+            (TrimAndCap { id, cap_mb: 16 }, true, true, true, Some(8), Drop),
+            (TrimAndCap { id, cap_mb: 16 }, true, true, true, None, Drop),
+            (TrimAndCap { id, cap_mb: 16 }, true, false, true, Some(16), Keep),
+            (TrimAndCap { id, cap_mb: 16 }, false, false, true, Some(16), Drop),
+            (Cap { id, cap_mb: 16 }, true, true, true, Some(16), Execute(Cap { id, cap_mb: 16 })),
+            (Cap { id, cap_mb: 16 }, true, false, true, Some(16), Keep),
+            (Cap { id, cap_mb: 16 }, true, true, false, Some(16), Drop),
+            (Cap { id, cap_mb: 16 }, false, false, true, Some(16), Drop),
+        ] {
+            assert_eq!(retry_decision(action, triggered, fresh, target, desired), expected, "{action:?}");
+        }
     }
 
     #[test]
@@ -1187,13 +1139,17 @@ accept_snapshot(&mut state, Vec::new(), now);
             available_mb,
             load_percent,
         };
-        assert_eq!(pressure_from_system_memory(memory(100, 50, 90)), MemoryPressure::Low);
-        assert_eq!(pressure_from_system_memory(memory(100, 50, 89)), MemoryPressure::High);
-        assert_eq!(pressure_from_system_memory(memory(100, 10, 0)), MemoryPressure::Low);
-        assert_eq!(pressure_from_system_memory(memory(100, 11, 0)), MemoryPressure::Normal);
-        assert_eq!(pressure_from_system_memory(memory(100, 39, 0)), MemoryPressure::Normal);
-        assert_eq!(pressure_from_system_memory(memory(100, 40, 0)), MemoryPressure::High);
-        assert_eq!(pressure_from_system_memory(memory(0, 0, 0)), MemoryPressure::High);
+        for (total, available, load, expected) in [
+            (100, 50, 90, MemoryPressure::Low),
+            (100, 50, 89, MemoryPressure::High),
+            (100, 10, 0, MemoryPressure::Low),
+            (100, 11, 0, MemoryPressure::Normal),
+            (100, 39, 0, MemoryPressure::Normal),
+            (100, 40, 0, MemoryPressure::High),
+            (0, 0, 0, MemoryPressure::High),
+        ] {
+            assert_eq!(pressure_from_system_memory(memory(total, available, load)), expected);
+        }
 
         let base = std::env::temp_dir().join(format!("mss-pressure-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
