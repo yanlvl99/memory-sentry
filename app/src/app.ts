@@ -17,7 +17,7 @@ import {
 } from "./api";
 import { ApiError, effectiveCapMB, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, roleLabel, t, windowLabel } from "./i18n";
-import { Fragment, h, useEffect, useRef, useState, type ReactElement } from "./react";
+import { Fragment, h, useEffect, useRef, useState, type ReactElement, type ReactNode } from "./react";
 import { fetchLatestUpdate, type UpdateInfo } from "./update";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
@@ -58,6 +58,80 @@ function roleState(processes: Target[]): { text: string; tone: string } {
 }
 function extLabel(label: string): string {
   return `${label} (${t.opensNewTab})`;
+}
+
+/** External link: new tab, labelled as such for assistive tech. */
+function ExtLink(props: {
+  href: string;
+  className: string;
+  label: string;
+  title?: string;
+  children?: ReactNode;
+}): ReactElement {
+  return h(
+    "a",
+    {
+      className: props.className,
+      href: props.href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      title: props.title,
+      "aria-label": extLabel(props.label),
+    },
+    props.children,
+  );
+}
+
+function banner(text: string, tone: "" | "warn" | "error" = "", role?: string): ReactElement {
+  return h(
+    "div",
+    {
+      className: `mss-banner${tone ? ` mss-banner-${tone}` : ""}`,
+      role: role ?? (tone === "error" ? "alert" : "status"),
+    },
+    text,
+  );
+}
+
+/** Menu position clamped inside the viewport (menus are 264 px wide). */
+function clampMenu(x: number, y: number, height: number): { x: number; y: number } {
+  return {
+    x: Math.max(8, Math.min(x, innerWidth - 280)),
+    y: Math.max(8, Math.min(y, innerHeight - height)),
+  };
+}
+
+function MenuShell(props: {
+  className: string;
+  role: string;
+  label: string;
+  x: number;
+  y: number;
+  onClose: () => void;
+  children?: ReactNode;
+}): ReactElement {
+  return h(
+    "div",
+    {
+      className: "mss-menu-backdrop",
+      onClick: props.onClose,
+      onContextMenu: (event: { preventDefault: () => void }) => {
+        event.preventDefault();
+        props.onClose();
+      },
+    },
+    h(
+      "div",
+      {
+        className: props.className,
+        role: props.role,
+        "aria-label": props.label,
+        style: { left: `${props.x}px`, top: `${props.y}px` },
+        onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
+      },
+      props.children,
+    ),
+  );
 }
 function countValue(count: number): string {
   return fmt(count === 1 ? t.second : t.seconds, { value: count.toLocaleString(locale) });
@@ -164,9 +238,6 @@ export function App(): ReactElement {
   const menuTrigger = useRef<Element | null>(null);
   const closeMenu = (): void => {
     setMenu(null);
-    (menuTrigger.current as HTMLElement | null)?.focus?.();
-  };
-  const closeLimitMenu = (): void => {
     setLimitMenu(null);
     (menuTrigger.current as HTMLElement | null)?.focus?.();
   };
@@ -189,7 +260,7 @@ export function App(): ReactElement {
     if (!limitMenu) return;
     if(!limitMenu.custom)document.querySelector<HTMLElement>(".mss-menu-choice")?.focus();
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") closeLimitMenu();
+      if (event.key === "Escape") closeMenu();
       if (event.key === "Tab") {
         const items = [...document.querySelectorAll<HTMLElement>(".mss-limit-menu button,.mss-limit-menu input")];
         const at = items.indexOf(document.activeElement as HTMLElement);
@@ -463,17 +534,8 @@ export function App(): ReactElement {
     updateAvailable: visibleUpdate !== null || effectiveScreen === "update",
     onScreen: setScreen,
   });
-  const noticeBanner = notice
-    ? h(
-        "div",
-        {
-          className: `mss-banner${notice.error ? " mss-banner-error" : ""}`,
-          role: notice.error ? "alert" : "status",
-        },
-        notice.text,
-      )
-    : null;
-  const panel = (content: ReactElement): ReactElement =>
+  const noticeBanner = notice ? banner(notice.text, notice.error ? "error" : "") : null;
+  const panel = (...content: ReactNode[]): ReactElement =>
     h(
       "div",
       {
@@ -481,48 +543,34 @@ export function App(): ReactElement {
         id: `mss-panel-${effectiveScreen}`,
         "aria-labelledby": `mss-tab-${effectiveScreen}`,
       },
-      content,
+      ...content,
     );
+  const shell = (content: ReactElement): ReactElement =>
+    h("main", { className: "mss-page" }, header, noticeBanner, panel(content));
 
   if (connection === "incompatible" && !status) {
-    return h(
-      "main",
-      { className: "mss-page" },
-      header,
-      noticeBanner,
-      panel(h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail, onCopy: copyDiag })),
+    return shell(
+      h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail, onCopy: copyDiag }),
     );
   }
   if (connection === "missing") {
-    return h(
-      "main",
-      { className: "mss-page" },
-      header,
-      noticeBanner,
-      panel(
-        h(OfflinePanel, {
+    return shell(
+      h(OfflinePanel, {
         onCopy: copyDiag,
         onRetry: () => {
-            setConnection("loading");
+          setConnection("loading");
           setReloadNonce((n) => n + 1);
-          },
-        }),
-      ),
+        },
+      }),
     );
   }
   if (!status || !config) {
-    return h(
-      "main",
-      { className: "mss-page" },
-      header,
-      noticeBanner,
-      panel(
-        h(
-          "section",
-          { className: "mss-loading", role: "status" },
-          h("span", { className: "mss-spinner", "aria-hidden": "true" }),
-          t.loading,
-        ),
+    return shell(
+      h(
+        "section",
+        { className: "mss-loading", role: "status" },
+        h("span", { className: "mss-spinner", "aria-hidden": "true" }),
+        t.loading,
       ),
     );
   }
@@ -547,12 +595,7 @@ export function App(): ReactElement {
     onToggle: () => setExpandedRole(entry.role),
     onMenu: (x: number, y: number, target: Target | null) => {
       menuTrigger.current = document.activeElement;
-      setMenu({
-        x: Math.max(8, Math.min(x, innerWidth - 280)),
-        y: Math.max(8, Math.min(y, innerHeight - 176)),
-        target,
-        role: entry.role,
-      });
+      setMenu({ ...clampMenu(x, y, 176), target, role: entry.role });
     },
   });
 
@@ -561,22 +604,10 @@ export function App(): ReactElement {
     { className: "mss-page" },
     header,
     noticeBanner,
-    status.lastError
-      ? h(
-          "div",
-          { className: "mss-banner mss-banner-error", role: "alert" },
-          localizeEvent(status.lastError),
-        )
-      : null,
-    connection === "lost"
-      ? h("div", { className: "mss-banner mss-banner-warn", role: "status" }, t.connectionLost)
-      : null,
+    status.lastError ? banner(localizeEvent(status.lastError), "error") : null,
+    connection === "lost" ? banner(t.connectionLost, "warn") : null,
     connection === "incompatible"
-      ? h(
-          "div",
-          { className: "mss-banner mss-banner-warn", role: "alert" },
-          `${t.incompatibleTitle}. ${t.incompatibleBody}`,
-        )
+      ? banner(`${t.incompatibleTitle}. ${t.incompatibleBody}`, "warn", "alert")
       : null,
     effectiveScreen === "update" && update
       ? panel(
@@ -594,9 +625,6 @@ export function App(): ReactElement {
       : null,
     effectiveScreen === "overview"
       ? panel(
-          h(
-            Fragment,
-          null,
     detailEntry
       ? h(RoleDetail, {
           ...roleProps(detailEntry),
@@ -612,8 +640,7 @@ export function App(): ReactElement {
             setManualInputs((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: String(pinned ?? inherited) }));
             setManualInvalid((prev) => ({ ...prev, [scopeKey(detailEntry.role, tag)]: false }));
             setLimitMenu({
-              x: Math.max(8, Math.min(x, innerWidth - 280)),
-              y: Math.max(8, Math.min(y, innerHeight - 248)),
+              ...clampMenu(x, y, 248),
               role: detailEntry.role,
               tag,
               pid: target.pid,
@@ -652,12 +679,9 @@ export function App(): ReactElement {
       }),
     ) : null,
     !detailEntry && !config.enabled
-      ? h(
-          "div",
-          { className: "mss-banner mss-banner-warn", role: "status" },
-          cappedCount
-            ? fmt(t.disabledRestoring, { count: cappedCount })
-            : t.disabledNote,
+      ? banner(
+          cappedCount ? fmt(t.disabledRestoring, { count: cappedCount }) : t.disabledNote,
+          "warn",
         )
       : null,
     !detailEntry && targets.length && totalMB > 0
@@ -714,24 +738,11 @@ export function App(): ReactElement {
           ),
           roles.map((entry) => h(RoleRow, { key: entry.role, ...roleProps(entry) })),
         ),
-    message
-      ? h(
-          "div",
-          {
-            className: `mss-banner${message.error ? " mss-banner-error" : ""}`,
-            role: message.error ? "alert" : "status",
-          },
-          message.text,
-        )
-      : null,
-            ),
+    message ? banner(message.text, message.error ? "error" : "") : null,
           )
       : null,
     effectiveScreen === "settings"
       ? panel(
-          h(
-            Fragment,
-          null,
     h(Settings, {
       config,
       saving,
@@ -740,9 +751,7 @@ export function App(): ReactElement {
       onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) =>
         void persist({ ...config, [key]: value }),
     }),
-    settingsError
-      ? h("div", { className: "mss-banner mss-banner-error", role: "alert" }, settingsError)
-      : null,
+    settingsError ? banner(settingsError, "error") : null,
           h(
       "details",
       { className: "mss-fineprint" },
@@ -764,17 +773,12 @@ export function App(): ReactElement {
         store("mss.updateCheck", next ? "1" : "0");
       },
     }),
-            ),
           )
       : null,
     effectiveScreen === "diagnostics"
       ? panel(
-          h(
-            Fragment,
-          null,
           h(Diagnostics, { status, debug, onDebug: applyDebug, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
-            ),
-          )
+        )
       : null,
     limitMenu
       ? (() => {
@@ -793,27 +797,18 @@ export function App(): ReactElement {
               setManualInvalid((prev) => ({ ...prev, [key]: true }));
               return;
             }
-            if (commitManual(target, value, tag)) closeLimitMenu();
+            if (commitManual(target, value, tag)) closeMenu();
           };
           return h(
-            "div",
+            MenuShell,
             {
-              className: "mss-menu-backdrop",
-              onClick: closeLimitMenu,
-              onContextMenu: (event: { preventDefault: () => void }) => {
-                event.preventDefault();
-                closeLimitMenu();
-              },
+              className: "mss-menu mss-limit-menu",
+              role: "dialog",
+              label: fmt(t.limitFor, { scope }),
+              x: limitMenu.x,
+              y: limitMenu.y,
+              onClose: closeMenu,
             },
-            h(
-              "div",
-              {
-                className: "mss-menu mss-limit-menu",
-                role: "dialog",
-                "aria-label": fmt(t.limitFor, { scope }),
-                style: { left: `${limitMenu.x}px`, top: `${limitMenu.y}px` },
-                onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
-              },
               h("div", { className: "mss-menu-head" }, fmt(t.limitFor, { scope })),
               h("div", { role: "radiogroup" },
               h(
@@ -824,7 +819,7 @@ export function App(): ReactElement {
                   role: "radio", "aria-checked": pinned === null,
                   onClick: () => {
                     if (pinned !== null) void clearManual(limitMenu.role, tag);
-                    closeLimitMenu();
+                    closeMenu();
                   },
                 },
                 h("span", { className: "mss-menu-check" }, pinned === null ? h(Icon, { name: "check" }) : null),
@@ -890,30 +885,20 @@ export function App(): ReactElement {
                     ),
                   )
                 : null,
-            ),
           );
         })()
       : null,
     menu
       ? h(
-          "div",
+          MenuShell,
           {
-            className: "mss-menu-backdrop",
-            onClick: closeMenu,
-            onContextMenu: (event: { preventDefault: () => void }) => {
-              event.preventDefault();
-              closeMenu();
-            },
+            className: "mss-menu",
+            role: "menu",
+            label: t.processActions,
+            x: menu.x,
+            y: menu.y,
+            onClose: closeMenu,
           },
-          h(
-            "div",
-            {
-              className: "mss-menu",
-              "aria-label": t.processActions,
-              role: "menu",
-              style: { left: `${menu.x}px`, top: `${menu.y}px` },
-              onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
-            },
             h("div", { className: "mss-menu-head" },
               menu.target?.subLabel ?? roleLabel(menu.role)),
             menu.target
@@ -927,7 +912,6 @@ export function App(): ReactElement {
               ? h("button", { type: "button", role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
               : null,
-          ),
         )
       : null,
     warning
@@ -1173,14 +1157,12 @@ function Header(props: {
             )
           : null,
         h(
-          "a",
+          ExtLink,
           {
             className: "mss-icon-btn",
             href: ISSUES_URL,
-            target: "_blank",
-            rel: "noopener noreferrer",
             title: `${t.contact} · ${t.issues}`,
-            "aria-label": extLabel(`${t.contact}: ${t.issues}`),
+            label: `${t.contact}: ${t.issues}`,
           },
           h(GitHubIcon, null),
         ),
@@ -1241,24 +1223,20 @@ function UpdateScreen(props: {
       "div",
       { className: "mss-actions" },
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn mss-btn-primary",
           href: update.downloadUrl,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(fmt(t.downloadUpdate, { arch: update.architecture })),
+          label: fmt(t.downloadUpdate, { arch: update.architecture }),
         },
         h(Icon, { name: "download" }), fmt(t.downloadUpdate, { arch: update.architecture }),
       ),
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn",
           href: update.url,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(t.viewRelease),
+          label: t.viewRelease,
         },
         h(Icon, { name: "link-external" }),
         t.viewRelease,
@@ -1336,13 +1314,11 @@ function About(props: {
       row(
         t.github,
         h(
-          "a",
+          ExtLink,
           {
             className: "mss-about-link",
             href: "https://github.com/yanlvl99/memory-sentry",
-            target: "_blank",
-            rel: "noopener noreferrer",
-            "aria-label": extLabel(t.github),
+            label: t.github,
           },
           h(Icon, { name: "link-external" }),
           "yanlvl99/memory-sentry",
@@ -1355,13 +1331,11 @@ function About(props: {
           { className: "mss-sup" },
           h(CopyDiagnosticButton, { onCopy: props.onCopy }),
           h(
-            "a",
+            ExtLink,
             {
               className: "mss-about-link",
               href: ISSUES_URL,
-              target: "_blank",
-              rel: "noopener noreferrer",
-              "aria-label": extLabel(`${t.contact}: ${t.issues}`),
+              label: `${t.contact}: ${t.issues}`,
             },
             h(Icon, { name: "link-external" }),
             t.issues,
@@ -1369,7 +1343,7 @@ function About(props: {
         ),
       ),
     ),
-    props.message ? h("div", { className: "mss-banner", role: "status" }, props.message) : null,
+    props.message ? banner(props.message) : null,
   );
 }
 
@@ -1393,24 +1367,20 @@ function NoticePanel(props: { title: string; body: string; detail: string; onCop
       "div",
       { className: "mss-actions" },
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn mss-btn-primary",
           href: RELEASES_URL,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(t.downloadSetup),
+          label: t.downloadSetup,
         },
         t.downloadSetup,
       ),
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn",
           href: ISSUES_URL,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(t.contact),
+          label: t.contact,
         },
         t.contact,
       ),
@@ -1442,24 +1412,20 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
         t.retry,
       ),
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn",
           href: RELEASES_URL,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(t.downloadSetup),
+          label: t.downloadSetup,
         },
         t.downloadSetup,
       ),
       h(
-        "a",
+        ExtLink,
         {
           className: "mss-btn",
           href: INSTALL_GUIDE_URL,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          "aria-label": extLabel(t.installGuide),
+          label: t.installGuide,
         },
         t.installGuide,
       ),
