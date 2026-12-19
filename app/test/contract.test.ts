@@ -212,6 +212,29 @@ test("cached updates are revalidated before use", () => {
   assert.equal(validCachedUpdate({ ...good, url: "https://evil.example/x" }, "0.9.0"), null);
   assert.equal(validCachedUpdate(good, "1.0.0"), null);
   assert.equal(validCachedUpdate({ ...good, notes: [42] }, "0.9.0"), null);
+  assert.equal(validCachedUpdate({ ...good, architecture: "unknown" }, "0.9.0"), null);
+  assert.equal(validCachedUpdate({ ...good, url: `${REPO}/../../evil` }, "0.9.0"), null);
+  assert.equal(
+    validCachedUpdate({ ...good, downloadUrl: `${REPO}/%2e%2e/%2e%2e/evil-x64.msi` }, "0.9.0"),
+    null,
+  );
+});
+
+test("update URLs cannot traverse out of the repository", () => {
+  for (const escape of ["../../evil", "%2e%2e/%2e%2e/evil"]) {
+    assert.equal(
+      decodeRelease({ tag_name: "v1.0.0", html_url: `${REPO}/${escape}` }, "0.9.0", "x64"),
+      null,
+    );
+    const update = decodeRelease(
+      release("v1.0.0", [], {
+        assets: [{ browser_download_url: `${REPO}/${escape}-x64.msi` }],
+      }),
+      "0.9.0",
+      "x64",
+    );
+    assert.equal(update?.downloadUrl, update?.url);
+  }
 });
 
 test("prerelease installs see prereleases, stable installs do not", () => {

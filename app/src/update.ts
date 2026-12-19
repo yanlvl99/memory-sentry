@@ -11,7 +11,6 @@ export interface UpdateInfo {
 
 const RELEASES = `https://api.github.com/repos/${REPO_URL.split("github.com/")[1]}/releases`;
 const LATEST_RELEASE = `${RELEASES}/latest`;
-const REPO_PREFIX = `${REPO_URL}/`;
 
 interface Version {
   core: [number, number, number];
@@ -61,6 +60,19 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+// Parsed, not prefix-matched: ../../ and %2e%2e normalize out of the repo path.
+function repoUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    const repo = new URL(REPO_URL);
+    return url.origin === repo.origin && url.pathname.startsWith(`${repo.pathname}/`)
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function noteLines(body: string): string[] {
   return body
     .split(/\r?\n/)
@@ -89,19 +101,18 @@ export function decodeRelease(
   const release = record(payload);
   if (!release || release["draft"] === true) return null;
   const version = text(release["tag_name"]).replace(/^v/, "");
-  const url = text(release["html_url"]);
-  if (!version || !url.startsWith(REPO_PREFIX)) return null;
+  const url = repoUrl(text(release["html_url"]));
+  if (!version || !url) return null;
   if (!isNewerVersion(version, currentVersion)) return null;
   const assets = Array.isArray(release["assets"]) ? release["assets"] : [];
   // Matching architecture only; otherwise fall back to the release page.
   const msi = assets
     .map(record)
     .filter((asset): asset is Record<string, unknown> => asset !== null)
-    .map((asset) => text(asset["browser_download_url"]))
+    .map((asset) => repoUrl(text(asset["browser_download_url"])))
     .find(
-      (href) =>
-        href.startsWith(REPO_PREFIX) &&
-        href.toLowerCase().endsWith(`-${architecture.toLowerCase()}.msi`),
+      (href): href is string =>
+        href !== null && href.toLowerCase().endsWith(`-${architecture.toLowerCase()}.msi`),
     );
   return {
     version,
@@ -136,11 +147,12 @@ export function validCachedUpdate(value: unknown, currentVersion: string): Updat
   const update = record(value);
   if (!update) return null;
   const version = text(update["version"]);
-  const url = text(update["url"]);
-  const downloadUrl = text(update["downloadUrl"]);
+  const url = repoUrl(text(update["url"]));
+  const downloadUrl = repoUrl(text(update["downloadUrl"]));
   const architecture = text(update["architecture"]);
-  if (!version || !architecture || !isNewerVersion(version, currentVersion)) return null;
-  if (!url.startsWith(REPO_PREFIX) || !downloadUrl.startsWith(REPO_PREFIX)) return null;
+  if (!version || !isNewerVersion(version, currentVersion)) return null;
+  if (architecture !== "x64" && architecture !== "arm64") return null;
+  if (!url || !downloadUrl) return null;
   if (!Array.isArray(update["notes"]) || !update["notes"].every((n) => typeof n === "string"))
     return null;
   return {
