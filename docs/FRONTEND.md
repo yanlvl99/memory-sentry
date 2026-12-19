@@ -35,9 +35,16 @@ triggers, delay/refresh, limits and risks, About and update check) and Diagnosti
 process table, activity). Spotify's sidebar already names the app, so the page has no title or version
 of its own; the header has the tabs and a GitHub link to the repository home page. It shows a compact
 Disabled pill while Memory Sentry is off (clicking it turns Memory Sentry back on), and connection
-state only when the server cannot be reached. Action feedback (activated, trim, copy, limits) uses
-Spotify's own notification through Spicetify; turning Memory Sentry off shows no notification because
-the Disabled pill is the persistent indicator. Product name, mark and installed version appear once, in Settings > About.
+state only when the server cannot be reached. Feedback uses one surface per event. Work in flight (saving, activating, deactivating, trim and
+limit actions) shows a spinner pill in the header; a settings save then reads "Saved." in the same
+pill for 1.2 s instead of stacking host notifications. Completed actions with no visible trace
+(activated, deactivated, trim, limits, copy, a manual update check and reconnection after a lost
+connection) use Spotify's own notification through Spicetify, 4 s for success and 8 s for errors;
+if the host has no notification function, the same text falls back to the banner. A failed save or
+action is a banner above every screen until the next attempt, validation stays inline in its menu,
+and state that stays true (Disabled, connection lost, version mismatch, server error, update
+available) is a pill, banner, panel or tab, never a toast. An automatic update check only adds the
+Update tab. Product name, mark and installed version appear once, in Settings > About.
 Copy diagnostics sits in Diagnostics, in Settings > About next to Report a problem, and on the
 offline/mismatch panels. There is no footer.
 
@@ -136,6 +143,9 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
 ## Sources
 
 - Spicetify Custom Apps <https://spicetify.app/docs/development/spicetify-creator/create-custom-apps>;
+  showNotification <https://spicetify.app/docs/development/api-wrapper/functions/show-notification>;
+  Material 3 snackbar <https://m3.material.io/components/snackbar/guidelines> (one at a time,
+  low priority, inline feedback alongside auto-dismiss)
   Marketplace tabs inline after Spotify removed the topbar wrapper
   <https://github.com/spicetify/marketplace/pull/1250>
 - WCAG 2.2 <https://www.w3.org/TR/WCAG22/>; non-text contrast
