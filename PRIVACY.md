@@ -22,4 +22,4 @@ The current server is written in Rust and builds on the MemLeash library, pinned
 
 ## User control
 
-Optimization can be switched off by selecting **Disabled** in the dashboard. When disabled or when Spotify becomes visible, the server releases the caps it applied, returning processes to the Windows default limits. The package includes an uninstaller and recovery procedure. A forced process termination or system crash can interrupt cleanup, so applied caps are recorded before they take effect and recovery is attempted on the next launch.
+Optimization can be switched off by selecting **Disabled** in the dashboard; see the [episode policy](docs/SERVER.md#current-behavior). The package includes an uninstaller and recovery procedure. A forced process termination or system crash can interrupt cleanup, so applied caps are recorded before they take effect and recovery is attempted on the next launch.

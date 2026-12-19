@@ -18,9 +18,7 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Verify setup rejects unsupported OS editions before modifying files.
 - [ ] Confirm setup is per-user, does not ask for admin and does not alter antivirus/SmartScreen/firewall settings.
 - [ ] Confirm the recovery record is durably saved before each initial cap.
-- [ ] Confirm one trim per background episode per process, caps only under memory pressure at the role floor, and no action on a process with an active audio session.
-- [ ] Confirm the selected triggers and background delay gate every episode action, and that foreground, unknown state and Disabled release everything.
-- [ ] Confirm limits are restored on foreground return, switching to Disabled, shutdown, restart recovery and uninstall; pending restores remain recorded and are retried.
+- [ ] Confirm the [episode policy](SERVER.md#current-behavior) end to end, including restore on shutdown, restart recovery and uninstall; pending restores remain recorded and are retried.
 - [ ] Confirm an unresponsive recovery path leaves backups and blocks file removal.
 - [ ] Test legacy Node migration with and without Node.js 22+ and with successful and failed recovery.
 - [ ] Run at least five restore-to-interaction samples on representative low-, mid-, and higher-spec supported PCs; compare medians and record playback continuity, working-set reduction while minimized, UI reload/state retention, any temporary black screen on restore, and time until keyboard/mouse input is accepted.

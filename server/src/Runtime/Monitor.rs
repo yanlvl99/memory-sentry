@@ -109,7 +109,6 @@ let result = result.map(|processes| (processes, now_ms()));
         if tx.send(result).is_err() {
             break;
         }
-        // Watched: refresh sooner.
         let watched = snapshot_shared
             .lock()
             .map(|s| now_ms().saturating_sub(s.last_status_request_ms) < WATCH_STALE_MS)
@@ -538,7 +537,6 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     config
 }
 
-/// Policy order is the execution order.
 pub(crate) fn execute_action(
     state: &mut AppState,
     action: episode::Action,
@@ -562,7 +560,6 @@ pub(crate) fn execute_action(
             );
             Ok(())
         }
-        // Cap never re-trims.
         episode::Action::TrimAndCap { id, cap_mb } => {
             apply_episode_cap(state, id, role_of(id), cap_mb, true)
         }
@@ -744,7 +741,6 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             queue_retry(state, action, now);
         }
     };
-    // Pass actions before retries.
     for action in actions {
         run(state, action);
     }

@@ -6,8 +6,8 @@ open issues, in-progress checklists, or benchmark readings belong elsewhere.
 
 ## What Memory Sentry is
 
-An open-source utility that reduces Spotify Desktop's resident RAM while it runs in the background,
-by trimming Spotify's processes once per background episode and capping them at role floors under memory pressure. It manages the **resident
+An open-source utility that reduces Spotify Desktop's resident RAM while it runs in the background;
+the episode policy lives in `docs/SERVER.md` and is not repeated elsewhere. It manages the **resident
 working set** only; it does not decommit memory or reduce committed memory. The project is
 experimental.
 

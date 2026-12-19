@@ -329,7 +329,6 @@ fn manual_cap_role(state: &AppState, body: &str, action: &str) -> Result<Process
             "Enable Memory Sentry before {action} a manual role limit."
         ));
     }
-    // Manual limits are per role.
     parse_json_string(body, "role")
         .or_else(|| parse_json_string(body, "identity"))
         .and_then(|value| ProcessRole::from_label(&value))
@@ -352,7 +351,6 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
         rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Pass caps only under a trigger.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -367,7 +365,6 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
         rollback(&mut state.settings.manual_role_caps, role, previous);
         return Err(error);
     }
-    // Pass acts only under a trigger.
     maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
@@ -377,7 +374,6 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
     }
-    // Dead keys are ignored.
     if let Some(value) = parse_json_bool(body, "optimizeWhenBackground") {
         next.optimize_when_background = value;
     }
@@ -581,7 +577,6 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/api/status") => {
-            // Open dashboard boosts sampling.
             state.last_status_request_ms = now_ms();
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));

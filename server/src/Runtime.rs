@@ -1150,7 +1150,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         monitor_pass(&mut state, now + 2_000);
         assert_eq!(state.telemetry.sample_interval_ms, Some(2_000));
         assert!(state.telemetry.page_fault_delta.is_some());
-        // Inspect failure clears metrics and derived rates.
         let mut dead = scanned(u32::MAX - 3, Some("spotify.exe"));
         dead.info.id.creation_time = 5;
         dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });

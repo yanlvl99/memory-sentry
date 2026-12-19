@@ -45,7 +45,7 @@ Memory Sentry is designed to substantially reduce Spotify's resident working set
 
 On very low-end PCs, the window can briefly appear black while Spotify's interface becomes visible again. **That alone does not prove a reload or loss of state.** Check whether the previous page and UI state return as they were. Input may also take a few seconds to respond after the window is restored. A persistent black screen, lost state, crash, interrupted playback, or unusably long delay is not something to dismiss as normal.
 
-The dashboard's **Limit restoration duration** measures the server's limit-restoration operation, not the time until Spotify accepts the first input. Page faults may contribute to delay, but the available counters do not identify the cause of a particular event. If the problem persists, turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include local logs plus manually measured restore-to-interaction times in a report. A manual limit sets the cap value for a whole role when a cap applies.
+The dashboard's **Limit restoration duration** measures the server's limit-restoration operation, not the time until Spotify accepts the first input. Page faults may contribute to delay, but the available counters do not identify the cause of a particular event. If the problem persists, turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include local logs plus manually measured restore-to-interaction times in a report.
 
 ## Working set dropped, but commit size or pagefile activity did not
 
@@ -53,9 +53,9 @@ This can be expected. Memory Sentry limits the **resident working set**—the pr
 
 Private working set, commit size, and pagefile I/O are different measurements. Pages removed from a working set can remain cached in RAM and return through a soft page fault. Modified private pages may be written to the pagefile later if Windows needs their physical frames, but commit size alone does not show how much data is currently on disk. Use separate system-level counters to measure pagefile I/O.
 
-The server acts only on Spotify's process tree, never system-wide: one trim per background episode, plus a cap at the role floor when memory pressure calls for it. The behavior is described in the [README](../README.md) and the [Benchmarking Guide](BENCHMARKING.md). Applied caps are recorded so they can be released back to the Windows defaults, though that release is not guaranteed to complete immediately.
+The server acts only on Spotify's process tree, never system-wide; see the [episode policy](SERVER.md#current-behavior). Applied caps are recorded so they can be released back to the Windows defaults, though that release is not guaranteed to complete immediately.
 
-If hard faults, pagefile I/O, or restore latency rise sharply on a low-memory PC, the limits may be too aggressive for that machine. Turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include the measurements in a report. A manual limit sets the cap value for a whole role when a cap applies.
+If hard faults, pagefile I/O, or restore latency rise sharply on a low-memory PC, the limits may be too aggressive for that machine. Turn **Memory Sentry off** by selecting **Disabled** in the memory mode to stop all limits, then include the measurements in a report.
 
 ## Uninstall stops because recovery failed
 

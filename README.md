@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/github/license/yanlvl99/memory-sentry?label=license)](LICENSE)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 
-Memory Sentry is designed to reduce Spotify Desktop's resident RAM usage while it runs in the background. It does this by trimming Spotify's processes once per background episode and capping them at role floors when memory pressure calls for it.
+Memory Sentry is designed to reduce Spotify Desktop's resident RAM usage while it runs in the background. The [episode policy](docs/SERVER.md#current-behavior) is described in the server guide.
 
 The trade-off: Spotify may take longer to become responsive when you bring it back to the foreground.
 
@@ -20,10 +20,8 @@ The dashboard is integrated into Spotify through Spicetify. A separate, per-user
 ## What it does
 
 - **Per-process limits:** Monitors Spotify's process tree instead of treating the application as one process.
-- **Episode control:** One trim per background episode; caps appear only when memory pressure calls for them, at a floor set by the process role. A process with active audio is never touched.
+- **Episode control:** See the [episode policy](docs/SERVER.md#current-behavior).
 - **Background triggers:** Choose whether optimization runs when Spotify is behind another window, minimized, hidden, or in any combination of those states.
-- **Manual limits:** Set a fixed cap value per role (4–64 MB), used when a cap applies.
-- **Recovery:** Releases its caps, returning Spotify to the Windows default limits, when Spotify returns to the foreground or optimization is disabled.
 
 ## Requirements
 
@@ -58,13 +56,11 @@ The main memory mode has two states:
 
 Under **Optimize when**, select the Spotify window states that should trigger optimization and choose the background delay.
 
-A manual limit sets the cap value for a whole role when a cap applies; it never caps a foreground window or a process with active audio.
-
 ## How it manages memory
 
 Spotify runs multiple processes for different tasks, such as audio, rendering, GPU work, and utility services. Memory Sentry discovers this process tree and classifies its members by role.
 
-After the configured delay in a selected trigger state, each process is trimmed once for that episode and, when memory pressure calls for it, pinned at its role floor, floor and ceiling together. A visible window and plentiful memory stay trim-only, and a process with an active audio session is never touched. Role floors are provisional starting points for calibration, not measured values.
+When limits apply is the [episode policy](docs/SERVER.md#current-behavior).
 
 On Windows, Memory Sentry applies per-process working-set limits through [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
@@ -80,7 +76,7 @@ For a repeatable way to measure memory changes and restore responsiveness, see t
 
 ### Recovery behavior
 
-Before applying a limit, the server records the affected process so the cap can be released later. Releasing returns the process to the Windows default soft limits; it happens when Spotify returns to the foreground, when optimization is disabled, and during shutdown or recovery on the next launch.
+Before applying a limit, the server records the affected process so the cap can be released later, back to the Windows default soft limits.
 
 If restoration cannot be confirmed, recovery data is retained for another attempt. Do not delete recovery files manually.
 
