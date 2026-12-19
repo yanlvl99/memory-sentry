@@ -11,7 +11,7 @@ Please do not publish exploit details for a live issue before maintainers have h
 - Requires an allowed Spotify HTTPS origin.
 - Verifies process creation identity before changing or restoring working-set limits.
 - Records each cap it applies before it takes effect, so shutdown and the next launch can release it back to the Windows default limits.
-- Starts every role pinned at a 38 MB fixed limit (hard floor and ceiling) in Custom mode; later adaptive adjustments move the ceiling only, bounded by a 4 MB absolute floor and an identity-specific learned safe floor, following recent demand under system memory pressure. Audio stays at 25 MB or more, a visible-background renderer at 38 MB, and Audio can adapt upward to 60 MB under sustained load. A manual limit pins floor and ceiling at the chosen value.
+- Trims each process once per background episode and caps it at its role floor only when memory pressure calls for it; a process with an active audio session is never trimmed or capped, and foreground, unknown state or disabling releases everything. A manual limit sets the cap value for a whole role (4–64 MB).
 - Sends no telemetry.
 - Does not disable antivirus, SmartScreen, Windows Firewall, or execution-policy controls.
 

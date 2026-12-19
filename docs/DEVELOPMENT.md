@@ -25,7 +25,7 @@ The OS check must be run on a Windows 10/11 desktop edition. GitHub-hosted Windo
 
 Every change lands with an assertion at the layer it lives in, and each layer proves only its own thing:
 
-1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the adaptive math: demand percentiles, starvation signals, state floors and savings/cap unit rules.
+1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the episode policy: one trim per episode, pressure-modulated role floors, trigger and manual-limit rules, and release without residue.
 2. **Runtime helper tests** prove the server-side pure functions that a corrupted input would reach (settings JSON booleans and numbers, log rotation, local API request-trust helpers). Win32 side effects stay out of these tests for the same reason the OS check exists: CI is Windows Server.
 3. **CI** combines the layers above across x64 and ARM64, and additionally proves both installers build. Green CI means the package builds and the policy is correct; it never proves live behavior on Spotify.
 4. **Real-machine validation** is manual and stays required before a stable call: playback continuity, cap restore, upgrade and uninstall on a real Windows 10/11 desktop (see `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
@@ -46,16 +46,16 @@ To test a new server build without restarting Spotify or the plugin, run:
 
 The script builds the release binary (pass `-SkipBuild` to reuse the last build) and runs `memory-sentry-server.exe --swap <exe>`. The running instance releases its limits back to the Windows default soft limits and exits, the new build replaces it in `%LOCALAPPDATA%\Programs\MemorySentryForSpicetify`, and the monitor relaunches. The plugin reconnects by itself on its next poll, so Spotify stays open throughout.
 
-The release mode selector in the dashboard controls how a fixed limit is applied (`trimToCap`, default): with it on, the pinned floor and ceiling do the bounding on their own; with it off, the working set is emptied first and pinned second. The order is deliberate — `EmptyWorkingSet` ignores a hard floor and empties the working set regardless, so trimming after pinning would release everything anyway, while trimming first lets the pinned limits bound how far it grows back. The setting is saved through `/api/config`; aggressive mode also requests a one-time trim when lowering an adaptive ceiling. If pinning fails with a Win32 error (a refused hard-floor reservation is one cause), the server falls back to a ceiling-only cap at the same value and logs it as such; a gone process or invalid limit surfaces directly.
+An episode cap trims first, then pins floor and ceiling at the same value. The order is deliberate — `EmptyWorkingSet` ignores a hard floor and empties the working set regardless, so trimming after pinning would release everything anyway, while trimming first lets the pinned limits bound how far it grows back. If pinning fails with a Win32 error (a refused hard-floor reservation is one cause), the server falls back to a ceiling-only cap at the same value and logs it as such; a gone process or invalid limit surfaces directly and the action is retried while its trigger holds.
 
 ## Architecture
 
 The server is implemented in Rust; the Custom App is JavaScript served to Spotify.
 
 - app/index.js: Spicetify plugin installed by the official per-user MSI; automatic English/Brazilian Portuguese localization and missing-server help.
-- server/crates/Core/src/lib.rs: platform-independent adaptive policy and unit tests.
-- server/crates/Windows/src/lib.rs: the Win32 pieces that stay local — window-state classification, the installer's process enumeration, Windows version gate and per-user single-instance lock. Process discovery and classification, command lines, memory counters, working-set caps, trims, fixed-limit pinning, release to the Windows defaults, window enumeration, foreground and audio-session detection, and system memory/pressure readings come from the MemLeash library, pinned by commit in `server/Cargo.toml`.
-- server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the adaptive monitor. The Spotify profile (executable name, Chromium role tokens, sub-labels) is built in Monitor.rs with MemLeash's profile builder.
+- server/crates/Core/src/lib.rs plus episode.rs: platform-independent episode policy and unit tests.
+- server/crates/Windows/src/lib.rs: the Win32 pieces that stay local — Windows version gate, arch check, token generation and per-user single-instance lock. Process discovery and classification (including the installer's `find_by_name` enumeration, `image_path` match and identity-revalidated `terminate`), command lines, memory counters, working-set caps, trims, fixed-limit pinning, release to the Windows defaults, window enumeration and classification, foreground and audio-session detection, and system memory/pressure readings come from the MemLeash library, pinned by commit in `server/Cargo.toml`.
+- server/src/Runtime.rs plus server/src/Runtime/Setup.rs, Store.rs, Api.rs and Monitor.rs: the server binary's in-crate modules for setup and CLI actions, persistence and the event log, the loopback API, and the episode monitor. The Spotify profile is MemLeash's Chromium preset, classification only, in Monitor.rs.
 - server/src/main.rs: the binary entry point that dispatches the configure, monitor, launch, swap and uninstall commands.
 - installer/wix/Product.wxs: per-user MSI product definition, install wizard and custom actions.
 - [BENCHMARKING.md](BENCHMARKING.md): repeatable RAM and interaction-latency tests.

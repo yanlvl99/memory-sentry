@@ -18,16 +18,13 @@ Do not call the release stable until all required real-desktop tests are complet
 - [ ] Verify setup rejects unsupported OS editions before modifying files.
 - [ ] Confirm setup is per-user, does not ask for admin and does not alter antivirus/SmartScreen/firewall settings.
 - [ ] Confirm the recovery record is durably saved before each initial cap.
-- [ ] Confirm every role starts at a 38 MB automatic ceiling with a 4 MB absolute floor, and that Audio adapts upward to 60 MB under sustained load like the other roles.
-- [ ] Confirm the ceiling follows the working-set percentile and that a machine with plenty of free memory keeps a wider margin than one under pressure.
-- [ ] Confirm a process that faults heavily per resident megabyte, or burns CPU while holding a small share of its ceiling, receives a relief increase and that the engine does not descend back into that ceiling afterwards (learned safe floor).
-- [ ] Confirm high CPU alone does not raise a ceiling while the working set is below it; sustained high CPU at the full current ceiling does raise it, and idle/headroom lowers it without oscillation.
-- [ ] Confirm the selected background delay applies in Custom mode to every process the engine manages.
+- [ ] Confirm one trim per background episode per process, caps only under memory pressure at the role floor, and no action on a process with an active audio session.
+- [ ] Confirm the selected triggers and background delay gate every episode action, and that foreground, unknown state and Disabled release everything.
 - [ ] Confirm limits are restored on foreground return, switching to Disabled, shutdown, restart recovery and uninstall; pending restores remain recorded and are retried.
 - [ ] Confirm an unresponsive recovery path leaves backups and blocks file removal.
 - [ ] Test legacy Node migration with and without Node.js 22+ and with successful and failed recovery.
 - [ ] Run at least five restore-to-interaction samples on representative low-, mid-, and higher-spec supported PCs; compare medians and record playback continuity, working-set reduction while minimized, UI reload/state retention, any temporary black screen on restore, and time until keyboard/mouse input is accepted.
-- [ ] Verify the five-second confirmation countdown for manual limits below the role default.
+- [ ] Verify the five-second confirmation countdown for manual role limits below the role's automatic floor (the dashboard default for that role).
 - [ ] Verify English/Portuguese UI language selection.
 - [ ] Verify no network telemetry is emitted by the server.
 - [ ] Verify uninstall removes only the Memory Sentry program files and Custom App, leaving the data folder (settings and logs under `%LOCALAPPDATA%\MemorySentryForSpicetify`) intact.
