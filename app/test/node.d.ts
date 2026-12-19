@@ -2,6 +2,8 @@
 declare module "node:assert/strict" {
   const assert: {
     equal(actual: unknown, expected: unknown): void;
+    deepEqual(actual: unknown, expected: unknown): void;
+    match(actual: string, expected: RegExp): void;
     ok(value: unknown): void;
     throws(fn: () => unknown, check: (err: unknown) => boolean): void;
   };

@@ -10,6 +10,7 @@ import {
   decodeError,
   decodeStatus,
 } from "../src/contract";
+import { decodeRelease, isNewerVersion } from "../src/update";
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(join(process.cwd(), "..", "contract", "fixtures", name), "utf8"));
@@ -77,4 +78,34 @@ test("unknown fields and unknown error codes are tolerated", () => {
   const payload = fixture("status.json") as Record<string, unknown>;
   assert.equal(decodeStatus({ ...payload, futureField: 1 }).config.enabled, true);
   assert.equal(decodeError({ error: "x", errorCode: "future" }, 500).code, "unknown");
+});
+
+test("update versions compare as semver, prereleases included", () => {
+  assert.equal(isNewerVersion("1.0.0-rc.13", "1.0.0-rc.12"), true);
+  assert.equal(isNewerVersion("1.0.0", "1.0.0-rc.12"), true);
+  assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0"), false);
+  assert.equal(isNewerVersion("1.0.0-rc.12", "1.0.0-rc.12"), false);
+  assert.equal(isNewerVersion("garbage", "1.0.0"), false);
+});
+
+test("a newer GitHub release decodes with the x64 MSI preferred", () => {
+  const update = decodeRelease(
+    {
+      tag_name: "v1.0.0",
+      name: "Memory Sentry 1.0.0",
+      body: "## What changed\n- Caps active audio\n- [Docs](https://example.com)\n\nFull changelog: x",
+      html_url: "https://github.com/yanlvl99/memory-sentry/releases/tag/v1.0.0",
+      published_at: "2026-12-20T00:00:00Z",
+      assets: [
+        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-arm64.msi" },
+        { browser_download_url: "https://github.com/yanlvl99/memory-sentry/releases/download/v1.0.0/app-x64.msi" },
+        { browser_download_url: "https://evil.example/app-x64.msi" },
+      ],
+    },
+    "1.0.0-rc.12",
+  );
+  assert.equal(update?.version, "1.0.0");
+  assert.deepEqual(update?.notes, ["Caps active audio", "Docs"]);
+  assert.match(update?.downloadUrl ?? "", /app-x64\.msi$/);
+  assert.equal(decodeRelease({ tag_name: "v1.0.0", html_url: "https://evil.example/x" }, "0.9.0"), null);
 });
