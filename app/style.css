@@ -350,6 +350,7 @@
 .mss-role-dot { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .mss-chevron {
   grid-area: chevron;
+  justify-self: center;
   display: grid;
   place-items: center;
   width: 24px;
