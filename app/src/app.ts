@@ -316,7 +316,8 @@ export function App(): ReactElement {
   const [status, setStatus] = useState<Status | null>(null);
   const [connection, setConnection] = useState<Connection>("loading");
   const [errorDetail, setErrorDetail] = useState("");
-  const [saving, setSaving] = useState(false);
+  // One in-flight flag: saving a config and running an action exclude
+  // each other and disable the same controls; activity names the work.
   const [busy, setBusy] = useState(false);
   const [activity, setActivity] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -545,7 +546,7 @@ export function App(): ReactElement {
   async function persist(next: Config, label = t.saving): Promise<boolean> {
     if (!status || busy) return false;
     const previous = status.config;
-    setSaving(true);
+    setBusy(true);
     setActivity(label);
     setMessage(null);
     const setConfig = (config: Config): void =>
@@ -564,13 +565,13 @@ export function App(): ReactElement {
       setMessage({ text: `${t.saveFailed} ${errorText(err)}`, error: true });
       return false;
     } finally {
-      setSaving(false);
+      setBusy(false);
       setActivity((current) => current === t.saved ? current : "");
     }
   }
 
   async function setMode(enabled: boolean): Promise<void> {
-    if (!config || saving || connection !== "online" || config.enabled === enabled) return;
+    if (!config || busy || connection !== "online" || config.enabled === enabled) return;
     setWarning(null);
     setMessage(null);
     if (await persist({ ...config, enabled }, enabled ? t.activating : t.deactivating))
@@ -589,7 +590,7 @@ export function App(): ReactElement {
     done: (updated: Status) => string,
     label = t.saving,
   ): Promise<void> {
-    if (busy || saving) return;
+    if (busy) return;
     setBusy(true);
     setActivity(label);
     setMessage(null);
@@ -635,7 +636,7 @@ export function App(): ReactElement {
     const role = first.role;
     const key = scopeKey(role, tag);
     const currentCap = tag ? first.tagManualCapMB : first.roleManualCapMB;
-    if (!config || busy || saving || connection !== "online" || !config.enabled) return false;
+    if (!config || busy || connection !== "online" || !config.enabled) return false;
     const origin = origins.current.get(key) ?? (currentCap === null ? "" : String(currentCap));
     origins.current.delete(key);
     if (!value.trim()) {
@@ -731,7 +732,7 @@ export function App(): ReactElement {
     role,
     processes: targets.filter((target) => target.role === role),
   })).filter((entry) => entry.processes.length > 0);
-  const editable = config.enabled && connection === "online" && !busy && !saving;
+  const editable = config.enabled && connection === "online" && !busy;
   const detailEntry = roles.find((entry) => entry.role === expandedRole) ?? null;
   const roleProps = (entry: { role: Role; processes: Target[] }) => ({
     status,
@@ -741,7 +742,6 @@ export function App(): ReactElement {
     menuPid: menu?.target?.pid ?? null,
     menuOpen: menu?.role === entry.role,
     openLimit: limitMenu?.role === entry.role ? scopeKey(limitMenu.role, limitMenu.tag) : null,
-    busy,
     debug,
     onToggle: () => setExpandedRole(entry.role),
     onMenu: (anchor: MenuAnchor, target: Target | null) => {
@@ -818,7 +818,7 @@ export function App(): ReactElement {
           windowLabel(status.spotify.windowState),
         ),
       ),
-      modeSwitch(config.enabled, saving || busy || connection !== "online",
+      modeSwitch(config.enabled, busy || connection !== "online",
         (enabled: boolean) => void setMode(enabled)),
     ) : null,
     !detailEntry && !config.enabled && cappedCount
@@ -914,8 +914,7 @@ export function App(): ReactElement {
       ? panel(
     h(Settings, {
       config,
-      saving,
-      disabled: saving || busy || connection !== "online" || !config.enabled,
+      disabled: busy || connection !== "online" || !config.enabled,
       onTrigger: setTrigger,
       onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) =>
         void persist({ ...config, [key]: value }),
@@ -1605,7 +1604,6 @@ interface RoleRowProps {
   role: Role;
   processes: Target[];
   editable: boolean;
-  busy: boolean;
   debug: boolean;
   menuPid: number | null;
   menuOpen: boolean;
@@ -1673,7 +1671,7 @@ function RoleDetail(props: RoleRowProps & {
   if (!first) return h(Fragment, null);
   const total = sumMB(props.status, props.processes);
   const state = roleState(props.processes, props.status.config.enabled, shouldCap(props.status));
-  const controlsDisabled = !props.editable || props.busy;
+  const controlsDisabled = !props.editable;
   const openMenu = (target: Target | null) =>
     (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
       event.preventDefault();
@@ -1772,7 +1770,6 @@ function RoleDetail(props: RoleRowProps & {
 
 function Settings(props: {
   config: Config;
-  saving: boolean;
   disabled: boolean;
   onTrigger: (key: TriggerKey, value: boolean) => void;
   onField: (key: "hiddenDelaySeconds" | "refreshIntervalMs", value: number) => void;
