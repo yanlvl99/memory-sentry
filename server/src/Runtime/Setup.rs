@@ -634,23 +634,40 @@ enum HelperIdentity {
 /// anything that could be the helper blocks deletion instead of being killed.
 fn command_line_runs_helper(command_line: &str, helper: &Path) -> HelperIdentity {
     let mut token = String::new();
+    let mut started = false;
     let mut quoted = false;
     let mut chars = command_line.chars().peekable();
     let mut tokens = Vec::new();
     while let Some(ch) = chars.next() {
         match ch {
-            '"' => quoted = !quoted,
-            '\\' if chars.peek() == Some(&'"') => token.push(chars.next().unwrap()),
+            // A quoted empty argument is still an argument: dropping it
+            // would shift the helper into the script position.
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            '\\' if chars.peek() == Some(&'"') => {
+                token.push(chars.next().unwrap());
+                started = true;
+            }
             ch if ch.is_whitespace() && !quoted => {
-                if !token.is_empty() {
+                if started {
                     tokens.push(std::mem::take(&mut token));
+                    started = false;
                 }
             }
-            ch => token.push(ch),
+            ch => {
+                token.push(ch);
+                started = true;
+            }
         }
     }
-    if !token.is_empty() {
+    if started {
         tokens.push(token);
+    }
+    // No executable token means the command line could not be read.
+    if tokens.first().is_none_or(|exe| exe.is_empty()) {
+        return HelperIdentity::Ambiguous;
     }
     let Ok(helper) = fs::canonicalize(helper) else {
         return HelperIdentity::Ambiguous;
@@ -818,6 +835,10 @@ mod tests {
             (format!("node.exe {absolute}.bak"), HelperIdentity::NotHelper),
             (format!("node.exe --require {absolute} other.js"), HelperIdentity::Ambiguous),
             ("node.exe --version".to_string(), HelperIdentity::NotHelper),
+            (format!(r#"node.exe "" "{absolute}""#), HelperIdentity::Ambiguous),
+            (format!(r#""" "{absolute}""#), HelperIdentity::Ambiguous),
+            (String::new(), HelperIdentity::Ambiguous),
+            ("   ".to_string(), HelperIdentity::Ambiguous),
             (r"node.exe other\helper.js".to_string(), HelperIdentity::Ambiguous),
             (
                 format!(
