@@ -579,7 +579,7 @@ export function App(): ReactElement {
         h(
           "div",
           { className: "mss-summary-meta" },
-          `${fmt(t.processes, { count: targets.length })} · ${fmt(t.withLimit, { count: cappedCount })} · ${windowLabel(status.spotify.windowState)}`,
+          windowLabel(status.spotify.windowState),
         ),
       ),
       h(Segmented, {
@@ -606,11 +606,6 @@ export function App(): ReactElement {
       ? h(
           "div",
           { className: "mss-composition-wrap" },
-          h(
-            "div",
-            { className: "mss-composition-head" },
-            h("strong", null, t.composition),
-          ),
           h(
             "div",
             { className: "mss-composition", role: "group", "aria-label": t.composition },
@@ -650,12 +645,11 @@ export function App(): ReactElement {
             "div",
             { className: "mss-roles-head" },
             h("h2", { id: "mss-roles-title", className: "mss-h2" }, t.rolesTitle),
-            h("p", { className: "mss-hint" }, t.rolesHint),
           ),
           h(
             "div",
             { className: "mss-role-head", "aria-hidden": "true" },
-            h("span", null, t.roleColumn),
+            h("span", null, ""),
             h("span", { className: "mss-num" }, t.memoryColumn),
             h("span", null, t.stateColumn),
             h("span", null, t.limitColumn),
@@ -732,7 +726,7 @@ export function App(): ReactElement {
       : null,
           h(
       "details",
-      { className: "mss-fineprint", open: true },
+      { className: "mss-fineprint" },
       h("summary", null, t.safetySummary),
       h("p", null, t.intro),
       h("p", null, t.safety),
@@ -933,7 +927,6 @@ function Switch(props: {
   return h(
     "div",
     { className: "mss-switch-row" },
-    h("span", { className: "mss-muted", "aria-hidden": "true" }, props.checked ? t.on : t.off),
     h(
       "button",
       {
@@ -1457,12 +1450,9 @@ function RoleRow(props: RoleRowProps): ReactElement {
         }),
         h("span", null, roleLabel(props.role)),
         tags.map((tag) => h("span", { className: "mss-subtag", key: tag }, tag)),
-        props.processes.length > 1
-          ? h("span", { className: "mss-muted" }, fmt(t.processCount, { count: props.processes.length }))
-          : null,
       ),
       h("span", { className: "mss-num mss-strong mss-role-resident" }, `${formatMB(total)} MB`),
-      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.text),
+      h("span", { className: `mss-state mss-state-${state.tone} mss-role-state` }, state.tone === "ok" ? "" : state.text),
       h("span", { className: "mss-num mss-role-limit-text" }, limitText),
       h("span", { className: "mss-chevron", "aria-hidden": "true" }, "▸"),
     ),
@@ -1484,16 +1474,6 @@ function RoleRow(props: RoleRowProps): ReactElement {
             }),
             h("span", { className: "mss-hint mss-num" },
               fmt(t.limitRangeHint, { min: props.policy.minMB, max: props.policy.maxMB })),
-          ),
-          h("p", { className: "mss-hint mss-limit-hint" }, fmt(t.roleLimitHint, { role: roleLabel(props.role) })),
-          h(
-            "div",
-            { className: "mss-process-head", "aria-hidden": "true" },
-            h("span", null, t.pidColumn),
-            h("span", { className: "mss-num" }, t.memoryColumn),
-            h("span", null, t.stateColumn),
-            h("span", { className: "mss-num" }, t.limitColumn),
-            h("span", null, ""),
           ),
           props.processes.map((process) => {
             const mb = residentMB(props.status, process);
@@ -1520,7 +1500,7 @@ function RoleRow(props: RoleRowProps): ReactElement {
                   : null,
               ),
               h("span", { className: "mss-num mss-role-resident" }, `${formatMB(mb)} MB`),
-              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.text),
+              h("span", { className: `mss-state mss-state-${processState.tone} mss-role-state` }, processState.tone === "ok" ? "" : processState.text),
               process.subLabel
                 ? h(
                     "span",
@@ -1589,12 +1569,12 @@ function Settings(props: {
       h(
         "span",
         { className: "mss-muted", role: "status", "aria-live": "polite" },
-        props.saving ? t.saving : t.savedAutomatically,
+        props.saving ? t.saving : "",
       ),
     ),
     h(
       SettingRow,
-      { id: "optimize", label: t.optimizeWhen, description: t.optimizeWhenDesc },
+      { id: "optimize", label: t.optimizeWhen },
       h(
         "div",
         {
@@ -1619,7 +1599,6 @@ function Settings(props: {
                 if (!locked) props.onTrigger(trigger.key, !on);
               },
             },
-            h("span", { className: "mss-chip-dot", "aria-hidden": "true" }),
             trigger.label,
           );
         }),
@@ -1662,7 +1641,7 @@ function Settings(props: {
 function SettingRow(props: {
   id: string;
   label: string;
-  description: string;
+  description?: string;
   children?: ReactElement;
 }): ReactElement {
   return h(
@@ -1672,7 +1651,9 @@ function SettingRow(props: {
       "div",
       { className: "mss-setting-label" },
       h("span", null, props.label),
-      h("span", { id: `mss-setting-${props.id}-desc`, className: "mss-hint" }, props.description),
+      props.description
+        ? h("span", { id: `mss-setting-${props.id}-desc`, className: "mss-hint" }, props.description)
+        : null,
     ),
     props.children,
   );
@@ -1759,12 +1740,10 @@ function Diagnostics(props: {
         "div",
         null,
         h("h2", { id: "mss-debug-title", className: "mss-h2" }, t.debugMode),
-        h("p", { id: "mss-debug-desc", className: "mss-hint" }, t.debugDesc),
       ),
       h(Switch, {
         label: t.debugMode,
         checked: props.debug,
-        describedBy: "mss-debug-desc",
         onChange: props.onDebug,
       }),
     ),
@@ -1776,7 +1755,6 @@ function Diagnostics(props: {
           h(
             "div",
             { className: "mss-fields" },
-            field(t.pageFaults, telemetry.pageFaultDelta?.toLocaleString(locale) ?? "—"),
             field(
               t.pageFaultRate,
               telemetry.pageFaultsPerSecond?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—",
@@ -1789,12 +1767,6 @@ function Diagnostics(props: {
             ),
             field(t.restored, telemetry.lastRestoreRestored.toLocaleString(locale)),
             field(t.restoreFailures, telemetry.lastRestoreFailures.toLocaleString(locale)),
-            field(
-              t.sampleInterval,
-              telemetry.sampleIntervalMs === null
-                ? "—"
-                : `${telemetry.sampleIntervalMs.toLocaleString(locale)} ms`,
-            ),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(
@@ -1802,10 +1774,6 @@ function Diagnostics(props: {
             { className: "mss-fields" },
             field(t.started, time(status.helper.startedAt)),
             field(t.rootPid, status.spotify.rootPid?.toLocaleString(locale) ?? "—"),
-            field(
-              t.manualRange,
-              `${status.config.policy.minMB.toLocaleString(locale)}–${status.config.policy.maxMB.toLocaleString(locale)} MB`,
-            ),
             field(t.windowState, windowLabel(status.spotify.windowState)),
             field(t.hiddenFor, `${status.spotify.hiddenSeconds.toLocaleString(locale)} s`),
             field(
@@ -1820,9 +1788,6 @@ function Diagnostics(props: {
               `${formatMB(status.memory.systemAvailableMB)} / ${formatMB(status.memory.systemTotalMB)} MB`,
             ),
             field(t.pressure, pressure),
-            status.spotify.windowStateReason
-              ? field(t.reason, reasonLabel(status.spotify.windowStateReason))
-              : null,
           ),
           h("h3", { className: "mss-h3" }, t.showProcesses),
           h(
@@ -1841,7 +1806,7 @@ function Diagnostics(props: {
             h(
               "span",
               { id: "mss-debug-showing", className: "mss-muted mss-num", role: "status", "aria-live": "polite" },
-              fmt(t.showing, { shown: shown.length, total: status.memory.targets.length }),
+              needle ? fmt(t.showing, { shown: shown.length, total: status.memory.targets.length }) : "",
             ),
           ),
           shown.length
@@ -1883,7 +1848,7 @@ function Diagnostics(props: {
                         h("td", { className: "mss-num" }, String(target.pid)),
                         h("td", { className: "mss-num" }, `${formatMB(residentMB(status, target))} MB`),
                         h("td", { className: "mss-num" }, target.capped && target.limitMB !== null ? `${formatMB(target.limitMB)} MB` : "—"),
-                        h("td", null, stateFor(target).text),
+                        h("td", null, target.capped ? "" : stateFor(target).text),
                         h(
                           "td",
                           { className: "mss-num" },
@@ -1920,13 +1885,6 @@ function Diagnostics(props: {
                 ),
               )
             : h("p", { className: "mss-empty" }, t.noEvents),
-          status.lastAction
-            ? h(
-                "div",
-                { className: "mss-banner", role: "status" },
-                fmt(t.lastAction, { count: status.lastAction.applied }),
-              )
-            : null,
           h(
             "div",
             { className: "mss-actions" },
@@ -1954,7 +1912,6 @@ function Diagnostics(props: {
               t.copyEvents,
             ),
           ),
-          h("p", { className: "mss-hint" }, t.debugPrivacy),
         )
       : null,
   );

@@ -251,16 +251,6 @@
 /* Composition bar: one segment per process, coloured by role. Overflow stays
    visible so a segment's focus outline is never clipped. */
 .mss-composition-wrap { padding-bottom: 16px; }
-.mss-composition-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--mss-muted);
-}
-.mss-composition-head strong { color: inherit; font-weight: 600; }
 .mss-composition { display: flex; gap: 2px; height: 24px; }
 .mss-seg {
   position: relative;
@@ -288,10 +278,8 @@
 .mss-roles { border-top: 1px solid var(--mss-border); }
 .mss-roles-head { padding: 24px 0 8px; }
 .mss-roles-head .mss-hint { margin: 4px 0 0; }
-.mss-limit-hint { margin: 0 0 8px; }
 .mss-role-head,
 .mss-role-row,
-.mss-process-head,
 .mss-process {
   display: grid;
   grid-template-columns: minmax(144px, 1fr) 88px 96px 248px 32px;
@@ -299,7 +287,7 @@
   align-items: center;
   gap: 8px 16px;
 }
-.mss-role-head, .mss-process-head {
+.mss-role-head {
   min-height: 32px;
   padding: 8px 0;
   font-size: 12px;
@@ -309,14 +297,13 @@
 }
 .mss-role { border-top: 1px solid var(--mss-border); }
 .mss-role-head > .mss-num,
-.mss-process-head > .mss-num,
 .mss-role-row > .mss-num,
 .mss-process > .mss-num,
-.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { text-align: right; }
-.mss-role-head > span:nth-child(1), .mss-process-head > span:nth-child(1) { grid-area: name; }
-.mss-role-head > span:nth-child(2), .mss-process-head > span:nth-child(2) { grid-area: resident; }
-.mss-role-head > span:nth-child(3), .mss-process-head > span:nth-child(3) { grid-area: state; }
-.mss-role-head > span:nth-child(4), .mss-process-head > span:nth-child(4) { grid-area: limit; }
+.mss-role-head > span:nth-child(4) { text-align: right; }
+.mss-role-head > span:nth-child(1) { grid-area: name; }
+.mss-role-head > span:nth-child(2) { grid-area: resident; }
+.mss-role-head > span:nth-child(3) { grid-area: state; }
+.mss-role-head > span:nth-child(4) { grid-area: limit; }
 /* The whole row is the expand control. Negative inline margin lets the
    hover surface breathe without shifting the grid columns. */
 .mss-role-row {
@@ -392,15 +379,12 @@
 .mss-state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--mss-muted); white-space: nowrap; }
 .mss-state-on { color: color-mix(in srgb, #ffffff 82%, transparent); }
 .mss-state-warn { color: var(--mss-warn); }
-/* Process tag (subLabel: network, #7, ext): 12/16 type on the 4px scale,
-   pill radius like the other small controls. */
+/* Process tag (subLabel: network, #7, ext): static data, mono, no pill
+   border - pills are controls here, tags are not clickable. */
 .mss-subtag {
-  padding: 2px 8px;
-  border: 1px solid var(--mss-border);
-  border-radius: 999px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   line-height: 16px;
-  font-weight: 600;
   color: var(--mss-muted);
   white-space: nowrap;
 }
@@ -475,32 +459,13 @@
   line-height: 20px;
   cursor: pointer;
 }
-.mss-chip-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: 2px solid var(--mss-muted);
-  font-size: 12px;
-  font-weight: 800;
-  line-height: 1;
-  flex: none;
-}
 .mss-page .mss-chip-on {
   color: #121212;
   border-color: transparent;
   background: #ffffff;
   font-weight: 600;
 }
-.mss-chip-on .mss-chip-dot {
-  background: #121212;
-  border-color: #121212;
-  color: #ffffff;
-}
-.mss-chip-on .mss-chip-dot::after { content: "✓"; }
-/* Fixed 76 px end/value columns so both slider tracks start and end aligned
+.mss-chip-on /* Fixed 76 px end/value columns so both slider tracks start and end aligned
    and the longest end labels ("60 segundos", "10.000 ms") fit untruncated. */
 .mss-slider {
   display: grid;
@@ -741,7 +706,7 @@
   .mss-table th:nth-child(7), .mss-table td:nth-child(7) { display: none; }
 }
 @media (max-width: 725px) {
-  .mss-role-head, .mss-process-head { display: none; }
+  .mss-role-head { display: none; }
   .mss-role-row, .mss-process {
     grid-template-columns: minmax(64px, 1fr) minmax(0, auto) 32px;
     grid-template-areas:
