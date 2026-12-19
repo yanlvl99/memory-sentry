@@ -273,9 +273,11 @@ python scripts/benchmark.py join-status run.csv `
 python scripts/benchmark.py validate joined.csv
 ```
 
-Repeat collect + join for every run in the block, joining each B/C run
-with its own start snapshot into the same joined CSV (arm A has no
-snapshot and is already recorded uncapped), and keep each end snapshot
+Repeat collect for every run in the block, appending to the same
+`run.csv`, then join each B/C run with its own start snapshot, feeding
+the previous joined CSV back in through a temporary file so joins
+accumulate instead of overwriting (arm A has no snapshot and is
+already recorded uncapped). Keep each end snapshot
 with the run record, checking it shows the same capped state as the
 start or the run is dose-failed. Only when every arm of the block is
 joined does analysis run: `analyze --arms AC --require-complete

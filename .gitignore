@@ -22,4 +22,6 @@ app/index.js
 *.tmp
 .env
 settings.json
+*.status-start.json
+*.status-end.json
 working-set-backup.json
