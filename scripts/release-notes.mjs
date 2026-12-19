@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export function changelogSection(changelog, version) {
+  changelog = changelog.replaceAll("\r\n", "\n");
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const heading = new RegExp(`^## ${escaped}(?:\\s.*)?$`, "m");
   const start = changelog.search(heading);
@@ -50,8 +51,11 @@ function compare(a, b) {
     if (a.pre[i] === undefined) return -1;
     if (b.pre[i] === undefined) return 1;
     if (a.pre[i] === b.pre[i]) continue;
-    const numeric = /^\d+$/.test(a.pre[i]) && /^\d+$/.test(b.pre[i]);
-    return numeric ? Number(a.pre[i]) - Number(b.pre[i]) : a.pre[i] < b.pre[i] ? -1 : 1;
+    const aNumeric = /^\d+$/.test(a.pre[i]);
+    const bNumeric = /^\d+$/.test(b.pre[i]);
+    if (aNumeric && bNumeric) return Number(a.pre[i]) - Number(b.pre[i]);
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    return a.pre[i] < b.pre[i] ? -1 : 1;
   }
   return 0;
 }

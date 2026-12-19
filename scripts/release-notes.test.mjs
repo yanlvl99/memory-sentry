@@ -21,6 +21,10 @@ const changelog = `# Changelog
 
 test("changelog section stops at the next version", () => {
   assert.equal(changelogSection(changelog, "1.0.0-rc.12"), "- First change.\n- Second change.");
+  assert.equal(
+    changelogSection(changelog.replaceAll("\n", "\r\n"), "1.0.0-rc.12"),
+    "- First change.\n- Second change.",
+  );
   assert.throws(() => changelogSection(changelog, "1.0.0-rc.13"), /no section/);
   assert.throws(
     () => changelogSection("## 1.0.0\n\nA paragraph.\n", "1.0.0"),
@@ -46,6 +50,7 @@ test("previous tag follows semver, stable above its release candidates", () => {
   assert.equal(previousTag(tags, "1.0.0"), "v1.0.0-rc.12");
   assert.equal(previousTag(tags, "1.0.0-rc.12"), "v1.0.0-rc.10");
   assert.equal(previousTag(tags, "0.3.4"), undefined);
+  assert.equal(previousTag(["v1.0.0-2", "v1.0.0-1a"], "1.0.0"), "v1.0.0-1a");
 });
 
 test("release body is the changelog with pull requests folded at the end", () => {
