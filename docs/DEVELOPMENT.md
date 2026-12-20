@@ -91,8 +91,8 @@ floors), a `debug` block (`window` override or null, `holdReleased`, `applyPendi
 real window state and per-process `pid`, `role`, `subLabel`, working set, private working
 set, CPU %, page faults/s, `capped`/`manual` and `limitMB`/`roleManualCapMB`/
 `tagManualCapMB`/`defaultCapMB`. The tag for a manual cap is the process's `subLabel` from
-status; `"tag":null` is the role cap, same as omitting it. Manual caps need the server
-enabled (`enabled:true` in config first). Manual caps, triggers and delay persist like
+status; `"tag":null` is the role cap, same as omitting it. Setting or clearing one manual
+cap needs the server enabled (`enabled:true` in config first); `clearManualCaps` does not. Manual caps, triggers and delay persist like
 dashboard edits; automatic floors, the debug window and the hold/pending flags are in-memory
 only and reset on restart.
 
