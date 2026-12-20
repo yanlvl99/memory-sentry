@@ -1,18 +1,15 @@
 # Memory Sentry server
 
-The Memory Sentry server is implemented in Rust and provides the Windows process-management layer and local API used by the Spicetify Custom App. Its responsibilities include process identity checks, working-set operations, episode policy execution, recovery persistence, and per-user lifecycle management.
+The Rust program that limits Spotify's memory on Windows and serves the local API the dashboard
+talks to: process identity checks, working-set limits, the background rules, recovery records
+and per-user lifecycle.
 
-The release is still in testing. Unit tests and successful compilation do not replace desktop validation of Spotify playback, foreground restoration, recovery, and uninstall.
+- Behavior and safety, in user words: [docs/SERVER.md](../docs/SERVER.md).
+- Build, test and debug commands: [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#validate).
+- Release gates: [docs/RELEASE_CHECKLIST.md](../docs/RELEASE_CHECKLIST.md).
 
-## Build and test
+The build produces `memory-sentry-server.exe`; the installer ships the same binary as
+`MemorySentry.exe`. `--version` and `--self-test` do not change process memory.
 
-Install a stable Rust toolchain; the commands live in
-[docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#validate).
-
-The build produces `memory-sentry-server.exe`; the installer ships the same binary as `MemorySentry.exe`.
-
-The `--version` and `--self-test` commands do not change process memory. The launcher checks the authenticated local status endpoint and records early startup diagnostics under `%LOCALAPPDATA%\MemorySentryForSpicetify\logs\startup.log`.
-
-Uninstall attempts recovery before removing the Custom App. If restoration cannot be confirmed, it preserves recovery data and stops removal.
-
-See [The server](../docs/SERVER.md) and the [Release checklist](../docs/RELEASE_CHECKLIST.md).
+The release is still in testing. Unit tests and successful compilation do not replace desktop
+validation of playback, coming back to the foreground, recovery and uninstall.

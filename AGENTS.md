@@ -12,35 +12,28 @@ is still in testing.
 
 ## Architecture
 
-Two parts, never conflated:
+Two parts, never conflated (detail in `docs/DEVELOPMENT.md`):
 
-- **Spicetify Custom App** (`app/`): the TypeScript dashboard rendered inside Spotify, bundled by
-  esbuild into a single `index.js` (zero runtime dependencies; React comes from the Spicetify host).
-  Source under `app/src/` (response decoder, API client, typed i18n, UI); see `docs/FRONTEND.md`.
+- **Spicetify Custom App** (`app/`): the TypeScript dashboard inside Spotify, bundled by esbuild
+  into a single `index.js` with zero runtime dependencies; React comes from the Spicetify host.
   It talks to the server over a versioned loopback HTTP API; sample payloads live in
-  `contract/fixtures/`.
-- **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the Windows
-  memory operations. It is a Cargo workspace:
-  - `crates/Core` (`memory-sentry-core`): platform-independent episode policy and unit tests. No
-    Win32 side effects; runs on any OS.
-  - `crates/Windows` (`memory-sentry-windows`): Win32 FFI for what stays local (arch check, single-instance lock, token generation).
-    `#![cfg(windows)]`. Process discovery and classification, command lines, memory counters,
-    working-set caps/trims/pins, window enumeration and classification, foreground and audio-session detection,
-    system memory readings and the installer's process enumeration, image-path match and forced stop come from the MemLeash library, pinned by commit in
-    `server/Cargo.toml`; releasing a cap returns the process to the Windows default soft limits.
-  - `src/`: the `memory-sentry-server` binary. `Runtime.rs` (facade) plus in-crate modules
-    `Runtime/{Setup,Store,Api,Monitor}.rs`, and `main.rs` (CLI entry: configure, monitor, launch,
-    swap, uninstall). The Spotify profile is MemLeash's Chromium preset, classification only, in `Monitor.rs`.
+  `contract/fixtures/`. See `docs/FRONTEND.md`.
+- **Memory Sentry server** (`server/`): a separate per-user Rust process that performs the
+  Windows memory operations. `crates/Core` is the platform-independent limiting policy (no Win32
+  side effects, runs on any OS); `crates/Windows` holds the local Win32 pieces; `src/` is the
+  binary (`Runtime.rs` plus `Runtime/{Setup,Store,Api,Monitor}.rs`, `main.rs` for the CLI).
+- Process discovery, classification, memory counters, working-set operations, window and audio
+  detection and system memory readings come from the MemLeash library, pinned by commit in
+  `server/Cargo.toml`. Releasing a limit returns the process to the Windows default soft limits.
 
-The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI that ships the server
+The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI shipping the server
 (`MemorySentry.exe`) and the Custom App. `scripts/build-package.ps1` builds it.
 
 ## Supported scope
 
-Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also
-has Spicetify. An ARM64 installer is published but untested on real hardware and
-unsupported. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is
-in testing and subject to revalidation.
+Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also has
+Spicetify. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is in
+testing and subject to revalidation.
 
 ## Validation commands
 
@@ -58,7 +51,8 @@ Each document has one job. Do not copy the limiting rules into several files.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
 - `docs/FRONTEND.md` — Custom App layout, accessibility, measured scale and sources.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
-- `docs/SERVER.md` — the server: responsibilities, MemLeash boundary, safety model, installer, status.
+- `docs/SERVER.md` — user-facing behavior: when limits apply, safety, installer, status.
+  Wire and payload details belong in `docs/FRONTEND.md` / `docs/DEVELOPMENT.md`, not there.
 - `PRIVACY.md` / `SECURITY.md` — local data handling and the real security model.
 - `CHANGELOG.md` — user-facing change history (Keep a Changelog; preserve past entries).
 
@@ -68,8 +62,16 @@ Each document has one job. Do not copy the limiting rules into several files.
   kept in sync with `README.md`. Portuguese also exists as runtime UI localization in
   `app/src/i18n.ts`.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
-- Write plainly, like a developer explaining their own software. No marketing filler, no decorative
-  emojis or badges, no invented quotes or numbers.
+- Write plainly, like a developer explaining their own software. No marketing filler, no
+  decorative emojis or badges, no invented quotes or numbers.
+- User-facing text uses plain words (limits, process types, memory in use, release memory,
+  details, secret). Internal vocabulary (episode, floor, cap, token, helper, telemetry, beacon)
+  stays in code, on the wire and in contributor docs — and even there, prefer the plain name
+  when renaming is free. Never rename wire or persisted names for style.
+- Short paragraphs and bullets. No giant blocks in docs or comments; a comment says the why
+  once, in a line or two.
+- User docs and contributor docs are separate audiences. Do not repeat a disclaimer or a rule
+  in several files; state it once where it belongs and link.
 - Keep memory terminology precise: working set, private working set, commit size, page faults and
   pagefile I/O are distinct. Never describe a lower working set as memory freed, deleted or swapped.
 
