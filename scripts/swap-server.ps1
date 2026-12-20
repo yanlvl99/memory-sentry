@@ -1,6 +1,5 @@
-# Swap the running Memory Sentry server for a freshly built one without restarting Spotify.
-# The old instance restores its limits and exits, the new build takes its place, and the
-# plugin reconnects by itself on its next poll. Usage:
+# Swap the running server for a freshly built one without restarting Spotify: the old
+# instance releases its limits and exits, the plugin reconnects on its next poll. Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\swap-server.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\swap-server.ps1 -SkipBuild
 

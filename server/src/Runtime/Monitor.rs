@@ -127,7 +127,7 @@ let result = result.map(|processes| (processes, now_ms()));
 
     {
         let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Episode policy, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. Nothing is sent anywhere."), "info");
+        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Background limits, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. Nothing is sent anywhere."), "info");
     }
 
     loop {
@@ -631,7 +631,7 @@ pub(crate) fn execute_action(
         }
         episode::Action::Release { id } => {
             if state.active_caps.contains_key(&id) {
-                restore_one_record(state, id, "episode policy")
+                restore_one_record(state, id, "background rules")
             } else {
                 // Release anyway, then persist the removal: this is the retry
                 // path when the first release could not update the file.
@@ -644,7 +644,7 @@ pub(crate) fn execute_action(
             }
         }
         episode::Action::ReleaseAll => {
-            let (_, failed) = restore_undesired(state, "episode policy");
+            let (_, failed) = restore_undesired(state, "background rules");
             if failed > 0 {
                 Err(format!("{failed} process limit(s) could not be released"))
             } else {
