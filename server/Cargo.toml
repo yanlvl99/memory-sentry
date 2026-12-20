@@ -2,15 +2,13 @@
 members = ["crates/Core", "crates/Windows"]
 resolver = "2"
 
-# Module files are organized in PascalCase (matching the UI component convention); keep rustc from
-# warning about the resulting non-snake-case module names across every crate in the workspace.
+# Module files use PascalCase names; silence the snake-case lint for them.
 [workspace.lints.rust]
 non_snake_case = "allow"
 
-# Release tuning for the shipped server image. Fat LTO plus a single codegen unit lets every crate
-# inline across module boundaries, and stripping debug/symbol metadata shrinks the mapped image;
-# both directly reduce the resident code pages a tiny always-on process keeps warm. panic stays on
-# `unwind` on purpose: a panic in one connection thread must not abort the whole server.
+# Fat LTO, one codegen unit and stripped symbols keep the always-on
+# server's resident code small. Panic stays on unwind: one connection
+# thread panicking must not abort the whole server.
 [profile.release]
 lto = "fat"
 codegen-units = 1

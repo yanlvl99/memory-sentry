@@ -134,7 +134,7 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
                 .join("Links")
                 .join("spicetify.exe"),
         );
-        // WinGet package suffixes vary by version; sweep matching folders.
+        // WinGet package suffixes vary by version; check matching folders.
         let packages = root.join("Microsoft").join("WinGet").join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -494,8 +494,8 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
 
 /// Pre-split app would duplicate the icon.
 fn cleanup_legacy_custom_app(cli: &Path, legacy_listed: bool) {
-    // Every install used to pay a Spicetify CLI launch here even when the
-    // legacy app was never registered; only deregister when it is listed.
+    // Only deregister when listed: launching the Spicetify CLI on every
+    // install just to remove an app that was never registered is waste.
     if legacy_listed {
         let removal = format!("{LEGACY_APP_NAME}-");
         let _ = run_spicetify(

@@ -215,15 +215,16 @@ export function decodeStatus(payload: unknown): Status {
   const measurements = obj(root["telemetry"], "telemetry");
   const config = decodeConfig(root["config"]);
   const version = str(helper, "version", "helper");
-  // Unknown architecture only loses the matching-installer shortcut.
+  // An unknown architecture only loses the matching-installer download;
+  // the update screen falls back to the release page.
   const arch = str(helper, "architecture", "helper");
   if (!version) fail("helper.version");
   const rawTargets = arr(memory, "targets", "memory");
   return {
     helper: {
       version,
-      // Absent on an older server in a mixed pair; anything that is not a
-      // full commit hash reads as unknown, never as a different build.
+      // Absent from an older server; anything that is not a full commit
+      // hash reads as unknown, never as a different build.
       commit: typeof helper["commit"] === "string" && /^[0-9a-f]{40}$/i.test(helper["commit"])
         ? helper["commit"].toLowerCase()
         : "",

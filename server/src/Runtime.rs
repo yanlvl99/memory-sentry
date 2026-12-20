@@ -1120,7 +1120,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn never_all_triggers_off() {
@@ -1392,7 +1391,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_api_rejects_and_rolls_back() {
@@ -1420,7 +1418,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_clear_noop_unset() {
@@ -1457,7 +1454,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_actions_dispatch() {
@@ -1492,7 +1488,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.settings.manual_role_caps.is_empty());
         let _ = fs::remove_dir_all(base);
     }
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn config_clamps_and_writes_first() {
@@ -1640,7 +1635,6 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_handler_reconciles_immediately() {
@@ -1670,8 +1664,6 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
-    // Shipped-build semantics; debug builds surface the cap failure instead
-    // (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn clear_handler_reconciles_immediately() {
@@ -1700,7 +1692,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn tag_cap_api_and_round_trip() {
@@ -1837,7 +1828,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_cap_cardinality() {

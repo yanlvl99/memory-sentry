@@ -355,8 +355,8 @@ fn ambiguous_body(body: &str) -> bool {
 }
 
 /// Debug builds reject what shipped builds tolerate: unknown keys, wrong
-/// types and out-of-range config must fail a sweep script loudly instead
-/// of being ignored or clamped. Flat bodies only (see `ambiguous_body`).
+/// types and out-of-range values are errors, not ignored or clamped.
+/// Flat bodies only (see `ambiguous_body`).
 #[cfg(feature = "debug-tools")]
 fn debug_fields(body: &str) -> Result<Vec<(String, String)>, String> {
     let bytes = body.as_bytes();
@@ -596,8 +596,8 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
     {
         return Err("Too many manual limits.".to_string());
     }
-    // Debug sweeps must not record a cap for a process that is not there;
-    // the dashboard may still pre-set one in shipped builds.
+    // Debug builds must not record a limit for a process that is not
+    // there; the dashboard may still pre-set one.
     #[cfg(feature = "debug-tools")]
     if !descendants(state).iter().any(|(process, role)| {
         *role == key.0
@@ -633,9 +633,8 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     let key = manual_cap_key(state, body, "clearing")?;
     let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
-        // Debug sweeps still run the pass, so a cap failure surfaces
-        // first; a no-op clear is then an error, not ok. Shipped
-        // stays a no-op.
+        // Debug builds still run the pass, so a failure surfaces first;
+        // clearing nothing is then an error. Shipped stays a no-op.
         #[cfg(feature = "debug-tools")]
         {
             maybe_episode_optimize(state, now_ms(), memory_pressure())?;
@@ -1108,7 +1107,8 @@ pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // shortcut: framing limits need live runs; tests cover pure helpers.
+    // HTTP framing itself is only exercised against a running server;
+    // these tests cover the pure helpers behind it.
 
     #[cfg(feature = "debug-tools")]
     #[test]
