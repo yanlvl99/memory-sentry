@@ -316,7 +316,7 @@ mod tests {
             state.snapshot_captured_at_ms = now;
             let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         }
-        for (pid, cap_mb) in [(1, 32), (2, 43)] {
+        for (pid, cap_mb) in [(1, 32), (2, 32)] {
             let record = BackupRecord::new(cap_mb, false);
             state.active_caps.insert(episode::ProcessId { pid, creation_time: 100 }, record);
         }
@@ -505,7 +505,7 @@ mod tests {
         assert!(observe(&mut policy, 0, episode::WindowState::Minimized).is_empty());
         assert_eq!(
             observe(&mut policy, 10_000, episode::WindowState::Minimized),
-            vec![episode::Action::TrimAndCap { id, cap_mb: 43 }]
+            vec![episode::Action::TrimAndCap { id, cap_mb: 32 }]
         );
         assert_eq!(
             observe(&mut policy, 11_000, episode::WindowState::Foreground),
@@ -514,13 +514,13 @@ mod tests {
         assert!(observe(&mut policy, 12_000, episode::WindowState::Minimized).is_empty());
         assert_eq!(
             observe(&mut policy, 20_000, episode::WindowState::Minimized),
-            vec![episode::Action::TrimAndCap { id, cap_mb: 43 }]
+            vec![episode::Action::TrimAndCap { id, cap_mb: 32 }]
         );
         assert_eq!(
             retry_decision(episode::Action::ReleaseAll, true, true, false, None),
             RetryDecision::Execute(episode::Action::ReleaseAll)
         );
-        assert_eq!(policy.desired_cap(id), Some(43));
+        assert_eq!(policy.desired_cap(id), Some(32));
         assert_eq!(
             retry_decision(episode::Action::Release { id }, true, true, true, policy.desired_cap(id)),
             RetryDecision::Drop
@@ -625,7 +625,7 @@ mod tests {
                 processes: std::slice::from_ref(&renderer),
             });
         }
-        assert_eq!(state.policy.desired_cap(renderer.id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer.id), Some(32));
         for pid in [4, u32::MAX - 3] {
             let record = BackupRecord::new(16, false);
             state.active_caps.insert(episode::ProcessId { pid, creation_time: 100 }, record);
@@ -695,7 +695,7 @@ mod tests {
             state.pending_actions,
             vec![
                 (episode::Action::TrimAndCap { id: episode::ProcessId { pid: 1, creation_time: 100 }, cap_mb: 32 }, 20_000 + ACTION_RETRY_DELAY_MS),
-                (episode::Action::TrimAndCap { id: episode::ProcessId { pid: 2, creation_time: 100 }, cap_mb: 43 }, 20_000 + ACTION_RETRY_DELAY_MS),
+                (episode::Action::TrimAndCap { id: episode::ProcessId { pid: 2, creation_time: 100 }, cap_mb: 32 }, 20_000 + ACTION_RETRY_DELAY_MS),
                 (episode::Action::ReleaseAll, 20_000 + ACTION_RETRY_DELAY_MS),
             ]
         );
@@ -721,7 +721,7 @@ mod tests {
         assert!(state.last_action_failures.is_none(), "stale pass acts on nothing");
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
-            Some(43),
+            Some(32),
             "the episode stands"
         );
         assert_eq!(
@@ -867,14 +867,14 @@ mod tests {
         let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         state.snapshot_captured_at_ms = 20_000;
         let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         state.pending_actions.clear();
 
         let (status, _, payload) = api_action(&mut state, r#"{"action":"restoreNow"}"#);
         assert_eq!(status, 400);
         assert!(payload.contains("Unknown action"), "{payload}");
         assert!(!state.shutdown_requested);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
 
         for pid in [u32::MAX - 3, 4] {
             let record = BackupRecord::new(16, false);
@@ -894,7 +894,7 @@ mod tests {
         let failures = &state.last_action_failures.as_ref().expect("re-cap pass");
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         state.settings.manual_role_caps.insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = 21_500;
         let _ = maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
@@ -933,7 +933,7 @@ mod tests {
         state.client_state_at_ms = 10_000;
         state.snapshot_captured_at_ms = 20_000;
         let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43), "stale beacon still caps");
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32), "stale beacon still caps");
         state.client_state_at_ms = 21_000;
         state.snapshot_captured_at_ms = 21_000;
         let _ = maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
@@ -947,7 +947,7 @@ mod tests {
         let _ = maybe_episode_optimize(&mut state, 24_001, MemoryPressure::Normal);
         assert_eq!(
             state.policy.desired_cap(renderer_id),
-            Some(43),
+            Some(32),
             "fresh not-focused beacon still caps"
         );
         let _ = fs::remove_dir_all(base);
@@ -970,8 +970,8 @@ mod tests {
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.pending_actions = vec![
-            (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 43 }, 12_500),
-            (episode::Action::Cap { id: renderer_id, cap_mb: 43 }, 12_500),
+            (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 32 }, 12_500),
+            (episode::Action::Cap { id: renderer_id, cap_mb: 32 }, 12_500),
             (episode::Action::TrimAndCap { id: main_id, cap_mb: 32 }, 12_500),
             (episode::Action::Release { id: renderer_id }, 99_000),
             (episode::Action::ReleaseAll, 99_000),
@@ -1013,8 +1013,8 @@ mod tests {
             (episode::WindowState::Minimized, false, 15_000),
         ] {
             state.pending_actions = vec![
-                (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 43 }, 99_000),
-                (episode::Action::Cap { id: renderer_id, cap_mb: 43 }, 99_000),
+                (episode::Action::TrimAndCap { id: renderer_id, cap_mb: 32 }, 99_000),
+                (episode::Action::Cap { id: renderer_id, cap_mb: 32 }, 99_000),
                 (episode::Action::TrimAndCap { id: main_id, cap_mb: 32 }, 99_000),
             ];
             state.pending_actions.extend(releases.iter().copied());
@@ -1619,7 +1619,7 @@ accept_snapshot(&mut state, Vec::new(), now);
 
         let base = std::env::temp_dir().join(format!("mss-beacon-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         apply_window_state(&mut state, r#"{"focused":true,"visible":true}"#, now_ms());
         assert_eq!(state.policy.desired_cap(renderer_id), None);
         assert!(state.active_caps.is_empty(), "release landed in the handler");
@@ -1656,7 +1656,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(
             payload.contains(r#""capped":true"#)
                 && payload.contains(r#""roleManualCapMB":40"#)
-                && payload.contains(r#""limitMB":43"#),
+                && payload.contains(r#""limitMB":32"#),
             "response carries the capped target: {payload}"
         );
         assert!(
@@ -1691,7 +1691,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{"action":"clearManualCap","role":"Renderer"}"#,
         );
         assert_eq!(status, 200);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         assert!(
             payload.contains(r#""capped":true"#)
                 && payload.contains(r#""roleManualCapMB":null"#),
@@ -1901,8 +1901,8 @@ accept_snapshot(&mut state, Vec::new(), now);
             "policy range: {payload}"
         );
         assert!(payload.contains(r#""role":"Main""#) && payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":32"#), "main: {payload}");
-        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":43,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":43"#), "renderer: {payload}");
-        assert!(payload.contains(r#""subLabel":"network""#) && payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":16"#), "network utility: {payload}");
+        assert!(payload.contains(r#""capped":true,"manual":false,"limitMB":32,"roleManualCapMB":40,"tagManualCapMB":80,"defaultCapMB":32"#), "renderer: {payload}");
+        assert!(payload.contains(r#""subLabel":"network""#) && payload.contains(r#""capped":false,"manual":false,"limitMB":null,"roleManualCapMB":null,"tagManualCapMB":null,"defaultCapMB":12"#), "network utility: {payload}");
         // An active audio session decides the reported default, not the role.
         state.processes[2].is_audio = true;
         let payload = status_payload(&state);

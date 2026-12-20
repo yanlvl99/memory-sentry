@@ -52,7 +52,7 @@ pub struct Config {
     pub background_delay_ms: u64,
     manual_caps_mb: BTreeMap<(ProcessRole, Option<String>), u32>,
     /// Debug builds only: automatic floor overrides by role, applied
-    /// regardless of tag, audio or pressure. In-memory; never persisted.
+    /// regardless of audio or pressure. In-memory; never persisted.
     #[cfg(feature = "debug-tools")]
     automatic_caps_mb: BTreeMap<ProcessRole, u32>,
 }
@@ -103,21 +103,21 @@ impl Config {
         self
     }
 
-    fn automatic_cap_mb(&self, role: ProcessRole, tag: Option<&str>, audio_active: bool, pressure: MemoryPressure) -> u32 {
+    fn automatic_cap_mb(&self, role: ProcessRole, audio_active: bool, pressure: MemoryPressure) -> u32 {
         #[cfg(feature = "debug-tools")]
         if let Some(cap) = self.automatic_caps_mb.get(&role) {
             return *cap;
         }
-        default_cap_mb(role, tag, audio_active, pressure)
+        default_cap_mb(role, audio_active, pressure)
     }
 }
 
-pub fn provisional_floor_mb(role: ProcessRole, tag: Option<&str>) -> u32 {
+pub fn provisional_floor_mb(role: ProcessRole) -> u32 {
     match role {
-        ProcessRole::Main | ProcessRole::Gpu => 32,
-        ProcessRole::Renderer => 43,
-        ProcessRole::Utility if tag == Some("network") => 16,
-        ProcessRole::Utility | ProcessRole::Helper => 8,
+        ProcessRole::Main | ProcessRole::Renderer => 32,
+        ProcessRole::Gpu => 16,
+        ProcessRole::Utility => 12,
+        ProcessRole::Helper => 8,
         ProcessRole::Crashpad => 4,
         ProcessRole::Audio => 46,
     }
@@ -127,13 +127,12 @@ pub fn provisional_floor_mb(role: ProcessRole, tag: Option<&str>) -> u32 {
 /// not the role label; scarce memory uses the lower floor.
 pub fn default_cap_mb(
     role: ProcessRole,
-    tag: Option<&str>,
     audio_active: bool,
     pressure: MemoryPressure,
 ) -> u32 {
     let role = if audio_active { ProcessRole::Audio } else { role };
     match pressure {
-        MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role, tag),
+        MemoryPressure::High | MemoryPressure::Normal => provisional_floor_mb(role),
         MemoryPressure::Low => provisional_minimum_floor_mb(role),
     }
 }
@@ -220,11 +219,10 @@ impl Policy {
     pub fn default_cap_mb(
         &self,
         role: ProcessRole,
-        tag: Option<&str>,
         audio_active: bool,
         current: MemoryPressure,
     ) -> u32 {
-        self.config.automatic_cap_mb(role, tag, audio_active, self.episode.level.unwrap_or(current))
+        self.config.automatic_cap_mb(role, audio_active, self.episode.level.unwrap_or(current))
     }
 
     pub fn forget_caps(&mut self) {
@@ -274,7 +272,7 @@ impl Policy {
             ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
-            let automatic = self.config.automatic_cap_mb(process.role, process.tag.as_deref(), process.audio_active, level);
+            let automatic = self.config.automatic_cap_mb(process.role, process.audio_active, level);
             let cap_mb = self.config.manual_cap_mb(process.role, process.tag.as_deref()).unwrap_or(automatic);
 
             if !self.episode.trimmed.contains(&process.id) {
@@ -388,7 +386,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -434,7 +432,7 @@ mod tests {
                 high,
                 vec![Action::TrimAndCap {
                     id: id(1),
-                    cap_mb: provisional_floor_mb(role, None)
+                    cap_mb: provisional_floor_mb(role)
                 }],
                 "{role:?} high"
             );
@@ -443,7 +441,7 @@ mod tests {
                 normal,
                 vec![Action::TrimAndCap {
                     id: id(1),
-                    cap_mb: provisional_floor_mb(role, None)
+                    cap_mb: provisional_floor_mb(role)
                 }],
                 "{role:?} normal"
             );
@@ -456,7 +454,7 @@ mod tests {
                 }],
                 "{role:?} low"
             );
-            assert!(provisional_minimum_floor_mb(role) <= provisional_floor_mb(role, None));
+            assert!(provisional_minimum_floor_mb(role) <= provisional_floor_mb(role));
         }
     }
 
@@ -468,7 +466,7 @@ mod tests {
             first,
             vec![Action::TrimAndCap {
                 id: id(1),
-                cap_mb: 43
+                cap_mb: 32
             }]
         );
         assert!(observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes)
@@ -482,11 +480,11 @@ mod tests {
         // The reported default follows the locked episode level, not the
         // recovered instantaneous pressure.
         assert_eq!(
-            policy.default_cap_mb(ProcessRole::Renderer, None, false, MemoryPressure::High),
+            policy.default_cap_mb(ProcessRole::Renderer, false, MemoryPressure::High),
             8
         );
         assert_eq!(
-            policy.default_cap_mb(ProcessRole::Renderer, None, true, MemoryPressure::Normal),
+            policy.default_cap_mb(ProcessRole::Renderer, true, MemoryPressure::Normal),
             36
         );
         assert!(observe(&mut policy, 8_000, WindowState::Minimized, MemoryPressure::Low, &processes)
@@ -526,7 +524,7 @@ mod tests {
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::VisibleBackground, MemoryPressure::High, &processes),
             vec![
-                Action::TrimAndCap { id: id(1), cap_mb: 43 },
+                Action::TrimAndCap { id: id(1), cap_mb: 32 },
                 Action::TrimAndCap { id: id(2), cap_mb: 46 },
             ]
         );
@@ -624,7 +622,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 12_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -636,7 +634,7 @@ mod tests {
         policy.set_config(Config::default());
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
         policy.set_config(Config::default());
         assert!(observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes)
@@ -654,7 +652,7 @@ mod tests {
         policy.set_config(Config::default());
         assert_eq!(
             observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::Cap { id: id(1), cap_mb: 43 }]
+            vec![Action::Cap { id: id(1), cap_mb: 32 }]
         );
         policy.set_config(Config {
             triggers: Triggers::new(false, true, true).unwrap(),
@@ -798,7 +796,7 @@ mod tests {
                 Action::Release { id: id(1) },
                 Action::TrimAndCap {
                     id: recycled[0].id,
-                    cap_mb: 43
+                    cap_mb: 32
                 },
             ]
         );
@@ -809,14 +807,14 @@ mod tests {
     fn forget_caps_recaps() {
         let processes = [process(1, ProcessRole::Renderer)];
         let (mut policy, _) = acted(Config::default(), MemoryPressure::Normal, &processes);
-        assert_eq!(policy.desired_cap(id(1)), Some(43));
+        assert_eq!(policy.desired_cap(id(1)), Some(32));
         policy.forget_caps();
         assert_eq!(policy.desired_cap(id(1)), None);
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::Cap { id: id(1), cap_mb: 43 }]
+            vec![Action::Cap { id: id(1), cap_mb: 32 }]
         );
-        assert_eq!(policy.desired_cap(id(1)), Some(43));
+        assert_eq!(policy.desired_cap(id(1)), Some(32));
     }
 
     #[test]
@@ -838,7 +836,7 @@ mod tests {
         ];
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &both),
-            vec![Action::TrimAndCap { id: id(2), cap_mb: 8 }]
+            vec![Action::TrimAndCap { id: id(2), cap_mb: 12 }]
         );
         assert!(observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &both)
         .is_empty());
@@ -850,7 +848,7 @@ mod tests {
         let (mut policy, first) = acted(Config::default(), MemoryPressure::Normal, &processes);
         assert_eq!(
             first,
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Low, &processes),
@@ -881,7 +879,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 22_000, WindowState::Tray, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
         assert_eq!(
             observe(&mut policy, 23_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
@@ -946,7 +944,7 @@ mod tests {
         );
         assert_eq!(
             observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &both),
-            vec![Action::TrimAndCap { id: id(2), cap_mb: 8 }]
+            vec![Action::TrimAndCap { id: id(2), cap_mb: 12 }]
         );
     }
 
@@ -959,7 +957,7 @@ mod tests {
         });
         assert_eq!(
             observe(&mut policy, 1_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
         let mut policy = Policy::new(Config {
             background_delay_ms: 5_000,
@@ -970,7 +968,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -980,10 +978,10 @@ mod tests {
         let config = Config::default()
             .with_automatic_cap(ProcessRole::Renderer, 86)
             .with_automatic_cap(ProcessRole::Utility, 24);
-        // One floor per role: tag, audio and scarce pressure do not change it.
-        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, Some("#6"), true, MemoryPressure::Low), 86);
-        assert_eq!(config.automatic_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 24);
-        assert_eq!(config.automatic_cap_mb(ProcessRole::Main, None, false, MemoryPressure::Normal), 32);
+        // One floor per role: audio and scarce pressure do not change it.
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, true, MemoryPressure::Low), 86);
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Utility, false, MemoryPressure::Low), 24);
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Main, false, MemoryPressure::Normal), 32);
         let config = config.with_manual_cap(ProcessRole::Renderer, None, Some(40));
         let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &[process(1, ProcessRole::Renderer)]);
@@ -993,27 +991,25 @@ mod tests {
 
     #[test]
     fn floors_literals() {
-        // (role, normal floor, scarce floor); Audio is a field observation, not calibration.
+        // (role, normal floor, scarce floor).
         for (role, normal, scarce) in [
             (ProcessRole::Main, 32, 8),
-            (ProcessRole::Gpu, 32, 8),
-            (ProcessRole::Renderer, 43, 8),
-            (ProcessRole::Utility, 8, 4),
+            (ProcessRole::Gpu, 16, 8),
+            (ProcessRole::Renderer, 32, 8),
+            (ProcessRole::Utility, 12, 4),
             (ProcessRole::Crashpad, 4, 4),
             (ProcessRole::Helper, 8, 4),
             (ProcessRole::Audio, 46, 36),
         ] {
-            assert_eq!(provisional_floor_mb(role, None), normal, "{role:?} normal");
+            assert_eq!(provisional_floor_mb(role), normal, "{role:?} normal");
             assert_eq!(provisional_minimum_floor_mb(role), scarce, "{role:?} scarce");
         }
-        assert_eq!(provisional_floor_mb(ProcessRole::Utility, Some("network")), 16);
-        assert_eq!(provisional_floor_mb(ProcessRole::Utility, Some("storage")), 8);
-        assert_eq!(default_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 4);
-        assert_eq!(default_cap_mb(ProcessRole::Utility, Some("network"), true, MemoryPressure::Normal), 46);
+        assert_eq!(default_cap_mb(ProcessRole::Utility, false, MemoryPressure::Low), 4);
+        assert_eq!(default_cap_mb(ProcessRole::Utility, true, MemoryPressure::Normal), 46);
         let mut network = process(2, ProcessRole::Utility);
         network.tag = Some("network".to_owned());
         let (_, normal) = acted(Config::default(), MemoryPressure::Normal, std::slice::from_ref(&network));
-        assert_eq!(normal, vec![Action::TrimAndCap { id: id(2), cap_mb: 16 }]);
+        assert_eq!(normal, vec![Action::TrimAndCap { id: id(2), cap_mb: 12 }]);
         let (_, scarce) = acted(Config::default(), MemoryPressure::Low, std::slice::from_ref(&network));
         assert_eq!(scarce, vec![Action::TrimAndCap { id: id(2), cap_mb: 4 }]);
         let manual = Config::default()
@@ -1061,7 +1057,7 @@ mod tests {
             observe(&mut policy, 12_000, WindowState::Minimized, MemoryPressure::High, &processes),
             vec![Action::TrimAndCap {
                 id: id(1),
-                cap_mb: 43
+                cap_mb: 32
             }]
         );
     }
@@ -1074,7 +1070,7 @@ mod tests {
             actions,
             vec![Action::TrimAndCap {
                 id: id(1),
-                cap_mb: 43
+                cap_mb: 32
             }]
         );
         assert_eq!(
@@ -1090,7 +1086,7 @@ mod tests {
         observe(&mut policy, 0, WindowState::Tray, MemoryPressure::Normal, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::Tray, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -1101,7 +1097,7 @@ mod tests {
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Low, &processes);
         assert_eq!(
             observe(&mut policy, 2_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -1115,7 +1111,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 5_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -1127,7 +1123,7 @@ mod tests {
         observe(&mut policy, 10_000, WindowState::Minimized, MemoryPressure::Normal, &processes);
         assert_eq!(
             observe(&mut policy, 12_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
     #[test]
@@ -1222,7 +1218,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -1233,7 +1229,7 @@ mod tests {
         let (mut policy, actions) = acted(config, MemoryPressure::Normal, &processes);
         assert_eq!(
             actions,
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
         assert!(observe(&mut policy, 3_000, WindowState::VisibleBackground, MemoryPressure::High, &processes)
         .is_empty());
@@ -1256,7 +1252,7 @@ mod tests {
         }
         assert_eq!(
             observe(&mut policy, 0, WindowState::Tray, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
@@ -1272,7 +1268,7 @@ mod tests {
         });
         assert_eq!(
             observe(&mut policy, 3_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
-            vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
+            vec![Action::TrimAndCap { id: id(1), cap_mb: 32 }]
         );
     }
 
