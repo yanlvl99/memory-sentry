@@ -633,6 +633,15 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     let key = manual_cap_key(state, body, "clearing")?;
     let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
+        // Debug sweeps still run the pass, so a cap failure surfaces
+        // first; a no-op clear is then an error, not ok. Shipped
+        // stays a no-op.
+        #[cfg(feature = "debug-tools")]
+        {
+            maybe_episode_optimize(state, now_ms(), memory_pressure())?;
+            return Err("No manual cap to clear.".to_string());
+        }
+        #[cfg(not(feature = "debug-tools"))]
         return Ok(());
     }
     save_manual_cap(state, key, previous)?;
