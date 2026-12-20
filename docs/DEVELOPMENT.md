@@ -42,9 +42,10 @@ Test each change at the layer it lives in. Each layer proves only its own thing:
    packages build and the policy is correct. It never proves live behavior on Spotify.
 4. **Real-machine validation** is manual and stays required before a stable call: playback
    continuity, limit release, upgrade and uninstall on a Windows 10/11 desktop (see
-   `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol). The ARM64 MSI
-   is verified to install, limit Spotify when minimized and uninstall cleanly; feedback from
-   ARM64 hardware in daily use is still wanted.
+   `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
+
+ARM64 is supported the same way as x64. Feedback from people using ARM64 hardware day to
+day is welcome.
 
 Anything that needs a running Spotify is a manual step, not a mock of Win32.
 
