@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.75"
 publish = false
 license = "MPL-2.0"
-description = "Win32 installer image-path match, forced stop and setup primitives for Memory Sentry"
+description = "Windows OS/arch gate, install secret, single-instance lock and Spotify version read for Memory Sentry"
 
 [lib]
 name = "memory_sentry_windows"

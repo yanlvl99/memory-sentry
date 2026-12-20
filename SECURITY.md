@@ -9,7 +9,9 @@ investigate. Report vulnerabilities privately through GitHub private vulnerabili
 For everything else, use [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). For
 a bug report, paste the details copied from the dashboard (**Copy details**, and **Copy
 versions** for the version block). They contain no secret, file paths, process IDs, track names
-or raw error text. Review any log file yourself before attaching it to a public issue.
+or raw error text. The Debug mode copies in Details (**Copy status JSON**, **Copy activity log**) are
+raw instead, process IDs included. Review those, and any log file, yourself before attaching
+them to a public issue.
 
 ## Antivirus false positives
 
@@ -32,6 +34,6 @@ SmartScreen to install.
 
 ## Release trust
 
-Windows code signing and provenance attestations should be enabled when maintainers have the
-required credentials and workflow configuration. An unsigned build may still show SmartScreen
-warnings.
+Releases are currently unsigned: there is no code signing or provenance attestation yet, so
+Windows may show SmartScreen warnings. Only download from the official GitHub Releases page.
+Only the latest release is supported; report problems against it, not older builds.

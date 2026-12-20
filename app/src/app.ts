@@ -276,7 +276,7 @@ function redactedDetails(status: Status | null): string {
   return JSON.stringify(
     {
       app: "Memory Sentry",
-      versions: versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit),
+      versions: versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit, status.helper.architecture),
       windowState: status.spotify.windowState,
       config: status.config,
       pressureLevel: status.memory.pressureLevel,
@@ -685,11 +685,11 @@ export function App(): ReactElement {
 
   const copyDetails = (): void => void copyWithFeedback(redactedDetails(status), t.detailsCopied);
   const copyVersions = (): void => {
-    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit), t.versionsCopied);
+    if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit, status.helper.architecture), t.versionsCopied);
   };
   const reportIssue = (): void => {
     if (!status) return;
-    const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit);
+    const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit, status.helper.architecture);
     const url = issueUrl(versions, redactedDetails(status));
     if (url) window.open(url, "_blank", "noopener");
     else {
@@ -2065,6 +2065,7 @@ function Details(props: {
                 ),
               )
             : h("p", { className: "mss-empty" }, t.noEvents),
+          h("p", { className: "mss-hint" }, t.debugCopyNote),
           h(
             "div",
             { className: "mss-actions" },

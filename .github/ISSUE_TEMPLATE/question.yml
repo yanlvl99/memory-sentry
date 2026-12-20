@@ -27,12 +27,13 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: In the Memory Sentry dashboard, use **Copy versions** (Settings) and paste the result here. If the dashboard does not open, write the Memory Sentry, Spotify, Windows and Spicetify versions you can find.
+      description: In the Memory Sentry dashboard, use **Copy versions** (Settings) and paste the result here. If the dashboard does not open, write the Memory Sentry, Spotify, Windows and Spicetify versions and the architecture (x64 or ARM64) you can find.
       placeholder: |
         Memory Sentry: ...
         Spotify: ...
         Windows: ...
         Spicetify: ...
+        Architecture: x64 or ARM64
     validations:
       required: true
 

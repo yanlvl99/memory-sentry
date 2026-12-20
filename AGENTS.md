@@ -31,7 +31,7 @@ The installer (`installer/wix/Product.wxs`) is a per-user WiX v5 MSI shipping th
 
 ## Supported scope
 
-Spotify Desktop on Windows 10/11 desktop editions, x64, for a single Windows user who also has
+Spotify Desktop on Windows 10/11 desktop editions, x64 or ARM64, for a single Windows user who also has
 Spicetify. Windows Server, Windows 7/8/8.1, macOS and Linux are not supported. Status is in
 testing and subject to revalidation.
 
@@ -48,6 +48,7 @@ Each document has one job. Do not copy the limiting rules into several files.
 - `docs/INSTALLATION.md` — install, upgrade, repair, uninstall, data/log retention.
 - `docs/TROUBLESHOOTING.md` — symptoms and safe recovery steps.
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
+- `CONTRIBUTING.md` — how to contribute: scope, issue/PR flow, commit and changelog rules.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
 - `docs/FRONTEND.md` — Custom App layout, accessibility, measured scale and sources.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
@@ -63,7 +64,8 @@ Each document has one job. Do not copy the limiting rules into several files.
   `app/src/i18n.ts`.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
 - Write plainly, like a developer explaining their own software. No marketing filler, no
-  decorative emojis or badges, no invented quotes or numbers.
+  decorative emojis or badges (the README status badge is the one exception), no invented
+  quotes or numbers.
 - User-facing text uses plain words (limits, process types, memory in use, release memory,
   details, secret). Internal vocabulary (episode, floor, cap, token, helper) stays in code and
   contributor docs, and old wire names stay on the wire. Even in code, prefer the plain name

@@ -2,15 +2,12 @@
 
 ## Unreleased
 
-- Automatic limits readjusted: Renderer 32 MB (was 43), GPU 16 MB (was 32)
-  and Utility 12 MB for every tag (was 16 for `network`, 8 for the rest). Main 32 MB, Helper 8 MB,
-  Crashpad 4 MB, audio and the scarce-memory limits are unchanged.
-- Update check compares the build commit too: a release under the same version built from a
-  different commit now shows as an update, and dismissing it no longer hides a later re-release.
-  Copy versions shows the short build commit when known.
-- Dashboard, installer and docs now use plain words (process types, memory in use, release
-  memory, details) instead of internal terms. Issue forms ask what went wrong, not which part
-  of the program caused it.
+- ARM64 is a supported install like x64: download the MSI matching your PC; feedback from ARM64 hardware is welcome.
+- Automatic limits readjusted: Renderer 32 MB (was 43), GPU 16 MB (was 32), Utility 12 MB for every tag (was 16 for `network`, 8 for the rest); Main 32 MB, Helper 8 MB, Crashpad 4 MB, audio and scarce-memory limits unchanged.
+- Update check compares the build commit too, so a re-release under the same version shows as an update; Copy versions shows the short build commit when known.
+- Dashboard layout fits narrow panes without clipping, and setting sliders stay centered on their label row.
+- Dashboard, installer and docs use plain words (process types, memory in use, release memory, details); issue forms ask what went wrong and which architecture.
+- Copy versions and Copy details include the architecture (x64 or arm64); the raw debug copies warn they contain PIDs.
 
 ## 1.0.0-rc.12
 

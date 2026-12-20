@@ -11,6 +11,8 @@ Do not call the release stable until all required desktop tests are complete.
 - [ ] MSI file names and the server `--version` agree with `server/Cargo.toml` (the MSI
       ProductVersion is its numeric prefix, without any prerelease suffix).
 - [ ] The changelog accurately describes the unreleased changes.
+- [ ] Status wording matches reality everywhere it appears (README badge and intro, release
+      notes intro): release candidate while in testing, no stronger or weaker claim.
 - [ ] The README points at the GitHub Releases MSI as the only installation method.
 - [ ] No Node.js requirement remains for new installs. Any remaining Node dependency is
       documented as legacy recovery only.
@@ -18,7 +20,9 @@ Do not call the release stable until all required desktop tests are complete.
 ## Required Windows 10 and Windows 11 desktop validation
 
 - [ ] Install on a clean user account with Spotify Desktop and Spicetify already installed.
-- [ ] Setup rejects unsupported OS editions before modifying files.
+- [ ] On an unsupported OS edition (e.g. Windows Server) and with the wrong-architecture
+      MSI, setup fails with a clear message naming the problem (and, for architecture, the
+      matching installer to download) instead of half-configuring.
 - [ ] Setup is per-user, does not ask for admin, and does not alter antivirus, SmartScreen or
       firewall settings.
 - [ ] The recovery record is durably saved before each initial limit.
@@ -51,8 +55,13 @@ Do not call the release stable until all required desktop tests are complete.
 
 ## Public release
 
-- [ ] Create the version tag on the `main` commit being released. The publish workflow builds
-      and attaches the installers from that tag.
+- [ ] Bump `version` in `server/Cargo.toml` to the release version, and move the
+      `CHANGELOG.md` Unreleased bullets under a new `## <version>` heading (one `- ` bullet
+      per line; the release-notes builder rejects anything else), leaving a fresh empty
+      Unreleased section.
+- [ ] Cut the release from the `main` commit being released: create the version tag (`v*`)
+      on it, or push a commit starting with `chore(release): publish v`. The publish
+      workflow builds and attaches the installers.
 - [ ] CI passes on the exact release commit.
 - [ ] MSI files are attached to the correct release.
 - [ ] The release body is the version's `CHANGELOG.md` section under "What's changed", with

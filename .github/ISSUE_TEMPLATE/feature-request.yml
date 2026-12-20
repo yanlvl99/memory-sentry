@@ -10,7 +10,7 @@ body:
 
         Before you start:
         - Search [existing issues](https://github.com/yanlvl99/memory-sentry/issues) first.
-        - Keep the scope realistic: the supported release is Windows 10/11 x64 desktop with Spotify Desktop and Spicetify CLI. Standalone no-Spicetify mode and macOS/Linux are not implemented.
+        - Keep the scope realistic: the supported release is Windows 10/11 desktop (x64 or ARM64) with Spotify Desktop and Spicetify CLI. Standalone no-Spicetify mode and macOS/Linux are not implemented.
 
   - type: checkboxes
     id: preflight

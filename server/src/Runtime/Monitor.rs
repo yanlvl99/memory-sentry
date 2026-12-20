@@ -935,7 +935,7 @@ pub(crate) fn start_background_copy() -> Result<(), String> {
         .stderr(Stdio::from(stderr_log))
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Could not start the server: {e}"))
+        .map_err(|e| format!("Could not start the memory program: {e}"))
 }
 
 pub(crate) fn append_startup_log(path: &Path, message: &str) -> Result<(), String> {
@@ -974,7 +974,7 @@ pub fn launch_monitor() -> Result<(), String> {
     if request_status(settings.port, &settings.token).is_ok() {
         let _ = append_startup_log(
             &startup_path,
-            "An existing server instance passed the local API health check.",
+            "Memory Sentry is already running and answering.",
         );
         return Ok(());
     }
@@ -994,7 +994,7 @@ pub fn launch_monitor() -> Result<(), String> {
         "Detached monitor process spawned; waiting for the local API.",
     );
 
-    let mut last_error = String::from("The server did not respond before the timeout.");
+    let mut last_error = String::from("The memory program did not respond before the timeout.");
     for _ in 0..50 {
         match request_status(settings.port, &settings.token) {
             Ok(()) => {

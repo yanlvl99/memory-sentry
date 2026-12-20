@@ -159,7 +159,7 @@ export function checkResponse(payload: unknown): Obj {
   if (root["ok"] === false) throw decodeError(root, null);
   if (root["ok"] !== true) fail("$.ok");
   if (root["contractVersion"] !== API_VERSION) {
-    throw new ApiError("incompatible", "Dashboard/server version mismatch.");
+    throw new ApiError("incompatible", "Dashboard and memory program don't match.");
   }
   return root;
 }
@@ -276,7 +276,7 @@ export function decodeActionResponse(payload: unknown): Status {
 }
 
 export function decodeError(payload: unknown, status: number | null): ApiError {
-  let message = status === null ? "Server error." : `HTTP ${status}`;
+  let message = status === null ? "Memory Sentry error." : `HTTP ${status}`;
   let code: ErrorCode = "unknown";
   if (typeof payload === "object" && payload !== null) {
     const root = payload as Obj;

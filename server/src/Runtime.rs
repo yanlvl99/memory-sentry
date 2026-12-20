@@ -18,7 +18,7 @@ mod Monitor;
 pub use Api::debug_cli;
 pub use Setup::{
     check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
-    restore_limits_command, swap_server,
+    restore_limits_command,
 };
 
 pub(crate) use Store::*;
@@ -29,7 +29,7 @@ pub(crate) use Monitor::*;
 
 // Mirrors server/Cargo.toml at compile time.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-// CI build commit from build.rs; empty on a local build.
+// Build commit from build.rs; empty on a local build.
 const COMMIT: &str = env!("MSS_BUILD_COMMIT");
 const DEFAULT_PORT: u16 = 38472;
 const DEFAULT_HIDDEN_DELAY_SECONDS: f64 = 2.0;

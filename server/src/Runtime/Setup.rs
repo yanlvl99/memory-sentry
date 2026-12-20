@@ -20,23 +20,23 @@ fn load_app_token(index_path: &Path) -> Option<String> {
 
 fn write_configured_app(index_path: &Path, token: &str) -> Result<(), String> {
     let source =
-        fs::read_to_string(index_path).map_err(|e| format!("Custom App file is missing: {e}"))?;
+        fs::read_to_string(index_path).map_err(|e| format!("Dashboard file is missing: {e}"))?;
     let updated = if source.contains("__MSS_TOKEN__") {
         replace_token_declaration(&source, token)?
     } else if load_app_token(index_path).as_deref() == Some(token) {
         source
     } else {
-        return Err("The Custom App has no token placeholder and does not match the saved settings. Reinstall the signed-off package and retry.".to_string());
+        return Err("The dashboard does not match the saved settings. Run the latest installer again.".to_string());
     };
     let temp = index_path.with_extension("js.tmp");
-    fs::write(&temp, updated).map_err(|e| format!("Could not stage the Custom App: {e}"))?;
+    fs::write(&temp, updated).map_err(|e| format!("Could not prepare the dashboard file: {e}"))?;
     replace_file(&temp, index_path)
 }
 
 fn replace_token_declaration(source: &str, token: &str) -> Result<String, String> {
     const DECLARATION: &str = "const MSS_TOKEN = '__MSS_TOKEN__'";
     let start = source.find(DECLARATION).ok_or_else(|| {
-        "The Custom App holds the placeholder outside the token declaration. Reinstall the signed-off package and retry.".to_string()
+        "The dashboard file is not in the expected shape. Run the latest installer again.".to_string()
     })?;
     let mut updated = String::with_capacity(source.len() + token.len());
     updated.push_str(&source[..start]);
@@ -456,7 +456,7 @@ fn configure_spicetify(app_name: &str) -> Result<(PathBuf, bool), String> {
         )?;
         if !registered {
             return Err(spicetify_error(
-                "Spicetify could not register the Custom App",
+                "Spicetify could not register the dashboard",
                 &output,
             ));
         }
@@ -528,7 +528,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let native_arch = windows::native_arch()?;
     if built_arch != native_arch {
         return Err(format!(
-            "This Memory Sentry installer is built for {built_arch} PCs, but this machine is {native_arch}. Download and run the matching {native_arch} installer instead; nothing was changed."
+            "This Memory Sentry installer is built for {built_arch} PCs, but this machine is {native_arch}. Download and run the matching {native_arch} installer instead."
         ));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -544,7 +544,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let index_path = app_dir.join("index.js");
     if !index_path.is_file() || !app_dir.join("manifest.json").is_file() {
         return Err(
-            "The Spicetify Custom App package is incomplete (index.js or manifest.json missing)."
+            "The dashboard package is incomplete (index.js or manifest.json missing)."
                 .to_string(),
         );
     }
@@ -565,7 +565,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     cleanup_legacy_custom_app(&cli, legacy_listed);
     if let Err(error) = launch_monitor() {
         return Err(stop_monitor_after_setup_failure(&format!(
-            "Could not start the server before applying Spicetify: {error}"
+            "Could not start the memory program before applying Spicetify: {error}"
         )));
     }
     if let Err(error) = apply_spicetify(&cli) {
@@ -578,7 +578,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     }
     cleanup_legacy_startup();
     println!("{APP_NAME} configured for {os_name} build {build}.");
-    println!("Server: {}", base.display());
+    println!("Memory program: {}", base.display());
     println!("Dashboard: {}", app_dir.display());
     println!("Current-user startup is registered and the local API passed its health check. Nothing is uploaded.");
     Ok(())
@@ -659,7 +659,7 @@ fn unregister_spicetify() -> Result<(), String> {
     )?;
     if !removed {
         return Err(spicetify_error(
-            "Spicetify could not unregister the Custom App",
+            "Spicetify could not unregister the dashboard",
             &output,
         ));
     }
@@ -677,17 +677,17 @@ fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> 
         };
     }
     if !helper.is_file() {
-        return Err("An old Node-based install left saved limits, but its helper.js is missing. Release those limits before migrating; the recovery file was kept.".to_string());
+        return Err("An old Node-based install left saved limits, but the old helper.js file is missing. Release those limits before migrating; the recovery file was kept.".to_string());
     }
     stop_legacy_node_helper(legacy)?;
-    let node = find_node().ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so its helper can release them, then run setup again.")?;
+    let node = find_node().ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so the old program can release them, then run setup again.")?;
     let result = Command::new(node)
         .arg(&helper)
         .arg("--restore-limits")
         .output()
-        .map_err(|e| format!("Could not start the old helper to release its limits: {e}"))?;
+        .map_err(|e| format!("Could not start the old program to release its limits: {e}"))?;
     if !result.status.success() {
-        return Err("The old helper could not release every limit. Setup stopped and the recovery file was kept.".to_string());
+        return Err("The old program could not release every limit. Setup stopped and the recovery file was kept.".to_string());
     }
     cleanup_legacy_node_files(legacy)
 }
@@ -738,75 +738,6 @@ pub fn prepare_upgrade() -> Result<(), String> {
     Ok(())
 }
 
-pub fn swap_server(new_exe_arg: &str) -> Result<(), String> {
-    let source = PathBuf::from(new_exe_arg);
-    if !source.is_file() {
-        return Err(format!(
-            "New server executable not found at {}.",
-            source.display()
-        ));
-    }
-    let program = program_dir()?;
-    let data = data_dir()?;
-    let settings_path = data.join("settings.json");
-    let installed_exe = program.join("MemorySentry.exe");
-    let pid_file = data.join("helper.pid");
-
-    // Stop the running instance first; it restores limits before exiting.
-    if settings_path.exists() {
-        let settings = load_settings(&settings_path)?;
-        let _ = request_shutdown(settings.port, &settings.token);
-        thread::sleep(Duration::from_millis(400));
-    }
-    for _ in 0..50 {
-        let active_pid = fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok());
-        if active_pid
-            .map(|pid| memleash::ProcessId::from_pid(pid).and_then(memleash::image_path).is_ok_and(|actual| windows::image_path_matches(&actual, &installed_exe)))
-            .unwrap_or(false)
-        {
-            thread::sleep(Duration::from_millis(100));
-        } else {
-            break;
-        }
-    }
-    // Ignored shutdown: force-stop.
-    windows::force_terminate_installed_process(&installed_exe)?;
-
-    // Swap needs the exe released.
-    let same_file = source
-        .canonicalize()
-        .ok()
-        .map(|value| installed_exe.canonicalize().ok() == Some(value))
-        .unwrap_or(false);
-    if !same_file {
-        fs::create_dir_all(&program).map_err(|e| e.to_string())?;
-        fs::copy(&source, &installed_exe)
-            .map_err(|e| format!("Could not replace {}: {e}", installed_exe.display()))?;
-    }
-
-    let launch = Command::new(&installed_exe)
-        .arg("--launch")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Could not relaunch the server: {e}"))?;
-    if !launch.success() {
-        return Err(
-            "The new server did not pass its local API health check. See logs\\startup.log."
-                .to_string(),
-        );
-    }
-    println!(
-        "Memory Sentry server swapped to the new build at {}.",
-        installed_exe.display()
-    );
-    println!("Spotify was not restarted. The plugin reconnects by itself within a few seconds.");
-    Ok(())
-}
-
 pub fn pre_uninstall() -> Result<(), String> {
     windows::detach_stdio_from_children();
     // Do not make the user close Spotify just to uninstall.
@@ -821,7 +752,7 @@ pub fn pre_uninstall() -> Result<(), String> {
     // already replaces an invalid token while preserving the other settings.
     wipe_token(&base.join("settings.json"))?;
     wipe_token(&install_dir()?.join("settings.json"))?;
-    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder; the access token was erased.");
+    println!("Memory Sentry was stopped, recovery was attempted, and startup/app registration was removed. Logs remain in the data folder; the secret was erased.");
     Ok(())
 }
 
@@ -872,7 +803,7 @@ fn request_shutdown(port: u16, token: &str) -> Result<(), String> {
     )?;
     if !response.starts_with("HTTP/1.1 200") {
         return Err(format!(
-            "Server did not confirm restoration: {}",
+            "The memory program did not confirm the limits were released: {}",
             response.lines().next().unwrap_or("no response")
         ));
     }
@@ -1004,16 +935,16 @@ fn stop_legacy_node_helper(base: &Path) -> Result<(), String> {
             HelperIdentity::NotHelper => continue,
             HelperIdentity::Ambiguous => {
                 return Err(format!(
-                    "Node PID {} may run the legacy helper; identity could not be confirmed and recovery files were preserved.",
+                    "Node PID {} may run the old program; identity could not be confirmed and recovery files were preserved.",
                     process.id.pid
                 ));
             }
         }
         if !memleash::terminate(process.id, 1, Duration::from_secs(3)).map_err(|error| {
-            format!("Could not stop legacy helper PID {}; recovery files were preserved: {error}", process.id.pid)
+            format!("Could not stop the old program (PID {}); recovery files were preserved: {error}", process.id.pid)
         })? {
             return Err(format!(
-                "Legacy helper PID {} did not exit; recovery files were preserved.",
+                "The old program (PID {}) did not exit; recovery files were preserved.",
                 process.id.pid
             ));
         }
@@ -1038,7 +969,7 @@ fn cleanup_legacy_node_files(base: &Path) -> Result<(), String> {
 pub fn restore_limits_command() -> Result<(), String> {
     let base = data_dir()?;
     if install_dir().is_ok_and(|dir| dir.join("working-set-backup.json").exists()) {
-        return Err("This install still has limits saved by the old Node-based version. Use its helper to release them before changing versions.".to_string());
+        return Err("This install still has limits saved by the old Node-based version. Release them with that version before changing versions.".to_string());
     }
     let backup_path = base.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
@@ -1252,6 +1183,6 @@ mod tests {
     fn replace_token_declaration_fails_closed_on_a_stray_literal() {
         let source = "const OTHER = '__MSS_TOKEN__';";
         let err = replace_token_declaration(source, TOKEN).unwrap_err();
-        assert!(err.contains("outside the token declaration"));
+        assert!(err.contains("not in the expected shape"));
     }
 }
