@@ -1,4 +1,4 @@
-// Embeds the CI build commit so the dashboard can tell two builds of the
+// Embeds the build commit so the dashboard can tell two builds of the
 // same version apart. Only GITHUB_SHA counts: a local build embeds empty,
 // which the dashboard treats as "commit unknown" (no same-version update,
 // no hash in Copy versions), and there is no git state to watch.

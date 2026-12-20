@@ -128,8 +128,8 @@ pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
     if status != 0 {
         return Err(format!("RtlGetVersion returned NTSTATUS 0x{:08X}", status as u32));
     }
-    // Internal debug builds run on CI's Windows Server runners; shipped
-    // builds keep rejecting Server. This is not Server support.
+    // Only debug builds accept Windows Server; shipped builds reject it.
+    // This is not Server support.
     #[cfg(not(feature = "debug-tools"))]
     if info.product_type != 1 {
         return Err("Windows Server editions are not supported".to_string());

@@ -78,9 +78,9 @@ jobs:
           if-no-files-found: error
           path: |
             dist/MemorySentryForSpicetify-*.msi
-      # After the upload on purpose: debug MSIs are built here but never
-      # uploaded as artifacts. build-package.ps1 owns the version, MSI
-      # names and the host smoke check (--version/--self-test/--check-os).
+      # After the upload on purpose: debug MSIs are a build check only and
+      # must not ship as artifacts. build-package.ps1 owns the version, MSI
+      # names and the host checks (--version/--self-test/--check-os).
       - name: Build debug MSIs
         shell: pwsh
         run: |
