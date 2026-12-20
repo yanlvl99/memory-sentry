@@ -111,9 +111,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
 let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     // Named by availability so it cannot read backwards.
     let pressure_str = match state.current_pressure {
-        MemoryPressure::Low => "scarce",
+        MemoryPressure::Scarce => "scarce",
         MemoryPressure::Normal => "normal",
-        MemoryPressure::High => "plentiful",
+        MemoryPressure::Plentiful => "plentiful",
     };
     let memory = format!(
         "{{\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}]}}",

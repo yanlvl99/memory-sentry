@@ -4,12 +4,13 @@ pub mod episode;
 pub const MIN_CAP_MB: u32 = 4;
 pub const MAX_CAP_MB: u32 = 256;
 
-/// Memory availability: `High` is plentiful, `Low` is scarce; ordering tightens.
+/// How much memory the system has free. Ordering tightens: plentiful,
+/// then normal, then scarce, so `max` picks the tighter reading.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MemoryPressure {
-    High,
+    Plentiful,
     Normal,
-    Low,
+    Scarce,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

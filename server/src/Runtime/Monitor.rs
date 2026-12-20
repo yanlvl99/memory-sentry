@@ -514,8 +514,8 @@ fn restore_records(
 
 pub(crate) fn pressure_of(availability: memleash::MemoryAvailability) -> MemoryPressure {
     match availability {
-        memleash::MemoryAvailability::Low => MemoryPressure::Low,
-        memleash::MemoryAvailability::High => MemoryPressure::High,
+        memleash::MemoryAvailability::Low => MemoryPressure::Scarce,
+        memleash::MemoryAvailability::High => MemoryPressure::Plentiful,
         memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
     }
 }

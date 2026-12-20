@@ -573,7 +573,7 @@ mod tests {
         state.pending_actions.clear();
         let audio_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.pending_actions.push((episode::Action::TrimAndCap { id: audio_id, cap_mb: 46 }, 30_000));
-        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Plentiful);
         // Fake pids fail; the due audio retry runs as Cap, no second trim.
         let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert!(failures.iter().filter(|failure| failure.contains("Cap") && failure.contains("pid: 2") && failure.contains("cap_mb: 46")).count() >= 2, "{failures:?}");
@@ -910,7 +910,7 @@ mod tests {
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         state.snapshot_captured_at_ms = 22_000;
-        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Scarce);
         assert_eq!(state.pending_actions, pending_before, "no pass re-caps after shutdown");
         let _ = fs::remove_dir_all(base);
     }
@@ -965,7 +965,7 @@ mod tests {
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         state.snapshot_captured_at_ms = 10_000;
-        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Plentiful);
         assert!(state.pending_actions.is_empty());
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -978,7 +978,7 @@ mod tests {
         ];
         state.window_state = episode::WindowState::Foreground;
         state.snapshot_captured_at_ms = 10_500;
-        let _ = maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_500, MemoryPressure::Plentiful);
         assert_eq!(
             state.pending_actions,
             vec![
@@ -988,9 +988,9 @@ mod tests {
         );
         state.window_state = episode::WindowState::Minimized;
         state.snapshot_captured_at_ms = 11_000;
-        let _ = maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 11_000, MemoryPressure::Plentiful);
         state.snapshot_captured_at_ms = 12_500;
-        let _ = maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 12_500, MemoryPressure::Plentiful);
         assert!(
             state.pending_actions.iter().all(|(action, _)| matches!(
                 action,
@@ -1000,7 +1000,7 @@ mod tests {
             state.pending_actions
         );
         state.snapshot_captured_at_ms = 13_001;
-        let _ = maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 13_001, MemoryPressure::Plentiful);
         let failures = &state.last_action_failures.as_ref().expect("cap pass");
         assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
         assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
@@ -1021,7 +1021,7 @@ mod tests {
             state.window_state = window;
             state.settings.enabled = enabled;
             state.snapshot_captured_at_ms = now;
-            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::High);
+            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::Plentiful);
             assert_eq!(state.pending_actions, releases, "purge on {window:?} enabled={enabled}");
         }
         let _ = fs::remove_dir_all(base);
@@ -1319,9 +1319,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         let base = std::env::temp_dir().join(format!("mss-pressure-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for (pressure, label) in [
-            (MemoryPressure::Low, "scarce"),
+            (MemoryPressure::Scarce, "scarce"),
             (MemoryPressure::Normal, "normal"),
-            (MemoryPressure::High, "plentiful"),
+            (MemoryPressure::Plentiful, "plentiful"),
         ] {
             state.current_pressure = pressure;
             let payload = status_payload(&state);
@@ -1330,13 +1330,13 @@ accept_snapshot(&mut state, Vec::new(), now);
                 "{pressure:?} must read {label}: {payload}"
             );
         }
-        state.current_pressure = MemoryPressure::High;
-        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
-        assert_eq!(state.current_pressure, MemoryPressure::Low);
+        state.current_pressure = MemoryPressure::Plentiful;
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Scarce);
+        assert_eq!(state.current_pressure, MemoryPressure::Scarce);
         for (availability, pressure) in [
-            (memleash::MemoryAvailability::Low, MemoryPressure::Low),
+            (memleash::MemoryAvailability::Low, MemoryPressure::Scarce),
             (memleash::MemoryAvailability::Normal, MemoryPressure::Normal),
-            (memleash::MemoryAvailability::High, MemoryPressure::High),
+            (memleash::MemoryAvailability::High, MemoryPressure::Plentiful),
         ] {
             assert_eq!(pressure_of(availability), pressure);
         }
@@ -1909,13 +1909,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""role":"Utility""#) && payload.contains(r#""defaultCapMB":46"#), "audio utility: {payload}");
         // Instantaneous scarcity alone does not move the reported default:
         // the running episode locked the normal level.
-        state.current_pressure = MemoryPressure::Low;
+        state.current_pressure = MemoryPressure::Scarce;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""defaultCapMB":46"#), "locked normal audio utility: {payload}");
         // Once an observation escalates the episode to scarce, the reported
         // default stays at the scarce floor after pressure recovers.
         state.snapshot_captured_at_ms = now_ms();
-        let _ = maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Scarce);
         state.current_pressure = MemoryPressure::Normal;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
