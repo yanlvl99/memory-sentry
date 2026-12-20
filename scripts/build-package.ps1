@@ -89,6 +89,12 @@ foreach ($arch in $Architectures) {
             }
             & $Binary "--self-test"
             if ($LASTEXITCODE -ne 0) { throw "The " + $Name + " binary self-test failed." }
+            # Debug builds must accept this host (Windows Server on CI);
+            # shipped builds reject Server, so only check with -DebugTools.
+            if ($DebugTools) {
+                & $Binary "--check-os"
+                if ($LASTEXITCODE -ne 0) { throw "The debug " + $Name + " binary rejected this OS." }
+            }
         }
 
         Copy-Item -LiteralPath $Binary -Destination (Join-Path $Stage "MemorySentry.exe") -Force
