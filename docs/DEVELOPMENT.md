@@ -26,8 +26,8 @@ For the resulting Windows binary, these commands do not apply limits:
     server\target\x86_64-pc-windows-msvc\release\memory-sentry-server.exe --version
     server\target\x86_64-pc-windows-msvc\release\memory-sentry-server.exe --self-test
 
-The OS check must be run on a Windows 10/11 desktop edition. GitHub-hosted Windows runners are
-Windows Server, which the product intentionally rejects.
+The OS check must be run on a Windows 10/11 desktop edition; Windows Server is
+intentionally rejected.
 
 ## Testing layers and what each proves
 
@@ -131,18 +131,6 @@ Rules worth knowing:
   pass fails to apply, so check the exit code. Clearing a manual limit that is not set also
   errors in debug builds (the pass still runs first); shipped builds treat it as a no-op.
 
-## Swap a server build while testing
-
-To test a new server build without restarting Spotify or the plugin, run:
-
-    powershell -ExecutionPolicy Bypass -File scripts\swap-server.ps1
-
-The script builds the release binary (pass `-SkipBuild` to reuse the last build) and runs
-`memory-sentry-server.exe --swap <exe>`. The running instance releases its limits back to the
-Windows defaults and exits, the new build replaces it in
-`%LOCALAPPDATA%\Programs\MemorySentryForSpicetify`, and the monitor relaunches. The plugin
-reconnects by itself on its next poll, so Spotify stays open throughout.
-
 ## Architecture
 
 The server is Rust; the Custom App is TypeScript bundled to one JavaScript file served to
@@ -164,7 +152,7 @@ Spotify.
   binary's modules for setup and CLI actions, persistence and the event log, the loopback API,
   and the background monitor. The Spotify profile is MemLeash's Chromium preset, classification
   only, in `Monitor.rs`.
-- `server/src/main.rs` — entry point dispatching configure, monitor, launch, swap and uninstall.
+- `server/src/main.rs` — entry point dispatching configure, monitor, launch and uninstall.
 - `installer/wix/Product.wxs` — per-user MSI definition, install wizard and custom actions.
 - [BENCHMARKING.md](BENCHMARKING.md) — repeatable RAM and interaction-latency tests.
 - [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release gates.
