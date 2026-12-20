@@ -569,7 +569,7 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
     }
     #[cfg(feature = "debug-tools")]
     for ((role, tag, scarce), cap_mb) in &settings.automatic_caps {
-        config = config.with_automatic_cap(*role, tag.as_deref(), *scarce, Some(*cap_mb));
+        config = config.with_automatic_cap(*role, tag.as_deref(), *scarce, *cap_mb);
     }
     config
 }
@@ -742,7 +742,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
         config.enabled = false;
     }
     #[cfg(feature = "debug-tools")]
-    if state.debug_apply_now {
+    if state.debug_apply_now && config.triggered(window) && snapshot_fresh(state, now) {
         config.background_delay_ms = 0;
         state.debug_apply_now = false;
     }

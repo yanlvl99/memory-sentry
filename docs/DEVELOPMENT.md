@@ -73,18 +73,27 @@ dashboard (token/port read from the settings file, never printed):
     MemorySentry.exe --debug action '{"action":"clearManualCap","role":"Renderer"}'
     MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
     MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Utility","tag":"network","scarce":true,"capMB":24}'
+    MemorySentry.exe --debug action '{"action":"clearAutomaticFloor","role":"Renderer"}'
     MemorySentry.exe --debug action '{"action":"clearAutomaticFloors"}'
     MemorySentry.exe --debug action '{"action":"setDebugWindow","state":"minimized"}'
     MemorySentry.exe --debug action '{"action":"applyCaps"}'
     MemorySentry.exe --debug action '{"action":"releaseCaps"}'
     MemorySentry.exe --debug action '{"action":"trimRole","role":"Renderer"}'
 
-`status` returns config (incl. debug automatic floors), window state and per-process role/tag,
+`status` returns config (incl. debug automatic floors), a `debug` block (`window` override or
+null, `holdReleased`, `applyPending`), the real window state and per-process role/tag,
 working set, private working set, CPU %, page faults/s, capped/manual and limit/default caps —
 enough to sweep caps and record WS/page faults/CPU per step. Manual caps, triggers and delay
 persist like dashboard edits; automatic floors and the debug window are in-memory only and reset
 on restart. `applyCaps` skips the background delay for one pass; `releaseCaps` releases and holds
-released until the next `applyCaps`. Manual caps still win over automatic floors.
+released until the next `applyCaps`. Manual caps still win over automatic floors. Floors are
+4-256 MB; a process with active audio uses the `Audio` floor, not its role floor, and an
+episode already locked scarce keeps scarce floors until it ends, so set both normal and
+`scarce` floors for a sweep step. `setDebugWindow` states: `foreground`, `background-visible`,
+`minimized`, `tray`, `unknown`, `clear`. `applyCaps` needs the server enabled, the matching
+trigger on and a fresh Spotify snapshot; until then it stays pending (`applyPending` in
+status) instead of being spent. The debug MSI replaces a normal install of the same version
+(same UpgradeCode), and vice versa.
 
 ## Swap a server build while testing
 

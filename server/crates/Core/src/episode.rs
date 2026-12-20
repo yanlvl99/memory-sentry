@@ -98,18 +98,9 @@ impl Config {
     }
 
     #[cfg(feature = "debug-tools")]
-    pub fn with_automatic_cap(mut self, role: ProcessRole, tag: Option<&str>, scarce: bool, cap_mb: Option<u32>) -> Self {
-        let key = (role, tag.map(str::to_owned), scarce);
-        match cap_mb {
-            Some(cap) => { self.automatic_caps_mb.insert(key, cap.max(MIN_CAP_MB)); }
-            None => { self.automatic_caps_mb.remove(&key); }
-        }
+    pub fn with_automatic_cap(mut self, role: ProcessRole, tag: Option<&str>, scarce: bool, cap_mb: u32) -> Self {
+        self.automatic_caps_mb.insert((role, tag.map(str::to_owned), scarce), cap_mb.max(MIN_CAP_MB));
         self
-    }
-
-    #[cfg(feature = "debug-tools")]
-    pub fn automatic_caps(&self) -> &BTreeMap<(ProcessRole, Option<String>, bool), u32> {
-        &self.automatic_caps_mb
     }
 
     fn automatic_cap_mb(&self, role: ProcessRole, tag: Option<&str>, audio_active: bool, pressure: MemoryPressure) -> u32 {
@@ -994,8 +985,8 @@ mod tests {
     #[test]
     fn debug_automatic_floor_override() {
         let config = Config::default()
-            .with_automatic_cap(ProcessRole::Renderer, None, false, Some(86))
-            .with_automatic_cap(ProcessRole::Utility, Some("network"), true, Some(24));
+            .with_automatic_cap(ProcessRole::Renderer, None, false, 86)
+            .with_automatic_cap(ProcessRole::Utility, Some("network"), true, 24);
         assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, Some("#6"), false, MemoryPressure::Normal), 86);
         assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, None, false, MemoryPressure::Low), 8);
         assert_eq!(config.automatic_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 24);

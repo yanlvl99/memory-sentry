@@ -48,6 +48,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
+      - name: Run debug-tools tests on Windows
+        run: cargo test --manifest-path server/Cargo.toml --workspace --features debug-tools --locked
       - name: Build server for Windows x64
         run: cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
       - name: Verify safe binary commands

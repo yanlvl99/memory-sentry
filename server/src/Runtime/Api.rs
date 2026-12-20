@@ -116,6 +116,21 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         "{{\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}]}}",
         private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf
     );
+    #[cfg(feature = "debug-tools")]
+    let debug_state = format!(
+        ",\"debug\":{{\"window\":{},\"holdReleased\":{},\"applyPending\":{}}}",
+        json_opt_str(state.debug_window.map(|w| match w {
+            episode::WindowState::Foreground => "foreground",
+            episode::WindowState::VisibleBackground => "background-visible",
+            episode::WindowState::Minimized => "minimized",
+            episode::WindowState::Tray => "tray",
+            episode::WindowState::Unknown => "unknown",
+        })),
+        state.debug_hold_released,
+        state.debug_apply_now
+    );
+    #[cfg(not(feature = "debug-tools"))]
+    let debug_state = "";
     let telemetry = format!(
         "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
         json_opt_num(state.telemetry.last_restore_duration_ms),
@@ -125,7 +140,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
 
     format!(
-        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"commit\":{},\"startedAt\":{},\"architecture\":{},\"windowsVersion\":{}}},\"spotify\":{{\"version\":{},\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]}}",
+        "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"commit\":{},\"startedAt\":{},\"architecture\":{},\"windowsVersion\":{}}},\"spotify\":{{\"version\":{},\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]{}}}",
         API_VERSION,
         json_quote(VERSION),
         json_quote(COMMIT),
@@ -141,7 +156,8 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         memory,
         telemetry,
         json_quote(&state.last_error),
-        events_buf
+        events_buf,
+        debug_state
     )
 }
 
@@ -330,9 +346,15 @@ fn ambiguous_body(body: &str) -> bool {
         || flat.matches('{').count() != 1
         || flat.matches('}').count() != 1
         || body.contains('\\')
-        || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible", "scarce", "state"]
+        || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
             .iter()
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
+        || {
+            #[cfg(feature = "debug-tools")]
+            { ["scarce", "state"].iter().any(|key| body.matches(&format!("\"{key}\"")).count() > 1) }
+            #[cfg(not(feature = "debug-tools"))]
+            { false }
+        }
 }
 
 fn manual_cap_key(
@@ -402,8 +424,7 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
 }
 
 #[cfg(feature = "debug-tools")]
-fn debug_floor_key(state: &AppState, body: &str) -> Result<(ProcessRole, Option<String>, bool), String> {
-    let _ = state;
+fn debug_floor_key(body: &str) -> Result<(ProcessRole, Option<String>, bool), String> {
     let role = parse_json_string(body, "role")
         .and_then(|value| ProcessRole::from_label(&value))
         .ok_or_else(|| "A valid process role is required.".to_string())?;
@@ -416,26 +437,37 @@ fn debug_floor_key(state: &AppState, body: &str) -> Result<(ProcessRole, Option<
             return Err("A valid process tag is required.".to_string());
         }
     }
-    Ok((role, tag, parse_json_bool(body, "scarce").unwrap_or(false)))
+    let scarce = parse_json_bool(body, "scarce");
+    if scarce.is_none() && body.contains("\"scarce\"") {
+        return Err("scarce must be true or false.".to_string());
+    }
+    Ok((role, tag, scarce.unwrap_or(false)))
 }
 
 #[cfg(feature = "debug-tools")]
 pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Option<Result<(), String>> {
     let result = match action {
+        #[cfg(feature = "debug-tools")]
         "setAutomaticFloor" => (|| {
-            let key = debug_floor_key(state, body)?;
+            let key = debug_floor_key(body)?;
             let cap_mb = parse_json_number(body, "capMB")
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or("A whole-number limit is required.")?;
             if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
                 return Err(format!("Automatic floors must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."));
             }
+            if !state.settings.automatic_caps.contains_key(&key)
+                && state.settings.automatic_caps.len() >= MAX_MANUAL_CAPS
+            {
+                return Err("Too many automatic floors.".to_string());
+            }
             state.settings.automatic_caps.insert(key, cap_mb);
             maybe_episode_optimize(state, now_ms(), memory_pressure());
             Ok(())
         })(),
+        #[cfg(feature = "debug-tools")]
         "clearAutomaticFloor" => (|| {
-            let key = debug_floor_key(state, body)?;
+            let key = debug_floor_key(body)?;
             state.settings.automatic_caps.remove(&key);
             maybe_episode_optimize(state, now_ms(), memory_pressure());
             Ok(())
@@ -453,6 +485,9 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
         }
         "releaseCaps" => {
             state.debug_hold_released = true;
+            // Disabled pass resets the episode (trimmed set + locked level),
+            // so the next applyCaps trims fresh at current pressure.
+            maybe_episode_optimize(state, now_ms(), memory_pressure());
             let (_, failed) = restore_all(state, "debug release");
             state.policy.forget_caps();
             state.pending_actions.clear();
@@ -463,6 +498,7 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
                 Ok(())
             }
         }
+        #[cfg(feature = "debug-tools")]
         "setDebugWindow" => (|| {
             state.debug_window = match parse_json_string(body, "state").as_deref() {
                 Some("foreground") => Some(episode::WindowState::Foreground),
@@ -470,7 +506,7 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
                 Some("minimized") => Some(episode::WindowState::Minimized),
                 Some("tray") => Some(episode::WindowState::Tray),
                 Some("unknown") => Some(episode::WindowState::Unknown),
-                Some("clear") | None => None,
+                Some("clear") => None,
                 _ => return Err("state must be foreground, background-visible, minimized, tray, unknown or clear.".to_string()),
             };
             maybe_episode_optimize(state, now_ms(), memory_pressure());
@@ -554,6 +590,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
         "setAutomaticFloor" => &["pid", "creation", "identity", "state"],
         "clearAutomaticFloor" => &["pid", "creation", "identity", "state", "capMB"],
+        #[cfg(feature = "debug-tools")]
         "clearAutomaticFloors" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce", "state"],
         "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce"],
         _ => &[],
@@ -811,14 +848,13 @@ pub(crate) fn loopback_request(
 ///   --debug action '{"action":"applyCaps"}' / '{"action":"releaseCaps"}'
 #[cfg(feature = "debug-tools")]
 pub fn debug_cli(args: &[String]) -> Result<(), String> {
-    let settings_path = data_dir()?.join("settings.json");
-    let settings = load_settings(&settings_path)?;
     let (method, path, body) = match args {
         [command] if command == "status" => ("GET", "/api/status", None),
         [command, json] if command == "config" => ("POST", "/api/config", Some(json.as_str())),
         [command, json] if command == "action" => ("POST", "/api/action", Some(json.as_str())),
         _ => return Err("Usage: --debug status | --debug config '<json>' | --debug action '<json>'".to_string()),
     };
+    let settings = load_settings(&data_dir()?.join("settings.json"))?;
     let response = loopback_request(settings.port, &settings.token, method, path, body, Duration::from_secs(10))?;
     let (head, payload) = response.split_once("\r\n\r\n").unwrap_or((response.as_str(), ""));
     println!("{}", payload.trim());

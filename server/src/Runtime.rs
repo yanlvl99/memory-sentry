@@ -744,7 +744,6 @@ mod tests {
         let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":86}"#);
         assert_eq!(status, 200, "{payload}");
         assert!(payload.contains(r#""automaticCaps":[{"role":"Renderer","tag":null,"scarce":false,"capMB":86}]"#), "{payload}");
-        assert_eq!(episode_config(&state.settings).automatic_caps().len(), 1);
         let (status, _, _) = api_action(&mut state, r#"{"action":"setDebugWindow","state":"minimized"}"#);
         assert_eq!(status, 200);
         assert_eq!(state.debug_window, Some(episode::WindowState::Minimized));
@@ -756,6 +755,16 @@ mod tests {
         assert!(!state.debug_hold_released);
         let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":999}"#);
         assert_eq!(status, 400);
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","scarce":"true","capMB":86}"#);
+        assert_eq!(status, 400, "string scarce must not coerce");
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setDebugWindow"}"#);
+        assert_eq!(status, 400, "missing state must not clear");
+        assert_eq!(state.debug_window, Some(episode::WindowState::Minimized));
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""debug":{"window":"minimized","holdReleased":false,"applyPending":false}"#), "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearAutomaticFloor","role":"Renderer"}"#);
+        assert_eq!(status, 200);
+        assert!(payload.contains(r#""automaticCaps":[]"#), "{payload}");
         let _ = fs::remove_dir_all(base);
     }
     #[test]
