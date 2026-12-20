@@ -100,7 +100,7 @@ Para usuários: [Instalação](docs/INSTALLATION.md) · [Quando os limites se ap
 [Solução de problemas](docs/TROUBLESHOOTING.md) · [Privacidade](PRIVACY.md) ·
 [Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Para quem contribui: [Contributing](CONTRIBUTING.md) · [Desenvolvimento](docs/DEVELOPMENT.md) · [Frontend](docs/FRONTEND.md) ·
+Para quem contribui: [Como contribuir](CONTRIBUTING.md) · [Desenvolvimento](docs/DEVELOPMENT.md) · [Frontend](docs/FRONTEND.md) ·
 [Benchmarking](docs/BENCHMARKING.md) · [Checklist de release](docs/RELEASE_CHECKLIST.md)
 
 ## Licença

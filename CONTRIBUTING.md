@@ -13,10 +13,8 @@ ARM64, for one Windows user. Linux and macOS are out of scope for now; the discu
 
 ## Setup, tests and build
 
-The toolchain, setup, validation and packaging commands live in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#validate); that file owns them, so they are not
-copied here. Each doc has one job — see the responsibilities list in
-[AGENTS.md](AGENTS.md#documentation-responsibilities) before adding text somewhere new.
+Toolchain, setup, validation and packaging commands are in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#validate).
 
 Green CI proves the packages build and the policy tests pass. It does not prove anything
 against a real Spotify or desktop, so say in the pull request what you tested on a real
@@ -33,5 +31,3 @@ Windows machine and what you could not test.
   versions already released.
 - User-facing text uses plain words, in English and Brazilian Portuguese together
   ([README.md](README.md), [README.pt-BR.md](README.pt-BR.md) and the dashboard strings).
-  Internal vocabulary stays in code and contributor docs; see
-  [AGENTS.md](AGENTS.md#documentation-conventions).
