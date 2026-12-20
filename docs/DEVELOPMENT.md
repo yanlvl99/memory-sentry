@@ -61,8 +61,8 @@ or local logs into source commits.
 ## Debug build
 
 The `debug-tools` Cargo feature builds a debug server: the same MSI flow, plus a debug API/CLI
-and no Windows Server rejection, so it can install and run on GitHub-hosted Windows runners.
-This is not Server support; shipped builds still reject Server.
+and no Windows Server rejection. This is not Server support; shipped builds still reject
+Server.
 
     powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -DebugTools
 

@@ -65,8 +65,8 @@ Each document has one job. Do not copy the limiting rules into several files.
 - Write plainly, like a developer explaining their own software. No marketing filler, no
   decorative emojis or badges, no invented quotes or numbers.
 - User-facing text uses plain words (limits, process types, memory in use, release memory,
-  details, secret). Internal vocabulary (episode, floor, cap, token, helper, telemetry, beacon)
-  stays in code, on the wire and in contributor docs — and even there, prefer the plain name
+  details, secret). Internal vocabulary (episode, floor, cap, token, helper) stays in code and
+  contributor docs, and old wire names stay on the wire. Even in code, prefer the plain name
   when renaming is free. Never rename wire or persisted names for style.
 - Short paragraphs and bullets. No giant blocks in docs or comments; a comment says the why
   once, in a line or two.

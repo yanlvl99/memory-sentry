@@ -12,7 +12,7 @@ memory now", "Details". Internal names stay in code and on the wire.
 The commands live in [DEVELOPMENT.md](DEVELOPMENT.md#validate). The build writes `app/index.js`
 (git-ignored; the MSI build regenerates it) and fails if:
 
-- the bundle is over 64 KiB,
+- the bundle is over 72 KiB,
 - the installer's secret placeholder is not present exactly once, or
 - the top-level `render()` Spicetify calls is missing.
 
