@@ -83,8 +83,9 @@ foreach ($arch in $Architectures) {
         # Only the host architecture's binary can run here, so the smoke checks are skipped otherwise.
         if ($Name -eq $HostArch) {
             $VersionOutput = & $Binary "--version" 2>&1
-            if ($LASTEXITCODE -ne 0 -or ($VersionOutput -join " ") -notmatch [regex]::Escape($Version)) {
-                throw "Compiled " + $Name + " binary version does not match package version $Version."
+            $ExpectedVersion = if ($DebugTools) { $Version + "+debug" } else { $Version }
+            if ($LASTEXITCODE -ne 0 -or ($VersionOutput -join " ") -notmatch [regex]::Escape($ExpectedVersion) -or (-not $DebugTools -and ($VersionOutput -join " ") -match "\+debug")) {
+                throw "Compiled " + $Name + " binary version does not match package version $ExpectedVersion."
             }
             & $Binary "--self-test"
             if ($LASTEXITCODE -ne 0) { throw "The " + $Name + " binary self-test failed." }
