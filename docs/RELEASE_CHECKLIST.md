@@ -51,9 +51,8 @@ Do not call the release stable until all required desktop tests are complete.
 
 ## Public release
 
-- [ ] Promote `develop` to `main` through a release pull request, then create the version tag on
-      the `main` merge commit. The publish workflow builds and attaches the installers from
-      that tag.
+- [ ] Create the version tag on the `main` commit being released. The publish workflow builds
+      and attaches the installers from that tag.
 - [ ] CI passes on the exact release commit.
 - [ ] MSI files are attached to the correct release.
 - [ ] The release body is the version's `CHANGELOG.md` section under "What's changed", with

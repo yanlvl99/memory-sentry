@@ -166,18 +166,13 @@ Spotify.
 
 ## Branching and release model
 
-The repository uses two long-lived branches:
+`main` is the only long-lived branch. Every feature, fix and documentation pull request targets
+`main`, where CI (Rust policy tests and the Windows x64/ARM64 setup build) runs before merge.
+`main` is protected: changes arrive through a pull request with green status checks, and direct
+pushes, force-pushes and deletions are disallowed.
 
-- `main` is the stable branch. It holds only released code and carries the release tags (`v*`).
-  It is protected: changes arrive through a pull request with green status checks, and direct
-  pushes, force-pushes and deletions are disallowed.
-- `develop` is the integration branch. Every feature, fix and documentation pull request targets
-  `develop`, where CI (Rust policy tests and the Windows x64/ARM64 setup build) runs before
-  merge. `develop` is protected the same way.
-
-Do not merge directly into `main`. A release is cut by promoting `develop` into `main` through a
-dedicated release pull request, then creating the version tag on the resulting `main` merge
-commit; the publish workflow builds and attaches the per-user MSIs from that tag.
+A release is cut by creating the version tag (`v*`) on a `main` commit; the publish workflow
+builds and attaches the per-user MSIs from that tag.
 
 ## Publishing
 
