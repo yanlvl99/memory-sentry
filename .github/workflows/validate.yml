@@ -78,25 +78,11 @@ jobs:
           if-no-files-found: error
           path: |
             dist/MemorySentryForSpicetify-*.msi
-      # After the upload on purpose: debug MSIs are built and checked here
-      # but never uploaded as artifacts.
-      - name: Build debug MSIs and check the host debug server
+      # After the upload on purpose: debug MSIs are built here but never
+      # uploaded as artifacts. build-package.ps1 owns the version, MSI
+      # names and the host smoke check (--version/--self-test/--check-os).
+      - name: Build debug MSIs
         shell: pwsh
         run: |
           $env:Path += ";$env:USERPROFILE\.dotnet\tools"
-          $cargo = Get-Content server/Cargo.toml -Raw
-          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "Could not read Cargo version." }
-          $version = $Matches[1]
-          .\scripts\build-package.ps1 -Version $version -DebugTools
-          foreach ($arch in @("x64", "arm64")) {
-            $msi = "dist\MemorySentryForSpicetify-$version-debug-$arch.msi"
-            if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "Debug MSI missing: $msi" }
-          }
-          $target = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
-          $binary = Join-Path $env:GITHUB_WORKSPACE "server\target\$target\release\memory-sentry-server.exe"
-          $versionOutput = & $binary --version
-          if ($LASTEXITCODE -ne 0 -or ($versionOutput -join " ") -notmatch [regex]::Escape("$version+debug")) { throw "Debug server version is not $version+debug: $versionOutput" }
-          & $binary --self-test
-          if ($LASTEXITCODE -ne 0) { throw "The debug server self-test failed." }
-          & $binary --check-os
-          if ($LASTEXITCODE -ne 0) { throw "The debug server rejected this OS." }
+          .\scripts\build-package.ps1 -DebugTools
