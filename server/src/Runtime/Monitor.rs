@@ -62,7 +62,7 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         policy,
         pending_actions: Vec::new(),
         samples: BTreeMap::new(),
-        telemetry: Telemetry::default(),
+        measurements: Measurements::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
         #[cfg(test)]
@@ -127,7 +127,7 @@ let result = result.map(|processes| (processes, now_ms()));
 
     {
         let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Episode policy, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. No external telemetry."), "info");
+        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Background limits, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. Nothing is sent anywhere."), "info");
     }
 
     loop {
@@ -163,14 +163,14 @@ pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
     if state.active_caps.is_empty() {
         return;
     }
-    let result = restore_all(state, "recovery at startup");
+    let result = restore_all(state, "at startup");
     if result.1 > 0 {
         queue_retry(state, episode::Action::ReleaseAll, now);
     }
     log_event(
         state,
         format!(
-            "Startup recovery: {} restored/gone, {} pending.",
+            "Startup: {} limit(s) released or already gone, {} pending.",
             result.0, result.1
         ),
         if result.1 > 0 { "warn" } else { "info" },
@@ -178,11 +178,11 @@ pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
 }
 
 pub(crate) fn shutdown_recovery(state: &mut AppState) {
-    let result = restore_all(state, "server shutdown");
+    let result = restore_all(state, "shutting down");
     log_event(
         state,
         format!(
-            "Shutdown recovery: {} restored/gone, {} pending.",
+            "Shutdown: {} limit(s) released or already gone, {} pending.",
             result.0, result.1
         ),
         if result.1 > 0 { "error" } else { "info" },
@@ -198,7 +198,7 @@ pub(crate) fn apply_snapshot_result(
         Ok((processes, captured_at_ms)) => accept_snapshot(state, processes, captured_at_ms),
         Err(error) => {
             state.snapshot_ok = false;
-            let message = format!("Process discovery failed: {error}");
+            let message = format!("Could not list Spotify's processes: {error}");
             if state.last_error != message {
                 log_event(state, message, "error");
             }
@@ -214,7 +214,7 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
         state.window_state = current_window_state;
         state.window_state_reason = reason;
         let message = format!(
-            "Spotify window state: {} ({})",
+            "Spotify window: {} ({})",
             window_state_label(state),
             state.window_state_reason
         );
@@ -299,9 +299,9 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
     if inspect {
         // No measurement, no aggregate: stale totals must not survive.
         let aggregate = interval.filter(|_| measured > 0);
-        state.telemetry.page_fault_delta = aggregate.map(|_| fault_delta);
-        state.telemetry.page_faults_per_second = aggregate.map(|_| fault_rate);
-        state.telemetry.sample_interval_ms = aggregate;
+        state.measurements.page_fault_delta = aggregate.map(|_| fault_delta);
+        state.measurements.page_faults_per_second = aggregate.map(|_| fault_rate);
+        state.measurements.sample_interval_ms = aggregate;
     }
     if inspect {
         state.last_memory_sample_at_ms = now;
@@ -368,7 +368,7 @@ pub(crate) fn apply_episode_cap(
         }
         if !persist_or_log(state) {
             return Err(
-                "Could not clear stale recovery data; no memory limit was changed.".to_string(),
+                "Could not clear the old recovery record; no limit was changed.".to_string(),
             );
         }
     }
@@ -377,21 +377,21 @@ pub(crate) fn apply_episode_cap(
     state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());
-        return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
+        return Err("The recovery file could not be saved; no limit was changed.".to_string());
     }
     match memleash::pin_working_set(memleash_id(id), cap_mb, trim_first)
         .map_err(|error| error.to_string())
     {
         Ok(outcome) => {
             let trim = match outcome.trim {
-                memleash::PinTrim::Trimmed => ", one-time trim requested",
-                memleash::PinTrim::TrimFailed => ", one-time trim failed",
+                memleash::PinTrim::Trimmed => ", memory released first",
+                memleash::PinTrim::TrimFailed => ", releasing memory first failed",
                 memleash::PinTrim::NotRequested => "",
             };
             let note = match &outcome.pin_error {
-                None => format!(" pinned{trim}"),
+                None => format!(", fixed{trim}"),
                 Some(error) => {
-                    format!(" ceiling only, pin failed with a Win32 error ({error}){trim}")
+                    format!(", maximum only, fixing it failed (Windows error {error}){trim}")
                 }
             };
             log_event(
@@ -407,7 +407,7 @@ pub(crate) fn apply_episode_cap(
                 Err(error)
             } else {
                 Err(format!(
-                    "{error}; recovery data could not be updated after rollback"
+                    "{error}; the recovery file could not be updated"
                 ))
             }
         }
@@ -424,14 +424,14 @@ fn release_and_log(
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
-                "Released working-set cap for PID {} ({reason}).",
+                "Released the limit on PID {} ({reason}).",
                 id.pid
             ),
             "info",
         ),
         Ok(ReleaseOutcome::ProcessGone) => log_event(
             state,
-            format!("Removed recovery for exited PID {} ({reason}).", id.pid),
+            format!("Dropped the saved limit for exited PID {} ({reason}).", id.pid),
             "warn",
         ),
         Ok(ReleaseOutcome::PidReused) => log_event(
@@ -456,7 +456,7 @@ pub(crate) fn restore_one_record(
     release_and_log(state, id, reason).map_err(|error| error.message)?;
     if !persist_or_log(state) {
         return Err(
-            "The cap was released, but recovery data could not be updated.".to_string(),
+            "The limit was released, but the recovery file could not be updated.".to_string(),
         );
     }
     Ok(())
@@ -495,7 +495,7 @@ fn restore_records(
                 failed += 1;
                 log_event(
                     state,
-                    format!("{}; recovery was preserved.", error.message),
+                    format!("{}; the recovery file was kept.", error.message),
                     if error.access_denied { "warn" } else { "error" },
                 );
             }
@@ -505,17 +505,17 @@ fn restore_records(
         // Released in memory, still on disk: count it so the caller retries.
         failed += 1;
     }
-    state.telemetry.last_restore_duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-    state.telemetry.last_restore_at = Some(iso_now());
-    state.telemetry.last_restore_restored = restored_or_gone as u32;
-    state.telemetry.last_restore_failures = failed as u32;
+    state.measurements.last_restore_duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+    state.measurements.last_restore_at = Some(iso_now());
+    state.measurements.last_restore_restored = restored_or_gone as u32;
+    state.measurements.last_restore_failures = failed as u32;
     (restored_or_gone, failed)
 }
 
 pub(crate) fn pressure_of(availability: memleash::MemoryAvailability) -> MemoryPressure {
     match availability {
-        memleash::MemoryAvailability::Low => MemoryPressure::Low,
-        memleash::MemoryAvailability::High => MemoryPressure::High,
+        memleash::MemoryAvailability::Low => MemoryPressure::Scarce,
+        memleash::MemoryAvailability::High => MemoryPressure::Plentiful,
         memleash::MemoryAvailability::Normal => MemoryPressure::Normal,
     }
 }
@@ -607,7 +607,7 @@ pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<()
     }
     let trimmed = targets.len() - failures.len();
     if trimmed > 0 {
-        log_event(state, format!("Trimmed {trimmed} process(es) on request; no limit applied."), "info");
+        log_event(state, format!("Released memory in {trimmed} process(es) on request; no limit applied."), "info");
     }
     if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
@@ -631,7 +631,7 @@ pub(crate) fn execute_action(
         }
         episode::Action::Release { id } => {
             if state.active_caps.contains_key(&id) {
-                restore_one_record(state, id, "episode policy")
+                restore_one_record(state, id, "background rules")
             } else {
                 // Release anyway, then persist the removal: this is the retry
                 // path when the first release could not update the file.
@@ -639,12 +639,12 @@ pub(crate) fn execute_action(
                 if persist_or_log(state) {
                     Ok(())
                 } else {
-                    Err("The cap was released, but recovery data could not be updated.".to_string())
+                    Err("The limit was released, but the recovery file could not be updated.".to_string())
                 }
             }
         }
         episode::Action::ReleaseAll => {
-            let (_, failed) = restore_undesired(state, "episode policy");
+            let (_, failed) = restore_undesired(state, "background rules");
             if failed > 0 {
                 Err(format!("{failed} process limit(s) could not be released"))
             } else {
@@ -725,7 +725,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     if state.shutdown_requested {
         return Ok(());
     }
-    // Fresh focused beacon outranks window enumeration.
+    // A fresh focus report from the dashboard outranks window enumeration.
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
@@ -867,7 +867,7 @@ pub(crate) fn observe_window_state(
         state.root_pid = None;
         return (
             episode::WindowState::Unknown,
-            format!("no-processes foreground={is_foreground}"),
+            format!("no processes, in front {is_foreground}"),
         );
     }
     // Principal window decides; helpers can own titles.
@@ -880,20 +880,20 @@ pub(crate) fn observe_window_state(
     let (classified, chosen) =
         memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
     let (window, rule) = match classified {
-        memleash::WindowState::Foreground => (episode::WindowState::Foreground, "foreground-window"),
+        memleash::WindowState::Foreground => (episode::WindowState::Foreground, "window in front"),
         memleash::WindowState::BackgroundVisible => {
-            (episode::WindowState::VisibleBackground, "visible-window")
+            (episode::WindowState::VisibleBackground, "visible window")
         }
-        memleash::WindowState::Minimized => (episode::WindowState::Minimized, "iconic-window"),
-        memleash::WindowState::Hidden => (episode::WindowState::Tray, "window-off-screen"),
-        memleash::WindowState::NotFound => (episode::WindowState::Unknown, "no-titled-window"),
+        memleash::WindowState::Minimized => (episode::WindowState::Minimized, "minimized window"),
+        memleash::WindowState::Hidden => (episode::WindowState::Tray, "window off screen"),
+        memleash::WindowState::NotFound => (episode::WindowState::Unknown, "no titled window"),
     };
     let reason = match &chosen {
         Some(window) => format!(
-            "{rule} pid={} onScreen={} iconic={} foreground={is_foreground}",
+            "{rule}, pid {}, on screen {}, minimized {}, in front {is_foreground}",
             window.pid, window.on_screen, window.iconic
         ),
-        None => format!("{rule} foreground={is_foreground}"),
+        None => format!("{rule}, in front {is_foreground}"),
     };
     match &chosen {
         Some(window) => {

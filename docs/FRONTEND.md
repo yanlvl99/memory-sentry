@@ -1,84 +1,119 @@
 # Frontend
 
-The dashboard is a Spicetify Custom App in TypeScript under `app/src/`. esbuild bundles it into the
-single `app/index.js` Spicetify loads, next to `app/manifest.json` and `app/style.css`. It uses the React
-copy Spicetify provides, so the bundle has no runtime dependencies.
+The dashboard is a Spicetify Custom App in TypeScript under `app/src/`. esbuild bundles it into
+the single `app/index.js` Spicetify loads, next to `app/manifest.json` and `app/style.css`. It
+uses the React copy Spicetify provides, so the bundle has no runtime dependencies.
+
+UI words are plain on purpose: process "types" (roles in code), "memory in use", "release
+memory now", "Details". Internal names stay in code and on the wire.
 
 ## Build and test
 
 The commands live in [DEVELOPMENT.md](DEVELOPMENT.md#validate). The build writes `app/index.js`
-(git-ignored; the MSI build regenerates it) and fails if the bundle is over 64 KiB, the installer's
-token placeholder is not present exactly once, or the top-level `render()` Spicetify calls is
-missing. `scripts/build-package.ps1` puts only `index.js`, `manifest.json` and `style.css` in the MSI.
+(git-ignored; the MSI build regenerates it) and fails if:
+
+- the bundle is over 72 KiB,
+- the installer's secret placeholder is not present exactly once, or
+- the top-level `render()` Spicetify calls is missing.
+
+`scripts/build-package.ps1` puts only `index.js`, `manifest.json` and `style.css` in the MSI.
 
 ## Local API
 
-The dashboard talks to the server over loopback HTTP. Every response carries a version number and an
-`ok` flag; errors also carry a machine-readable `errorCode`, and the UI shows its own text for the codes
-it distinguishes instead of the server's message; any other code reads as a generic server error. `app/src/contract.ts` checks every field the UI reads: a version the
-dashboard does not understand, or an unknown role/window state/pressure/event level, shows the
-"versions do not match" screen instead. Malformed or out-of-range values
-are rejected with the field path (delay 0.5-60 s, refresh 250-10000 ms, manual limits inside the policy
-range). Unknown fields are ignored. Requests, including reading the response body, time out after 5 s. The sample payloads in
-`contract/fixtures/` are shared by the Rust and TypeScript tests. One exception: an unrecognized
-`helper.architecture` decodes as `unknown`, and the update download falls back to the release page
-instead of offering a wrong-architecture installer. A missing or malformed `helper.commit` (an
-older server in a mixed pair) decodes as empty: the build commit is unknown, not different.
+The dashboard talks to the server over loopback HTTP.
+
+- Every response carries a version number and an `ok` flag. Errors also carry a machine-readable
+  `errorCode`; the UI shows its own text for the codes it distinguishes, and any other code
+  reads as a generic error.
+- `app/src/contract.ts` checks every field the UI reads. A version the dashboard does not
+  understand, or an unknown role/window state/pressure/event level, shows the "versions do not
+  match" screen instead.
+- Malformed or out-of-range values are rejected with the field path (delay 0.5–60 s, refresh
+  250–10000 ms, manual limits inside the policy range). Unknown fields are ignored.
+- Requests, including reading the response body, time out after 5 s.
+- The sample payloads in `contract/fixtures/` are shared by the Rust and TypeScript tests.
+- One exception: an unrecognized `helper.architecture` decodes as `unknown`, and the update
+  download falls back to the release page instead of offering a wrong-architecture installer.
+- A missing or malformed `helper.commit` (an older server) decodes as empty: the build commit
+  is unknown, not different.
+- `defaultCapMB` is the automatic limit reported per process: while a background period runs it
+  follows that period's locked pressure level (scarcity only escalates within a period, never
+  relaxes); with none running it previews the current pressure. `pressureLevel` stays the
+  instantaneous reading.
+- The measurements block keeps its wire name `telemetry`, so dashboard and server from different
+  releases still decode each other. The copied details call it `measurements`.
 
 ## Screens
 
-Three screens share one header: Overview (resident total, composition bar, roles), Settings
-(background triggers, delay/refresh, limits and risks, About and update check) and Diagnostics
-(measurements, process table, activity). The header has the tabs and a GitHub link; it shows a
-Disabled pill while Memory Sentry is off (clicking it turns it back on) and connection state only
-when the server cannot be reached.
+Three screens share one header:
 
-Feedback: work in flight (saving, activating, deactivating, trim and limit actions) shows a spinner
-pill in the header, and a settings save then reads "Saved." in the same pill for 1.2 s. Trim, limit,
-copy, a manual update check, activation and reconnection after a lost connection announce through
-Spotify's notification (4 s for success, 8 s for errors); deactivation does not announce, because
-the Disabled pill and the switch already show it. If the host notification is missing or throws,
-the same text falls back to the banner. No toast, success or error (copy, update check,
-reconnection), replaces or clears a save/action error banner: a failed save or action stays as
-a banner until the next save/action attempt. Validation stays inline in its menu. An automatic update check only adds the Update tab.
+- **Overview** — memory in use, composition bar, process types.
+- **Settings** — background triggers, delay/refresh, limits and risks, About and update check.
+- **Details** — measurements, process table, activity.
 
-Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says which wins).
-Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
-limit) first, then the processes by tag. Each limit button names its source ("Automatic", "From
-role", or "Manual" plus the MB) and opens a menu with the inherited choice and "Custom limit".
-A scope whose processes carry distinct automatic defaults (an active audio session raises one
-to the audio floor) shows them all, joined with " / "; the low-limit warning compares against
-the highest automatic floor in the scope, whichever process opened the menu.
-Processes are named by tag, not PID; the PID, copy, trim this process and trim all of the role live
-in the right-click / ⋯ menu. Hovering or focusing a segment shows that process in a tooltip;
-right-clicking it, or pressing ContextMenu / Shift+F10, opens the process menu. Tooltip and menu
-values follow the status refresh while they stay open; a menu closes when its process exits
-(the role menu when the role's last process does), and Tab closes a menu and moves on from
-its trigger instead of trapping focus inside it. Menus flip near an edge and are measured
-after rendering against the page and viewport with an 8 px margin, because the host can offset
-fixed positioning. Scrolling or resizing closes menus and the tooltip; scrolling inside a menu
-does not. Trim items are disabled while Memory Sentry is off, busy or offline; copying the PID
-stays available. "Not applied" is a warning only when the selected background state should be
-capped right now.
+The header has the tabs and a GitHub link. It shows a Disabled pill while Memory Sentry is off
+(clicking it turns it back on), and connection state only when the server cannot be reached.
 
-When GitHub Releases has a newer version — or the same version built from a different commit —
-an Update tab with a dot appears; nothing switches screens or moves focus by itself. The
-same-version case needs both commits known: the server reports its build commit as
-`helper.commit` (empty on a local build), and the release body carries a build-commit marker
-the release workflow rewrites on every publish — re-releasing under an existing tag does not
-move the tag's target commit, so that target is only a fallback for releases without a marker,
-and a branch target names no build. A lower version never counts either. The update screen
-shows the installed and new versions, the release notes as plain text (first 50 lines), Download
-installer (matching `helper.architecture`, or the release page when that asset is missing or the
-architecture is unknown), View release, and Later, which dismisses that build, so a re-release
-under the same version shows again. Settings > About shows the installed version, a manual check
-and the automatic-check switch; Copy versions includes the short build commit when known. A
-prerelease install reads the `/releases` list and falls back to `/releases/latest`; a stable
-install reads `/releases/latest` only. Results are cached in `localStorage` for 24 h per
-installed version and commit. Fresh and cached results pass the same check before use: the
-release page names that version, the download is that page or the matching-architecture MSI
-under the same tag (the page when the architecture is unknown), and the published date is a real
-date, and a cache timestamp in the future is discarded. Nothing downloads or installs by itself.
+### Feedback
+
+- Work in flight (saving, activating, deactivating, releasing memory, limit actions) shows a
+  spinner pill in the header. A settings save then reads "Saved." in the same pill for 1.2 s.
+- Releasing memory, limit changes, copy, a manual update check, activation and reconnection
+  announce through Spotify's notification (4 s for success, 8 s for errors).
+- Deactivation does not announce: the Disabled pill and the switch already show it.
+- If the host notification is missing or throws, the same text falls back to the banner.
+- No notification replaces or clears a save/action error banner. A failed save or action stays
+  as a banner until the next save/action attempt.
+- Validation stays inline in its menu. An automatic update check only adds the Update tab.
+
+### Limits and process menus
+
+Limits are set per role or per tag ([SERVER.md](SERVER.md#when-limits-apply) says which wins).
+
+- Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
+  limit) first, then the processes by tag.
+- Each limit button names its source ("Automatic", "From type", or "Manual" plus the MB) and
+  opens a menu with the inherited choice and "Custom limit".
+- A scope whose processes carry distinct automatic defaults (an active audio session raises one
+  to the audio value) shows them all, joined with " / ". The low-limit warning compares against
+  the highest automatic value in the scope, whichever process opened the menu.
+- Processes are named by tag, not PID. The PID, copy, release-memory-this-process and
+  release-memory-all-of-the-role live in the right-click / ⋯ menu.
+- Hovering or focusing a segment shows that process in a tooltip. Right-clicking it, or pressing
+  ContextMenu / Shift+F10, opens the process menu.
+- Tooltip and menu values follow the status refresh while they stay open. A menu closes when its
+  process exits (the role menu when the role's last process does). Tab closes a menu and moves
+  on from its trigger instead of trapping focus inside it.
+- Menus flip near an edge and are measured after rendering against the page and viewport with an
+  8 px margin, because the host can offset fixed positioning.
+- Scrolling or resizing closes menus and the tooltip; scrolling inside a menu does not.
+- Release-memory items are disabled while Memory Sentry is off, busy or unreachable; copying the
+  PID stays available.
+- "Not applied" is a warning only when the selected background state should be limited right now.
+
+### Updates
+
+- When GitHub Releases has a newer version — or the same version built from a different commit —
+  an Update tab with a dot appears. Nothing switches screens or moves focus by itself.
+- The same-version case needs both commits known. The server reports its build commit as
+  `helper.commit` (empty on a local build), and the release body carries a build-commit marker
+  the release workflow rewrites on every publish. Re-releasing under an existing tag does not
+  move the tag's target commit, so that target is only a fallback for releases without a marker,
+  and a branch target names no build. A lower version never counts either.
+- The update screen shows the installed and new versions, the release notes as plain text (first
+  50 lines), Download installer (matching `helper.architecture`, or the release page when that
+  asset is missing or the architecture is unknown), View release, and Later. Later dismisses
+  that build, so a re-release under the same version shows again.
+- Settings → About shows the installed version, a manual check and the automatic-check switch.
+  Copy versions includes the short build commit when known.
+- A prerelease install reads the `/releases` list and falls back to `/releases/latest`; a stable
+  install reads `/releases/latest` only.
+- Results are cached in `localStorage` for 24 h per installed version and commit. Fresh and
+  cached results pass the same check before use: the release page names that version, the
+  download is that page or the matching-architecture MSI under the same tag (the page when the
+  architecture is unknown), the published date is a real date, and a cache timestamp in the
+  future is discarded.
+- Nothing downloads or installs by itself.
 
 ## Measured scale
 
@@ -104,12 +139,16 @@ date, and a cache timestamp in the future is discarded. Nothing downloads or ins
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Octicons mark-github |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings |
 
-At 320 px the content column is 288 px (16 px padding each side) and the header wraps instead of
-scrolling sideways, so no screen scrolls horizontally. The composition bar is
-24 px tall with 2 px gaps. Settings chips are equal 112 px tracks (widest label 83.8 + padding +
-border, ceil4), so the group is 352 px and wraps 2+1 below that plus page padding. The update notes
-area is 244 px: 16 px top padding, nine 24 px lines, and half the tenth line so it is obvious the
-list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 320 px).
+At 320 px:
+
+- The content column is 288 px (16 px padding each side). The header wraps instead of scrolling
+  sideways, so no screen scrolls horizontally.
+- The composition bar is 24 px tall with 2 px gaps.
+- Settings chips are equal 112 px tracks (widest label 83.8 + padding + border, ceil4), so the
+  group is 352 px and wraps 2+1 below that plus page padding.
+- The update notes area is 244 px: 16 px top padding, nine 24 px lines, and half the tenth line
+  so it is obvious the list scrolls.
+- The low-limit dialog is 440 px max with 24 px padding (16 px at 320 px).
 
 ## Accessibility
 
@@ -122,7 +161,7 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
 - Tabs are an APG tablist (roving tabindex, arrow/Home/End). The mode switch and the limit menu
   choices are radiogroups with roving tabindex and arrow keys; trigger chips are checkboxes, and the
   last active one is `aria-disabled` rather than `disabled`. Menu buttons carry `aria-expanded`.
-- Scroll areas (update notes, diagnostics table) are keyboard-focusable only when they actually
+- Scroll areas (update notes, details table) are keyboard-focusable only when they actually
   overflow.
 - Busy and offline states use `aria-disabled` plus handler guards, so controls stay mounted
   and focus is not dropped. The low-limit dialog traps Tab, restores focus to the field, and
@@ -133,7 +172,7 @@ list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 32
   auto-retry), version mismatch, token not substituted, and empty process list.
 - Strings are typed in `app/src/i18n.ts`: English defines the shape and pt-BR must match it key for
   key, so a missing translation fails typecheck.
-- The copied diagnostic contains no token, file paths, PIDs, track names or raw error text, so it can
+- The copied details contain no token, file paths, PIDs, track names or raw error text, so it can
   be pasted into a GitHub issue as-is.
 
 ## Sources

@@ -2,11 +2,10 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
-  <!-- Per-user MSI for "Memory Sentry For Spicetify". MajorUpgrade removes any previous MSI
-       product automatically; the first migration from the old Inno install is handled by a
-       custom actions below. -->
-  <!-- MssMsiVersion is passed as a preprocessor define by scripts/build-package.ps1 from the
-       Cargo.toml version (numeric X.Y.Z prefix; MSI versions cannot carry a prerelease suffix). -->
+  <!-- Per-user MSI. MajorUpgrade removes the previous MSI product; the old
+       Inno install is cleaned up by custom actions below.
+       MssMsiVersion comes from scripts/build-package.ps1 (numeric prefix of
+       the Cargo version; MSI versions cannot carry a prerelease suffix). -->
   <Package Name="Memory Sentry For Spicetify"
            Manufacturer="Memory Sentry Contributors"
            Version="$(MssMsiVersion)"
@@ -14,20 +13,17 @@
            Scope="perUser"
            Compressed="yes">
 
-    <!-- afterInstallInitialize: removing the old product inside this transaction, after
-         HideCancel and StopMemorySentry, so a failed configure rolls back to the old version
-         instead of leaving none. The WiX default removes it before all of that. -->
+    <!-- afterInstallInitialize: remove the old product inside this
+         transaction, after HideCancel and StopMemorySentry, so a failed
+         configure rolls back to it instead of leaving none. -->
     <MajorUpgrade Schedule="afterInstallInitialize"
                   AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of Memory Sentry For Spicetify is already installed." />
 
-    <!-- Always overwrite our program/Custom App files on install, repair and upgrade, so a newer
-         build replaces modified leftovers and Repair truly restores the shipped files. -->
+    <!-- Always overwrite shipped files, so Repair really restores them. -->
     <Property Id="REINSTALLMODE" Value="amus" />
 
-    <!-- Do not show the RestartManager "these applications need to be closed" prompt. The silent
-         StopMemorySentry taskkill custom action already stops the previous server before files are
-         replaced, so the prompt is only noise that worries users. -->
+    <!-- No RestartManager prompt: StopMemorySentry already stops the server. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <MediaTemplate EmbedCab="yes" />
@@ -37,9 +33,7 @@
     <Property Id="ARPPRODUCTICON" Value="MemorySentry.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/yanlvl99/memory-sentry" />
 
-    <!-- Show the real MPL-2.0 license (generated from LICENSE) in the setup End-User License
-         Agreement dialog. Without WixUILicenseRtf the WiX UI falls back to a placeholder
-         "Lorem ipsum" text, which is not our license. -->
+    <!-- Real MPL-2.0 text in the license dialog, not the WiX placeholder. -->
     <WixVariable Id="WixUILicenseRtf" Value="license-mpl2.rtf" />
     <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp" />
     <WixVariable Id="WixUIBannerBmp" Value="banner.bmp" />
@@ -69,25 +63,19 @@
       <ComponentGroupRef Id="CustomAppComponents" />
     </Feature>
 
-    <!-- No location page: the server assumes the fixed per-user path everywhere,
-         and Modify could remove the only feature without running cleanup. -->
+    <!-- No location page: paths are fixed, and Modify could skip cleanup. -->
     <ui:WixUI Id="WixUI_Minimal" />
 
-    <!-- Name the two long custom actions instead of a generic progress bar; ConfigureApp is
-         one step (register, start the server, spicetify apply), so its text names it whole. -->
+    <!-- Name the two long steps instead of a generic progress bar. -->
     <UI>
-      <ProgressText Action="ConfigureApp" Message="Installing the Memory Sentry plugin (registering with Spicetify and running spicetify apply; Spotify may restart)" />
-      <ProgressText Action="PreUninstall" Message="Releasing memory limits and removing the Memory Sentry plugin (spicetify apply; Spotify may restart)" />
+      <ProgressText Action="ConfigureApp" Message="Setting up Memory Sentry in Spotify (this can take a while; Spotify may restart)" />
+      <ProgressText Action="PreUninstall" Message="Releasing memory limits and removing Memory Sentry from Spotify (Spotify may restart)" />
     </UI>
 
-    <!-- The installer (not the product) stops the previous server before laying down files. A
-         silent force-kill (taskkill /F) is used instead of CloseApplication, which pops a "please
-         close these applications" prompt. QuietExec runs hidden, so no console window flashes.
-         Immediate, not deferred: a deferred action between InstallInitialize and
-         RemoveExistingProducts generates execution script there, which Windows Installer
-         rejects with error 2613. Immediate
-         WixQuietExec reads its command from WixQuietExecCmdLine, not from a property
-         named after the action. -->
+    <!-- Stop the previous server before files land: silent taskkill, no
+         prompt, no console window. Immediate, not deferred — a deferred
+         action here makes Windows Installer reject the script (2613).
+         WixQuietExec reads WixQuietExecCmdLine. -->
     <SetProperty Id="WixQuietExecCmdLine"
                  Value="&quot;[SystemFolder]taskkill.exe&quot; /F /IM MemorySentry.exe"
                  Before="StopMemorySentry"
@@ -98,9 +86,8 @@
                   Execute="immediate"
                   Return="ignore" />
 
-    <!-- The installer (not the product) removes the previous Inno install: delete the legacy
-         program folder and clear its stale uninstall registry entry. Best-effort so a leftover
-         never blocks the install; the process was already stopped above. -->
+    <!-- Remove the old Inno install's folder and registry entry, best-effort
+         so a leftover never blocks the install. -->
     <SetProperty Id="RemoveLegacyFolder"
                  Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[LocalAppDataFolder]SpicetifyMemorySentry&quot;"
                  Before="RemoveLegacyFolder"
@@ -122,13 +109,12 @@
                   Impersonate="yes"
                   Return="ignore" />
 
-    <!-- The product is only asked to integrate with Spicetify (migrate data, register the Custom
-         App, apply). A failure here is a real setup error, so it stops the transaction. QuietExec is
-         used so no console window flashes; the detached server it starts no longer holds the output
-         pipe because the server clears its std-handle inherit flag before spawning (see
-         detach_stdio_from_children), so the action returns instead of hanging. The dot after
-         [CUSTOMAPPFOLDER] keeps the path from ending in a backslash, which would escape the
-         closing quote in argv parsing. -->
+    <!-- Configure: migrate data, register the Custom App, apply. Failure
+         stops the install. QuietExec hides the console; the server it starts
+         clears its std-handle inherit flag (detach_stdio_from_children), so
+         it does not hold the output pipe and hang this action. The trailing
+         dot keeps the path from ending in a backslash, which would escape
+         the closing quote. -->
     <SetProperty Id="ConfigureApp"
                  Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --configure &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="ConfigureApp"
@@ -143,19 +129,17 @@
                  Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --pre-uninstall"
                  Before="PreUninstall"
                  Sequence="execute" />
-    <!-- Return="check": if releasing caps or deregistering fails, uninstall stops and keeps
-         the program and recovery data, as docs/INSTALLATION.md promises. -->
+    <!-- Return="check": if releasing limits fails, uninstall stops and
+         keeps the program and recovery data. -->
     <CustomAction Id="PreUninstall"
                   BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
                   DllEntry="WixQuietExec"
                   Execute="deferred"
                   Impersonate="yes"
                   Return="check" />
-    <!-- On a true uninstall (never during a MajorUpgrade, where the old product's removal shares
-         the folder with the new install) force-remove the Custom App folder, whose path is fixed,
-         so stray runtime files cannot leave it behind. The program folder is not force-removed:
-         a recursive delete there could erase unrelated files the user dropped in;
-         the MSI removes the tracked files and any stray file keeps the folder. -->
+    <!-- On a true uninstall (not MajorUpgrade), force-remove the Custom App
+         folder so stray files cannot leave it behind. The program folder is
+         not force-removed: it could hold unrelated user files. -->
     <SetProperty Id="RemoveCustomAppFolder"
                  Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="RemoveCustomAppFolder"

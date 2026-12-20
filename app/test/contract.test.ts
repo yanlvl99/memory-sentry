@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import { clearManualCap, fetchStatus, saveConfig, setManualCap, trimProcess, trimRole } from "../src/api";
+import { clearManualCap, fetchStatus, saveConfig, setManualCap, releaseProcess, releaseType } from "../src/api";
 import {
   ApiError,
   API_VERSION,
@@ -471,8 +471,8 @@ test("action bodies carry scope exactly", async () => {
     await setManualCap("Renderer", 80, "#7");
     await setManualCap("Renderer", 40);
     await clearManualCap("Renderer", "#7");
-    await trimProcess(4311, "123");
-    await trimRole("Renderer");
+    await releaseProcess(4311, "123");
+    await releaseType("Renderer");
     const config = decodeConfigResponse(fixture("config.json"));
     globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
       bodies.push(JSON.parse(init?.body ?? "null"));
@@ -659,7 +659,7 @@ test("manifest carries the hollow and filled mark in currentColor", () => {
 
 test("narrow layout clips neither limit nor slider", () => {
   const css = readFileSync(join(process.cwd(), "style.css"), "utf8");
-  assert.ok(css.includes("minmax(96px, 1fr) 72px minmax(120px, 220px) 32px"));
+  assert.ok(css.includes("minmax(96px, 1fr) 104px minmax(120px, 220px) 32px"));
   assert.ok(css.includes("flex-wrap: wrap"));
   assert.ok(css.includes("minmax(0, 80px) minmax(48px, 1fr) minmax(0, 80px) 100px"));
   assert.ok(css.includes("container-type: inline-size"));

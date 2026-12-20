@@ -66,7 +66,7 @@ export interface Status {
     pressureLevel: Pressure;
     targets: Target[];
   };
-  telemetry: {
+  measurements: {
     lastRestoreDurationMs: number | null;
     lastRestoreRestored: number;
     lastRestoreFailures: number;
@@ -212,18 +212,19 @@ export function decodeStatus(payload: unknown): Status {
   const helper = obj(root["helper"], "helper");
   const spotify = obj(root["spotify"], "spotify");
   const memory = obj(root["memory"], "memory");
-  const telemetry = obj(root["telemetry"], "telemetry");
+  const measurements = obj(root["telemetry"], "telemetry");
   const config = decodeConfig(root["config"]);
   const version = str(helper, "version", "helper");
-  // Unknown architecture only loses the matching-installer shortcut.
+  // An unknown architecture only loses the matching-installer download;
+  // the update screen falls back to the release page.
   const arch = str(helper, "architecture", "helper");
   if (!version) fail("helper.version");
   const rawTargets = arr(memory, "targets", "memory");
   return {
     helper: {
       version,
-      // Absent on an older server in a mixed pair; anything that is not a
-      // full commit hash reads as unknown, never as a different build.
+      // Absent from an older server; anything that is not a full commit
+      // hash reads as unknown, never as a different build.
       commit: typeof helper["commit"] === "string" && /^[0-9a-f]{40}$/i.test(helper["commit"])
         ? helper["commit"].toLowerCase()
         : "",
@@ -248,11 +249,11 @@ export function decodeStatus(payload: unknown): Status {
         decodeTarget(t, `memory.targets[${i}]`, config.policy),
       ),
     },
-    telemetry: {
-      lastRestoreDurationMs: numOrNullIn(telemetry, "lastRestoreDurationMs", "telemetry", 0, Infinity),
-      lastRestoreRestored: intIn(telemetry, "lastRestoreRestored", "telemetry", 0, 100000),
-      lastRestoreFailures: intIn(telemetry, "lastRestoreFailures", "telemetry", 0, 100000),
-      pageFaultsPerSecond: numOrNullIn(telemetry, "pageFaultsPerSecond", "telemetry", 0, Infinity),
+    measurements: {
+      lastRestoreDurationMs: numOrNullIn(measurements, "lastRestoreDurationMs", "telemetry", 0, Infinity),
+      lastRestoreRestored: intIn(measurements, "lastRestoreRestored", "telemetry", 0, 100000),
+      lastRestoreFailures: intIn(measurements, "lastRestoreFailures", "telemetry", 0, 100000),
+      pageFaultsPerSecond: numOrNullIn(measurements, "pageFaultsPerSecond", "telemetry", 0, Infinity),
     },
     lastError: str(root, "lastError", "$"),
     recentEvents: arr(root, "recentEvents", "$").map((value, i) => {

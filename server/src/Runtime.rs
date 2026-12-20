@@ -142,7 +142,7 @@ struct Event {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Telemetry {
+struct Measurements {
     last_restore_duration_ms: Option<f64>,
     last_restore_at: Option<String>,
     last_restore_restored: u32,
@@ -183,7 +183,7 @@ pub(crate) struct AppState {
     policy: episode::Policy,
     pending_actions: Vec<(episode::Action, u64)>,
     samples: BTreeMap<episode::ProcessId, Sample>,
-    telemetry: Telemetry,
+    measurements: Measurements,
     recent_events: VecDeque<Event>,
     last_error: String,
     // Only tests read the last pass's failures; production just logs them.
@@ -573,7 +573,7 @@ mod tests {
         state.pending_actions.clear();
         let audio_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.pending_actions.push((episode::Action::TrimAndCap { id: audio_id, cap_mb: 46 }, 30_000));
-        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Plentiful);
         // Fake pids fail; the due audio retry runs as Cap, no second trim.
         let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert!(failures.iter().filter(|failure| failure.contains("Cap") && failure.contains("pid: 2") && failure.contains("cap_mb: 46")).count() >= 2, "{failures:?}");
@@ -591,10 +591,10 @@ mod tests {
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
         assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
-        assert!(!state.recent_events.back().unwrap().message.contains("one-time trim"));
+        assert!(!state.recent_events.back().unwrap().message.contains("memory released first"));
         execute_action(&mut state, episode::Action::TrimAndCap { id, cap_mb: 64 }, &targets)
             .expect("trim then cap");
-        assert!(state.recent_events.back().unwrap().message.contains("one-time trim requested"));
+        assert!(state.recent_events.back().unwrap().message.contains("memory released first"));
         execute_action(&mut state, episode::Action::Release { id }, &targets).expect("release");
         assert!(state.active_caps.is_empty());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -910,13 +910,13 @@ mod tests {
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         state.snapshot_captured_at_ms = 22_000;
-        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Scarce);
         assert_eq!(state.pending_actions, pending_before, "no pass re-caps after shutdown");
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn beacon_releases_while_fresh() {
-        let base = std::env::temp_dir().join(format!("mss-beacon-{}-{}", std::process::id(), now_ms()));
+    fn fresh_window_report_releases() {
+        let base = std::env::temp_dir().join(format!("mss-window-report-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         state.window_state = episode::WindowState::Minimized;
         state.root_pid = Some(episode::ProcessId { pid: 1, creation_time: 100 });
@@ -933,7 +933,7 @@ mod tests {
         state.client_state_at_ms = 10_000;
         state.snapshot_captured_at_ms = 20_000;
         let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
-        assert_eq!(state.policy.desired_cap(renderer_id), Some(32), "stale beacon still caps");
+        assert_eq!(state.policy.desired_cap(renderer_id), Some(32), "stale window report still caps");
         state.client_state_at_ms = 21_000;
         state.snapshot_captured_at_ms = 21_000;
         let _ = maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
@@ -948,7 +948,7 @@ mod tests {
         assert_eq!(
             state.policy.desired_cap(renderer_id),
             Some(32),
-            "fresh not-focused beacon still caps"
+            "fresh unfocused window report still caps"
         );
         let _ = fs::remove_dir_all(base);
     }
@@ -965,7 +965,7 @@ mod tests {
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         state.snapshot_captured_at_ms = 10_000;
-        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Plentiful);
         assert!(state.pending_actions.is_empty());
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -978,7 +978,7 @@ mod tests {
         ];
         state.window_state = episode::WindowState::Foreground;
         state.snapshot_captured_at_ms = 10_500;
-        let _ = maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_500, MemoryPressure::Plentiful);
         assert_eq!(
             state.pending_actions,
             vec![
@@ -988,9 +988,9 @@ mod tests {
         );
         state.window_state = episode::WindowState::Minimized;
         state.snapshot_captured_at_ms = 11_000;
-        let _ = maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 11_000, MemoryPressure::Plentiful);
         state.snapshot_captured_at_ms = 12_500;
-        let _ = maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 12_500, MemoryPressure::Plentiful);
         assert!(
             state.pending_actions.iter().all(|(action, _)| matches!(
                 action,
@@ -1000,7 +1000,7 @@ mod tests {
             state.pending_actions
         );
         state.snapshot_captured_at_ms = 13_001;
-        let _ = maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 13_001, MemoryPressure::Plentiful);
         let failures = &state.last_action_failures.as_ref().expect("cap pass");
         assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
         assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
@@ -1021,7 +1021,7 @@ mod tests {
             state.window_state = window;
             state.settings.enabled = enabled;
             state.snapshot_captured_at_ms = now;
-            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::High);
+            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::Plentiful);
             assert_eq!(state.pending_actions, releases, "purge on {window:?} enabled={enabled}");
         }
         let _ = fs::remove_dir_all(base);
@@ -1120,7 +1120,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn never_all_triggers_off() {
@@ -1295,8 +1294,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.processes[0].metrics.is_some(), "inspect fills metrics");
         state.last_status_request_ms = now + 2_000;
         monitor_pass(&mut state, now + 2_000);
-        assert_eq!(state.telemetry.sample_interval_ms, Some(2_000));
-        assert!(state.telemetry.page_fault_delta.is_some());
+        assert_eq!(state.measurements.sample_interval_ms, Some(2_000));
+        assert!(state.measurements.page_fault_delta.is_some());
         let mut dead = scanned(u32::MAX - 3, Some("spotify.exe"));
         dead.info.id.creation_time = 5;
         dead.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
@@ -1309,7 +1308,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         let sample = state.samples[&episode::ProcessId { pid: u32::MAX - 3, creation_time: 5 }];
         assert_eq!((sample.cpu_percent, sample.page_faults_delta, sample.page_faults_per_sec), (None, None, None));
         assert_eq!(
-            (state.telemetry.page_fault_delta, state.telemetry.page_faults_per_second, state.telemetry.sample_interval_ms),
+            (state.measurements.page_fault_delta, state.measurements.page_faults_per_second, state.measurements.sample_interval_ms),
             (None, None, None),
             "aggregate clears without measurement"
         );
@@ -1319,9 +1318,9 @@ accept_snapshot(&mut state, Vec::new(), now);
         let base = std::env::temp_dir().join(format!("mss-pressure-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for (pressure, label) in [
-            (MemoryPressure::Low, "scarce"),
+            (MemoryPressure::Scarce, "scarce"),
             (MemoryPressure::Normal, "normal"),
-            (MemoryPressure::High, "plentiful"),
+            (MemoryPressure::Plentiful, "plentiful"),
         ] {
             state.current_pressure = pressure;
             let payload = status_payload(&state);
@@ -1330,13 +1329,13 @@ accept_snapshot(&mut state, Vec::new(), now);
                 "{pressure:?} must read {label}: {payload}"
             );
         }
-        state.current_pressure = MemoryPressure::High;
-        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
-        assert_eq!(state.current_pressure, MemoryPressure::Low);
+        state.current_pressure = MemoryPressure::Plentiful;
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Scarce);
+        assert_eq!(state.current_pressure, MemoryPressure::Scarce);
         for (availability, pressure) in [
-            (memleash::MemoryAvailability::Low, MemoryPressure::Low),
+            (memleash::MemoryAvailability::Low, MemoryPressure::Scarce),
             (memleash::MemoryAvailability::Normal, MemoryPressure::Normal),
-            (memleash::MemoryAvailability::High, MemoryPressure::High),
+            (memleash::MemoryAvailability::High, MemoryPressure::Plentiful),
         ] {
             assert_eq!(pressure_of(availability), pressure);
         }
@@ -1392,7 +1391,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_api_rejects_and_rolls_back() {
@@ -1420,7 +1418,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_clear_noop_unset() {
@@ -1457,7 +1454,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_actions_dispatch() {
@@ -1492,7 +1488,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.settings.manual_role_caps.is_empty());
         let _ = fs::remove_dir_all(base);
     }
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn config_clamps_and_writes_first() {
@@ -1518,8 +1513,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn beacon_needs_focus_visible() {
-        let base = std::env::temp_dir().join(format!("mss-beacon-assembly-{}-{}", std::process::id(), now_ms()));
+    fn window_report_needs_focus_visible() {
+        let base = std::env::temp_dir().join(format!("mss-window-report-assembly-{}-{}", std::process::id(), now_ms()));
         let mut state = build_state(base.clone(), test_settings());
         for (body, expected) in [
             (r#"{"focused":true,"visible":true}"#, true),
@@ -1532,7 +1527,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         ] {
             apply_window_state(&mut state, body, 123_456);
             assert_eq!(state.client_foreground, expected, "{body}");
-            assert_eq!(state.client_state_at_ms, 123_456, "{body} stamps the beacon");
+            assert_eq!(state.client_state_at_ms, 123_456, "{body} stamps the window report");
         }
         let _ = fs::remove_dir_all(base);
     }
@@ -1562,7 +1557,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         assert!(!state.snapshot_ok);
-        assert_eq!(state.last_error, "Process discovery failed: scan refused");
+        assert_eq!(state.last_error, "Could not list Spotify's processes: scan refused");
         apply_snapshot_result(
             &mut state,
             Ok((
@@ -1614,10 +1609,10 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
     #[test]
-    fn beacon_handler_reconciles_immediately() {
+    fn window_report_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
 
-        let base = std::env::temp_dir().join(format!("mss-beacon-now-{}-{}", std::process::id(), now_ms()));
+        let base = std::env::temp_dir().join(format!("mss-window-report-now-{}-{}", std::process::id(), now_ms()));
         let mut state = capped_episode_state(&base);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(32));
         apply_window_state(&mut state, r#"{"focused":true,"visible":true}"#, now_ms());
@@ -1640,7 +1635,6 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_handler_reconciles_immediately() {
@@ -1670,8 +1664,6 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
-    // Shipped-build semantics; debug builds surface the cap failure instead
-    // (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn clear_handler_reconciles_immediately() {
@@ -1700,7 +1692,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn tag_cap_api_and_round_trip() {
@@ -1837,7 +1828,6 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
-    // Shipped-build semantics; debug builds reject instead (see debug test).
     #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_cap_cardinality() {
@@ -1909,13 +1899,13 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(payload.contains(r#""role":"Utility""#) && payload.contains(r#""defaultCapMB":46"#), "audio utility: {payload}");
         // Instantaneous scarcity alone does not move the reported default:
         // the running episode locked the normal level.
-        state.current_pressure = MemoryPressure::Low;
+        state.current_pressure = MemoryPressure::Scarce;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""defaultCapMB":46"#), "locked normal audio utility: {payload}");
         // Once an observation escalates the episode to scarce, the reported
         // default stays at the scarce floor after pressure recovers.
         state.snapshot_captured_at_ms = now_ms();
-        let _ = maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Scarce);
         state.current_pressure = MemoryPressure::Normal;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");
@@ -1930,12 +1920,12 @@ accept_snapshot(&mut state, Vec::new(), now);
         for process in &mut state.processes {
             process.metrics = Some(memleash::ProcessMetrics { working_set_mb: 20.0, private_working_set_mb: Some(12.0), private_mb: None, page_fault_count: 7, cpu_time_ms: 1.0 });
         }
-        state.telemetry.page_fault_delta = Some(9);
-        state.telemetry.page_faults_per_second = Some(4.5);
-        state.telemetry.sample_interval_ms = Some(2_000);
+        state.measurements.page_fault_delta = Some(9);
+        state.measurements.page_faults_per_second = Some(4.5);
+        state.measurements.sample_interval_ms = Some(2_000);
         let payload = status_payload(&state);
         assert!(payload.contains(r#""privateWorkingSet":true"#) && payload.contains(r#""privateWorkingSetMB":12.000"#), "measured: {payload}");
-        assert!(payload.contains(r#""pageFaultsPerSecond":4.500"#) && !payload.contains(r#""pageFaultDelta""#), "telemetry: {payload}");
+        assert!(payload.contains(r#""pageFaultsPerSecond":4.500"#) && !payload.contains(r#""pageFaultDelta""#), "measurements: {payload}");
         let _ = fs::remove_dir_all(base);
     }
 }

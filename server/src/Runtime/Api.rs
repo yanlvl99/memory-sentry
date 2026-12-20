@@ -97,7 +97,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         0
     };
-    // Beacon age, for Debug verification.
+    // Age of the last window-state report, shown in Debug.
     let client_state_age_seconds = if state.client_state_at_ms > 0 {
         Some(now_ms().saturating_sub(state.client_state_at_ms) / 1000)
     } else {
@@ -111,9 +111,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
 let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     // Named by availability so it cannot read backwards.
     let pressure_str = match state.current_pressure {
-        MemoryPressure::Low => "scarce",
+        MemoryPressure::Scarce => "scarce",
         MemoryPressure::Normal => "normal",
-        MemoryPressure::High => "plentiful",
+        MemoryPressure::Plentiful => "plentiful",
     };
     let memory = format!(
         "{{\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}]}}",
@@ -134,12 +134,12 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
     #[cfg(not(feature = "debug-tools"))]
     let debug_state = "";
-    let telemetry = format!(
+    let measurements = format!(
         "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
-        json_opt_num(state.telemetry.last_restore_duration_ms),
-        state.telemetry.last_restore_restored,
-        state.telemetry.last_restore_failures,
-        json_opt_num(state.telemetry.page_faults_per_second)
+        json_opt_num(state.measurements.last_restore_duration_ms),
+        state.measurements.last_restore_restored,
+        state.measurements.last_restore_failures,
+        json_opt_num(state.measurements.page_faults_per_second)
     );
 
     format!(
@@ -157,7 +157,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         json_opt_num(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
-        telemetry,
+        measurements,
         json_quote(&state.last_error),
         events_buf,
         debug_state
@@ -355,8 +355,8 @@ fn ambiguous_body(body: &str) -> bool {
 }
 
 /// Debug builds reject what shipped builds tolerate: unknown keys, wrong
-/// types and out-of-range config must fail a sweep script loudly instead
-/// of being ignored or clamped. Flat bodies only (see `ambiguous_body`).
+/// types and out-of-range values are errors, not ignored or clamped.
+/// Flat bodies only (see `ambiguous_body`).
 #[cfg(feature = "debug-tools")]
 fn debug_fields(body: &str) -> Result<Vec<(String, String)>, String> {
     let bytes = body.as_bytes();
@@ -596,8 +596,8 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
     {
         return Err("Too many manual limits.".to_string());
     }
-    // Debug sweeps must not record a cap for a process that is not there;
-    // the dashboard may still pre-set one in shipped builds.
+    // Debug builds must not record a limit for a process that is not
+    // there; the dashboard may still pre-set one.
     #[cfg(feature = "debug-tools")]
     if !descendants(state).iter().any(|(process, role)| {
         *role == key.0
@@ -633,9 +633,8 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     let key = manual_cap_key(state, body, "clearing")?;
     let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
-        // Debug sweeps still run the pass, so a cap failure surfaces
-        // first; a no-op clear is then an error, not ok. Shipped
-        // stays a no-op.
+        // Debug builds still run the pass, so a failure surfaces first;
+        // clearing nothing is then an error. Shipped stays a no-op.
         #[cfg(feature = "debug-tools")]
         {
             maybe_episode_optimize(state, now_ms(), memory_pressure())?;
@@ -765,7 +764,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     log_event(
         state,
         format!(
-            "Settings updated: enabled={}, hiddenDelaySeconds={}, optimizeWhen(bg/min/hidden)={}/{}/{}",
+            "Settings updated: enabled={}, delay={}s, optimize when (out of focus/minimized/tray)={}/{}/{}",
             state.settings.enabled,
             state.settings.hidden_delay_seconds,
             state.settings.optimize_when_background,
@@ -776,14 +775,14 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     );
     if disabling {
         // Release now; failures keep retrying while disabled.
-        let (_, failed) = restore_all(state, "plugin disabled");
+        let (_, failed) = restore_all(state, "turned off");
         if failed > 0 {
             // Disabled observe misses orphan records; queue explicitly.
             queue_retry(state, episode::Action::ReleaseAll, now_ms());
             log_event(
                 state,
                 format!(
-                    "Memory Sentry is disabled; retrying restoration of {failed} remaining process limit(s)."
+                    "Memory Sentry is off; still trying to release {failed} remaining limit(s)."
                 ),
                 "warn",
             );
@@ -843,7 +842,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         },
         "shutdown" => {
             // Only partial shutdown forgets caps; full shutdown exits.
-            let result = restore_all(state, "installer shutdown request");
+            let result = restore_all(state, "installer asked to stop");
             if result.1 > 0 {
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());
@@ -1108,7 +1107,8 @@ pub(crate) fn request_status(port: u16, token: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // shortcut: framing limits need live runs; tests cover pure helpers.
+    // HTTP framing itself is only exercised against a running server;
+    // these tests cover the pure helpers behind it.
 
     #[cfg(feature = "debug-tools")]
     #[test]

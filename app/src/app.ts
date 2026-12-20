@@ -9,8 +9,8 @@ import {
   saveConfig,
   sendWindowState,
   setManualCap,
-  trimProcess,
-  trimRole,
+  releaseProcess,
+  releaseType,
 } from "./api";
 import { ApiError, limitScope, scopeKey, type Config, type Role, type Status, type Target } from "./contract";
 import { errorText, fmt, levelLabel, locale, localizeEvent, t, windowLabel } from "./i18n";
@@ -19,7 +19,7 @@ import { decodeUpdateCache, fetchLatestUpdate, updateKey, type UpdateInfo } from
 import { issueUrl, versionsText } from "./versions";
 
 type Connection = "loading" | "online" | "lost" | "missing" | "incompatible";
-type Screen = "overview" | "settings" | "diagnostics" | "update";
+type Screen = "overview" | "settings" | "details" | "update";
 type TriggerKey = "optimizeWhenBackground" | "optimizeWhenMinimized" | "optimizeWhenHidden";
 const TRIGGER_LABELS: Record<TriggerKey, string> = {
   optimizeWhenBackground: t.whenBackground,
@@ -271,7 +271,7 @@ function store(key: string, value: string): void {
 }
 
 // Redacted: no token, paths, PIDs or track names.
-function redactedDiagnostic(status: Status | null): string {
+function redactedDetails(status: Status | null): string {
   if (!status) return JSON.stringify({ app: "Memory Sentry", connected: false }, null, 2);
   return JSON.stringify(
     {
@@ -288,7 +288,7 @@ function redactedDiagnostic(status: Status | null): string {
         limitMB: target.limitMB,
         defaultCapMB: target.defaultCapMB,
       })),
-      telemetry: status.telemetry,
+      measurements: status.measurements,
       hasLastError: status.lastError.length > 0,
     },
     null,
@@ -496,19 +496,19 @@ export function App(): ReactElement {
   }, [reloadNonce, config?.refreshIntervalMs]);
 
   useEffect(() => {
-    function beacon(): void {
+    function reportWindowState(): void {
       void sendWindowState(document.hasFocus(), document.visibilityState !== "hidden").catch(
         () => undefined,
       );
     }
-    beacon();
-    addEventListener("focus", beacon);
-    addEventListener("blur", beacon);
-    document.addEventListener("visibilitychange", beacon);
+    reportWindowState();
+    addEventListener("focus", reportWindowState);
+    addEventListener("blur", reportWindowState);
+    document.addEventListener("visibilitychange", reportWindowState);
     return () => {
-      removeEventListener("focus", beacon);
-      removeEventListener("blur", beacon);
-      document.removeEventListener("visibilitychange", beacon);
+      removeEventListener("focus", reportWindowState);
+      removeEventListener("blur", reportWindowState);
+      document.removeEventListener("visibilitychange", reportWindowState);
     };
   }, []);
 
@@ -683,17 +683,17 @@ export function App(): ReactElement {
     return true;
   }
 
-  const copyDiag = (): void => void copyWithFeedback(redactedDiagnostic(status), t.diagnosticCopied);
+  const copyDetails = (): void => void copyWithFeedback(redactedDetails(status), t.detailsCopied);
   const copyVersions = (): void => {
     if (status) void copyWithFeedback(versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit), t.versionsCopied);
   };
   const reportIssue = (): void => {
     if (!status) return;
     const versions = versionsText(status.helper.version, status.helper.windowsVersion, status.spotify.version, status.helper.commit);
-    const url = issueUrl(versions, redactedDiagnostic(status));
+    const url = issueUrl(versions, redactedDetails(status));
     if (url) window.open(url, "_blank", "noopener");
     else {
-      void copyWithFeedback(`${versions}\n\n${redactedDiagnostic(status)}`, t.diagnosticCopied);
+      void copyWithFeedback(`${versions}\n\n${redactedDetails(status)}`, t.detailsCopied);
       window.open(`${ISSUES_URL}/new?template=plugin-bug.yml`, "_blank", "noopener");
     }
   };
@@ -730,13 +730,13 @@ export function App(): ReactElement {
 
   if (connection === "incompatible" && !status) {
     return shell(
-      h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail, onCopy: copyDiag }),
+      h(NoticePanel, { title: t.incompatibleTitle, body: t.incompatibleBody, detail: errorDetail, onCopy: copyDetails }),
     );
   }
   if (connection === "missing") {
     return shell(
       h(OfflinePanel, {
-        onCopy: copyDiag,
+        onCopy: copyDetails,
         onRetry: () => {
           setConnection("loading");
           setReloadNonce((n) => n + 1);
@@ -924,11 +924,11 @@ export function App(): ReactElement {
       ? h("p", { className: "mss-empty", role: "status" }, t.noProcesses)
       : h(
           "section",
-          { className: "mss-roles", "aria-labelledby": "mss-roles-title" },
+          { className: "mss-roles", "aria-labelledby": "mss-types-title" },
           h(
             "div",
             { className: "mss-roles-head" },
-            h("h2", { id: "mss-roles-title", className: "mss-h2" }, t.rolesTitle),
+            h("h2", { id: "mss-types-title", className: "mss-h2" }, t.typesTitle),
           ),
           h(
             "div",
@@ -964,7 +964,7 @@ export function App(): ReactElement {
       checking: checkingUpdate,
       onCheck: () => void checkUpdate(true),
       onOpenUpdate: () => { setScreen("update"); focusSoon("mss-tab-update"); },
-      onCopy: copyDiag,
+      onCopy: copyDetails,
       onCopyVersions: copyVersions,
       onReport: reportIssue,
       autoCheck: autoUpdateCheck,
@@ -975,9 +975,9 @@ export function App(): ReactElement {
     }),
           )
       : null,
-    effectiveScreen === "diagnostics"
+    effectiveScreen === "details"
       ? panel(
-          h(Diagnostics, { status, debug, onDebug: (next: boolean) => { setDebug(next); store("mss.debugMode", next ? "1" : "0"); }, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
+          h(Details, { status, debug, onDebug: (next: boolean) => { setDebug(next); store("mss.debugMode", next ? "1" : "0"); }, onCopy: (text: string, msg?: string) => void copyWithFeedback(text, msg) }),
         )
       : null,
     hover && hover.el.isConnected
@@ -1009,7 +1009,7 @@ export function App(): ReactElement {
           const key = scopeKey(limitMenu.role, tag);
           const scopeList = scopeTargets(targets, limitMenu.role, tag);
           const { pinned, inherited } = limitScope(scopeList, tag);
-          const inheritedLabel = tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
+          const inheritedLabel = tag && target.roleManualCapMB !== null ? t.fromType : t.automatic;
           const scope = tag ?? t.allRoleProcesses;
           const invalid = manualInvalid[key] ?? false;
           const value = manualInputs[key] ?? String(pinned ?? Math.max(...inherited));
@@ -1126,14 +1126,14 @@ export function App(): ReactElement {
               h("div", null, head),
               h("div", { className: "mss-menu-usage mss-num" }, usage)),
             ...(opened
-              ? [[t.trimThis, () => trimProcess(opened.pid, opened.creation)] as const]
+              ? [[t.releaseThis, () => releaseProcess(opened.pid, opened.creation)] as const]
               : []
-            ).concat([[fmt(t.trimAllRole, { role: menu.role }), () => trimRole(menu.role)] as const])
+            ).concat([[fmt(t.releaseAllType, { type: menu.role }), () => releaseType(menu.role)] as const])
               .map(([label, action]) =>
                 h("button", { key: label, role: "menuitem", tabIndex: -1,
                   className: `mss-menu-item${editable ? "" : " mss-disabled"}`,
                   "aria-disabled": !editable || undefined,
-                  onClick: () => { if (!editable) return; void runAction(action, () => t.trimDone, t.trimming); closeMenu(); } }, label)),
+                  onClick: () => { if (!editable) return; void runAction(action, () => t.releaseDone, t.releasing); closeMenu(); } }, label)),
             menu.target
               ? h("button", { role: "menuitem", tabIndex: -1, className: "mss-menu-item mss-num",
                   onClick: () => { void copyWithFeedback(String(menu.target!.pid)); closeMenu(); } }, `${t.copyPid} ${menu.target.pid}`)
@@ -1289,7 +1289,7 @@ function Switch(props: {
 const NAV: { screen: Screen; label: string }[] = [
   { screen: "overview", label: t.navOverview },
   { screen: "settings", label: t.navSettings },
-  { screen: "diagnostics", label: t.navDiagnostics },
+  { screen: "details", label: t.navDetails },
 ];
 
 function Header(props: {
@@ -1526,7 +1526,7 @@ function About(props: {
         h(
           "span",
           { className: "mss-sup" },
-          copyDiagnosticButton(props.onCopy),
+          copyDetailsButton(props.onCopy),
           copyButton(t.copyVersions, props.onCopyVersions),
           copyButton(t.reportIssue, props.onReport, "link-external"),
         ),
@@ -1538,8 +1538,8 @@ function About(props: {
 function copyButton(label: string, onCopy: () => void, iconName: IconName = "copy"): ReactElement {
   return h("button", { className: "mss-btn", onClick: onCopy }, icon(iconName), label);
 }
-function copyDiagnosticButton(onCopy: () => void): ReactElement {
-  return copyButton(t.copyDiagnostic, onCopy);
+function copyDetailsButton(onCopy: () => void): ReactElement {
+  return copyButton(t.copyDetails, onCopy);
 }
 
 export function NoticePanel(props: { title: string; body: string; detail?: string; onCopy?: () => void }): ReactElement {
@@ -1554,7 +1554,7 @@ export function NoticePanel(props: { title: string; body: string; detail?: strin
       { className: "mss-actions" },
       linkButton(RELEASES_URL, t.downloadSetup, true),
       linkButton(ISSUES_URL, t.contact),
-      props.onCopy ? copyDiagnosticButton(props.onCopy) : null,
+      props.onCopy ? copyDetailsButton(props.onCopy) : null,
     ),
   );
 }
@@ -1583,7 +1583,7 @@ function OfflinePanel(props: { onRetry: () => void; onCopy: () => void }): React
       ),
       linkButton(RELEASES_URL, t.downloadSetup),
       linkButton(INSTALL_GUIDE_URL, t.installGuide),
-      copyDiagnosticButton(props.onCopy),
+      copyDetailsButton(props.onCopy),
     ),
   );
 }
@@ -1669,8 +1669,8 @@ function RoleDetail(props: RoleRowProps & {
   const limitButton = (target: Target, tag?: string): ReactElement => {
     const { pinned, inherited } = limitScope(scopeTargets(props.processes, props.role, tag), tag);
     const valueMB = pinned !== null ? String(pinned) : inherited.join(" / ");
-    const sourceText = pinned !== null ? t.manual : tag && target.roleManualCapMB !== null ? t.fromRole : t.automatic;
-    const label = tag ? fmt(t.tagLimit, { role: props.role, tag }) : fmt(t.manualLimit, { role: props.role });
+    const sourceText = pinned !== null ? t.manual : tag && target.roleManualCapMB !== null ? t.fromType : t.automatic;
+    const label = tag ? fmt(t.tagLimit, { type: props.role, tag }) : fmt(t.manualLimit, { type: props.role });
     return h(
       "button",
       {
@@ -1693,12 +1693,12 @@ function RoleDetail(props: RoleRowProps & {
     { className: "mss-detail", "aria-labelledby": "mss-detail-title" },
     h(
       "nav",
-      { className: "mss-breadcrumb", "aria-label": t.rolesTitle },
+      { className: "mss-breadcrumb", "aria-label": t.typesTitle },
       h(
         "button",
         { id: "mss-detail-back", className: "mss-back-btn", onClick: props.onBack },
         icon("arrow-left"),
-        t.backToRoles,
+        t.backToTypes,
       ),
     ),
     h(
@@ -1901,7 +1901,7 @@ function Slider(props: {
   );
 }
 
-function Diagnostics(props: {
+function Details(props: {
   status: Status;
   debug: boolean;
   onDebug: (next: boolean) => void;
@@ -1917,7 +1917,7 @@ function Diagnostics(props: {
       target.role.toLowerCase().includes(needle) ||
       (target.subLabel ?? "").toLowerCase().includes(needle),
   );
-  const telemetry = status.telemetry;
+  const measurements = status.measurements;
   const field = (label: string, value: string): ReactElement =>
     h("div", { className: "mss-field" }, h("span", null, label), h("strong", { className: "mss-num" }, value));
   const time = (value: string | null): string =>
@@ -1931,7 +1931,7 @@ function Diagnostics(props: {
   const [tableRef, tableOverflow] = useOverflow([shown.length, filter]);
   // First column is the name; the rest are numeric.
   const columns: [string, (target: Target) => string][] = [
-    [t.roleColumn, (x) => targetName(x.role, x.subLabel)],
+    [t.typeColumn, (x) => targetName(x.role, x.subLabel)],
     ["PID", (x) => String(x.pid)],
     [t.memoryColumn, (x) => `${formatMB(residentMB(status, x))} MB`],
     [t.limitColumn, (x) => `${configuredLimit(x)} MB`],
@@ -1960,14 +1960,14 @@ function Diagnostics(props: {
       ? h(
           Fragment,
           null,
-          h("h3", { className: "mss-h3" }, t.telemetry),
+          h("h3", { className: "mss-h3" }, t.measurements),
           h(
             "div",
             { className: "mss-fields" },
-            field(t.pageFaultRate, num1(telemetry.pageFaultsPerSecond)),
-            field(t.restoreDuration, num1(telemetry.lastRestoreDurationMs, " ms")),
-            field(t.restored, formatInt(telemetry.lastRestoreRestored)),
-            field(t.restoreFailures, formatInt(telemetry.lastRestoreFailures)),
+            field(t.pageFaultRate, num1(measurements.pageFaultsPerSecond)),
+            field(t.restoreDuration, num1(measurements.lastRestoreDurationMs, " ms")),
+            field(t.restored, formatInt(measurements.lastRestoreRestored)),
+            field(t.restoreFailures, formatInt(measurements.lastRestoreFailures)),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(
@@ -2068,7 +2068,7 @@ function Diagnostics(props: {
           h(
             "div",
             { className: "mss-actions" },
-            copyDiagnosticButton(() => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied)),
+            copyDetailsButton(() => props.onCopy(redactedDetails(status), t.detailsCopied)),
             copyButton(t.copyStatus, () => props.onCopy(JSON.stringify(status, null, 2))),
             copyButton(t.copyEvents, () =>
               props.onCopy(
@@ -2080,7 +2080,7 @@ function Diagnostics(props: {
       : h(
           "div",
           { className: "mss-actions" },
-          copyDiagnosticButton(() => props.onCopy(redactedDiagnostic(status), t.diagnosticCopied)),
+          copyDetailsButton(() => props.onCopy(redactedDetails(status), t.detailsCopied)),
         ),
   );
 }
@@ -2149,7 +2149,7 @@ function WarningDialog(props: {
       h(
         "h2",
         { id: "mss-warning-title", className: "mss-h2" },
-        fmt(t.lowLimitTitle, { role: props.warning.role }),
+        fmt(t.lowLimitTitle, { type: props.warning.role }),
       ),
       h(
         "p",

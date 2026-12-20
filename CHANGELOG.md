@@ -2,12 +2,15 @@
 
 ## Unreleased
 
-- Automatic floors readjusted: Renderer 32 MB (was 43), GPU 16 MB (was 32)
+- Automatic limits readjusted: Renderer 32 MB (was 43), GPU 16 MB (was 32)
   and Utility 12 MB for every tag (was 16 for `network`, 8 for the rest). Main 32 MB, Helper 8 MB,
-  Crashpad 4 MB, audio and the scarcity floors are unchanged.
+  Crashpad 4 MB, audio and the scarce-memory limits are unchanged.
 - Update check compares the build commit too: a release under the same version built from a
   different commit now shows as an update, and dismissing it no longer hides a later re-release.
   Copy versions shows the short build commit when known.
+- Dashboard, installer and docs now use plain words (process types, memory in use, release
+  memory, details) instead of internal terms. Issue forms ask what went wrong, not which part
+  of the program caused it.
 
 ## 1.0.0-rc.12
 

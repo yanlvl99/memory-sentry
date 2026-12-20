@@ -43,11 +43,11 @@ export function versionsText(memorySentry: string, windows: string, spotifyServe
 // Prefilled GitHub issue form. The user reviews and submits; nothing is
 // created here. Returns null when the URL would be too long, so the caller
 // can fall back to copying the text instead.
-export function issueUrl(versions: string, diagnostic: string): string | null {
+export function issueUrl(versions: string, details: string): string | null {
   const params = new URLSearchParams({
     template: "plugin-bug.yml",
     versions,
-    logs: diagnostic,
+    logs: details,
   });
   const url = `${ISSUES_URL}/new?${params}`;
   return url.length <= 6000 ? url : null;
