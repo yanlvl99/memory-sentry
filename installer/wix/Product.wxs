@@ -67,8 +67,8 @@
 
     <!-- Name the two long steps instead of a generic progress bar. -->
     <UI>
-      <ProgressText Action="ConfigureApp" Message="Installing the Memory Sentry plugin (registering with Spicetify and running spicetify apply; Spotify may restart)" />
-      <ProgressText Action="PreUninstall" Message="Releasing memory limits and removing the Memory Sentry plugin (spicetify apply; Spotify may restart)" />
+      <ProgressText Action="ConfigureApp" Message="Setting up Memory Sentry in Spotify (this can take a while; Spotify may restart)" />
+      <ProgressText Action="PreUninstall" Message="Releasing memory limits and removing Memory Sentry from Spotify (Spotify may restart)" />
     </UI>
 
     <!-- Stop the previous server before files land: silent taskkill, no
