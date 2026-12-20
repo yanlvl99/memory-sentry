@@ -90,11 +90,11 @@ export function clearManualCap(role: Role, tag?: string): Promise<Status> {
   return action({ action: "clearManualCap", role, tag });
 }
 
-export function trimProcess(pid: number, creation: string): Promise<Status> {
+export function releaseProcess(pid: number, creation: string): Promise<Status> {
   return action({ action: "trimProcess", pid, creation });
 }
 
-export function trimRole(role: Role): Promise<Status> {
+export function releaseType(role: Role): Promise<Status> {
   return action({ action: "trimRole", role });
 }
 

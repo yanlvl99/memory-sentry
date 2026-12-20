@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import { clearManualCap, fetchStatus, saveConfig, setManualCap, trimProcess, trimRole } from "../src/api";
+import { clearManualCap, fetchStatus, saveConfig, setManualCap, releaseProcess, releaseType } from "../src/api";
 import {
   ApiError,
   API_VERSION,
@@ -471,8 +471,8 @@ test("action bodies carry scope exactly", async () => {
     await setManualCap("Renderer", 80, "#7");
     await setManualCap("Renderer", 40);
     await clearManualCap("Renderer", "#7");
-    await trimProcess(4311, "123");
-    await trimRole("Renderer");
+    await releaseProcess(4311, "123");
+    await releaseType("Renderer");
     const config = decodeConfigResponse(fixture("config.json"));
     globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
       bodies.push(JSON.parse(init?.body ?? "null"));
