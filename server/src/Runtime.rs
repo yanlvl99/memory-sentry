@@ -14,6 +14,8 @@ mod Store;
 mod Api;
 mod Monitor;
 
+#[cfg(feature = "debug-tools")]
+pub use Api::debug_cli;
 pub use Setup::{
     check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
     restore_limits_command, swap_server,
@@ -64,6 +66,8 @@ pub(crate) struct Settings {
     optimize_when_minimized: bool,
     optimize_when_hidden: bool,
     manual_role_caps: BTreeMap<(ProcessRole, Option<String>), u32>,
+    #[cfg(feature = "debug-tools")]
+    automatic_caps: BTreeMap<(ProcessRole, Option<String>, bool), u32>,
 }
 
 impl Settings {
@@ -187,6 +191,12 @@ pub(crate) struct AppState {
     last_action_failures: Option<Vec<String>>,
     shutdown_requested: bool,
     current_pressure: MemoryPressure,
+    #[cfg(feature = "debug-tools")]
+    debug_window: Option<episode::WindowState>,
+    #[cfg(feature = "debug-tools")]
+    debug_hold_released: bool,
+    #[cfg(feature = "debug-tools")]
+    debug_apply_now: bool,
 }
 
 pub(crate) type SharedState = Arc<Mutex<AppState>>;
@@ -254,6 +264,8 @@ fn default_settings() -> Settings {
         optimize_when_minimized: true,
         optimize_when_hidden: true,
         manual_role_caps: BTreeMap::new(),
+        #[cfg(feature = "debug-tools")]
+        automatic_caps: BTreeMap::new(),
     }
 }
 
@@ -722,6 +734,28 @@ mod tests {
             vec![(cap_retry, 30_000 + ACTION_RETRY_DELAY_MS)],
             "due cap retry is kept for a fresh pass"
         );
+        let _ = fs::remove_dir_all(base);
+    }
+    #[cfg(feature = "debug-tools")]
+    #[test]
+    fn debug_actions_edit_floors_window_and_hold() {
+        let base = std::env::temp_dir().join(format!("mss-debug-{}-{}", std::process::id(), now_ms()));
+        let mut state = build_state(base.clone(), test_settings());
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":86}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""automaticCaps":[{"role":"Renderer","tag":null,"scarce":false,"capMB":86}]"#), "{payload}");
+        assert_eq!(episode_config(&state.settings).automatic_caps().len(), 1);
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setDebugWindow","state":"minimized"}"#);
+        assert_eq!(status, 200);
+        assert_eq!(state.debug_window, Some(episode::WindowState::Minimized));
+        let (status, _, _) = api_action(&mut state, r#"{"action":"releaseCaps"}"#);
+        assert_eq!(status, 200);
+        assert!(state.debug_hold_released);
+        let (status, _, _) = api_action(&mut state, r#"{"action":"applyCaps"}"#);
+        assert_eq!(status, 200);
+        assert!(!state.debug_hold_released);
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":999}"#);
+        assert_eq!(status, 400);
         let _ = fs::remove_dir_all(base);
     }
     #[test]

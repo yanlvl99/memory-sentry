@@ -69,6 +69,12 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         last_action_failures: None,
         shutdown_requested: false,
         current_pressure: memory_pressure(),
+        #[cfg(feature = "debug-tools")]
+        debug_window: None,
+        #[cfg(feature = "debug-tools")]
+        debug_hold_released: false,
+        #[cfg(feature = "debug-tools")]
+        debug_apply_now: false,
     }
 }
 
@@ -561,6 +567,10 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
             Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)),
         );
     }
+    #[cfg(feature = "debug-tools")]
+    for ((role, tag, scarce), cap_mb) in &settings.automatic_caps {
+        config = config.with_automatic_cap(*role, tag.as_deref(), *scarce, Some(*cap_mb));
+    }
     config
 }
 
@@ -707,6 +717,7 @@ pub(crate) fn retry_decision(
     }
 }
 
+#[cfg_attr(not(feature = "debug-tools"), allow(unused_mut))]
 pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: MemoryPressure) {
     // No pass may re-cap after successful shutdown.
     if state.shutdown_requested {
@@ -716,12 +727,25 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
-    let window = if client_foreground {
+    let mut window = if client_foreground {
         episode::WindowState::Foreground
     } else {
         state.window_state
     };
-    let config = episode_config(&state.settings);
+    #[cfg(feature = "debug-tools")]
+    if let Some(debug_window) = state.debug_window {
+        window = debug_window;
+    }
+    let mut config = episode_config(&state.settings);
+    #[cfg(feature = "debug-tools")]
+    if state.debug_hold_released {
+        config.enabled = false;
+    }
+    #[cfg(feature = "debug-tools")]
+    if state.debug_apply_now {
+        config.background_delay_ms = 0;
+        state.debug_apply_now = false;
+    }
     let triggered = config.triggered(window);
     if triggered {
         if state.hidden_since_ms == 0 {

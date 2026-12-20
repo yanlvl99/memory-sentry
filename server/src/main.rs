@@ -9,6 +9,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     if args.first().map(String::as_str) == Some("--version") {
+        #[cfg(feature = "debug-tools")]
+        println!("Memory Sentry server {}+debug", env!("CARGO_PKG_VERSION"));
+        #[cfg(not(feature = "debug-tools"))]
         println!("Memory Sentry server {}", env!("CARGO_PKG_VERSION"));
         return;
     }
@@ -42,6 +45,8 @@ fn main() {
             [command] if command == "--restore-limits" => Runtime::restore_limits_command(),
             [command, app_dir] if command == "--configure" => Runtime::configure_install(app_dir),
             [command, new_exe] if command == "--swap" => Runtime::swap_server(new_exe),
+            #[cfg(feature = "debug-tools")]
+            [command, rest @ ..] if command == "--debug" => Runtime::debug_cli(rest),
             _ => Err("Unknown arguments. Supported commands: --version, --self-test, --check-os, --monitor, --launch, --swap <new-server-exe>, --configure <custom-app-folder>, --pre-uninstall, --restore-limits.".to_string()),
         };
         let first = args.first().map(String::as_str);
