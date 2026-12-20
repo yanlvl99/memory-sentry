@@ -82,8 +82,8 @@ dashboard (token/port read from the settings file, never printed):
 
 `status` returns config (incl. debug automatic floors), a `debug` block (`window` override or
 null, `holdReleased`, `applyPending`), the real window state and per-process role/tag,
-working set, private working set, CPU %, page faults/s, capped/manual and limit/default caps —
-enough to sweep caps and record WS/page faults/CPU per step. Manual caps, triggers and delay
+working set, private working set, CPU %, page faults/s, cumulative `cpuTimeMs`/`pageFaultCount`
+(diff them per sweep step), `audioActive`, capped/manual and limit/default caps. Manual caps, triggers and delay
 persist like dashboard edits; automatic floors and the debug window are in-memory only and reset
 on restart. `applyCaps` skips the background delay for one pass; `releaseCaps` releases and holds
 released until the next `applyCaps`. Manual caps still win over automatic floors. Floors are

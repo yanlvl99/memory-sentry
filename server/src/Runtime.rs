@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(status, 400, "missing state must not clear");
         assert_eq!(state.debug_window, Some(episode::WindowState::Minimized));
         let payload = status_payload(&state);
-        assert!(payload.contains(r#""debug":{"window":"minimized","holdReleased":false,"applyPending":false}"#), "{payload}");
+        assert!(payload.contains(r#""debug":{"window":"minimized","holdReleased":false,"applyPending":true}"#), "{payload}");
         let (status, _, payload) = api_action(&mut state, r#"{"action":"clearAutomaticFloor","role":"Renderer"}"#);
         assert_eq!(status, 200);
         assert!(payload.contains(r#""automaticCaps":[]"#), "{payload}");

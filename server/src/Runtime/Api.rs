@@ -57,9 +57,18 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         if !targets_buf.is_empty() {
             targets_buf.push(',');
         }
+        #[cfg(feature = "debug-tools")]
+        let debug_target = format!(
+            ",\"cpuTimeMs\":{},\"pageFaultCount\":{},\"audioActive\":{}",
+            p.metrics.map(|m| m.cpu_time_ms as u64).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            p.metrics.map(|m| m.page_fault_count.to_string()).unwrap_or_else(|| "null".to_string()),
+            p.is_audio
+        );
+        #[cfg(not(feature = "debug-tools"))]
+        let debug_target = "";
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_opt_str(p.sub_label.as_deref()),
             json_opt_num(p.metrics.map(|m| m.working_set_mb)),
@@ -72,6 +81,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_opt_u32(role_manual_cap),
             json_opt_u32(tag_manual_cap),
             state.policy.default_cap_mb(*role, p.sub_label.as_deref(), p.is_audio, state.current_pressure),
+            debug_target,
         );
     }
 
@@ -447,7 +457,6 @@ fn debug_floor_key(body: &str) -> Result<(ProcessRole, Option<String>, bool), St
 #[cfg(feature = "debug-tools")]
 pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Option<Result<(), String>> {
     let result = match action {
-        #[cfg(feature = "debug-tools")]
         "setAutomaticFloor" => (|| {
             let key = debug_floor_key(body)?;
             let cap_mb = parse_json_number(body, "capMB")
@@ -465,7 +474,6 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
             maybe_episode_optimize(state, now_ms(), memory_pressure());
             Ok(())
         })(),
-        #[cfg(feature = "debug-tools")]
         "clearAutomaticFloor" => (|| {
             let key = debug_floor_key(body)?;
             state.settings.automatic_caps.remove(&key);
@@ -498,7 +506,6 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
                 Ok(())
             }
         }
-        #[cfg(feature = "debug-tools")]
         "setDebugWindow" => (|| {
             state.debug_window = match parse_json_string(body, "state").as_deref() {
                 Some("foreground") => Some(episode::WindowState::Foreground),
@@ -588,10 +595,13 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "trimProcess" => &["role", "identity", "tag", "capMB"],
         "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
         "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
+        #[cfg(feature = "debug-tools")]
         "setAutomaticFloor" => &["pid", "creation", "identity", "state"],
+        #[cfg(feature = "debug-tools")]
         "clearAutomaticFloor" => &["pid", "creation", "identity", "state", "capMB"],
         #[cfg(feature = "debug-tools")]
         "clearAutomaticFloors" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce", "state"],
+        #[cfg(feature = "debug-tools")]
         "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce"],
         _ => &[],
     };
