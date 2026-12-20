@@ -1109,6 +1109,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn never_all_triggers_off() {
         let base = std::env::temp_dir().join(format!(
@@ -1379,6 +1381,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_api_rejects_and_rolls_back() {
         let base = std::env::temp_dir().join(format!("mss-manual-{}-{}", std::process::id(), now_ms()));
@@ -1405,6 +1409,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_clear_noop_unset() {
         let base = std::env::temp_dir().join(format!("mss-manual-rollback-{}-{}", std::process::id(), now_ms()));
@@ -1440,6 +1446,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_actions_dispatch() {
         let base = std::env::temp_dir().join(format!("mss-dispatch-{}-{}", std::process::id(), now_ms()));
@@ -1473,6 +1481,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.settings.manual_role_caps.is_empty());
         let _ = fs::remove_dir_all(base);
     }
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn config_clamps_and_writes_first() {
         let base = std::env::temp_dir().join(format!("mss-clamps-{}-{}", std::process::id(), now_ms()));
@@ -1619,6 +1629,8 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_handler_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -1674,6 +1686,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn tag_cap_api_and_round_trip() {
         let base = std::env::temp_dir().join(format!("mss-tag-api-{}-{}", std::process::id(), now_ms()));
@@ -1809,6 +1823,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_cap_cardinality() {
         let base = std::env::temp_dir().join(format!("mss-card-{}-{}", std::process::id(), now_ms()));
