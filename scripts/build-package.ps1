@@ -43,7 +43,10 @@ $Stage = Join-Path $Dist "stage"
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 # A failed architecture must not leave a previous run's MSI with the same name next to the new one.
-Remove-Item -Path (Join-Path $Dist "MemorySentryForSpicetify-*.msi") -Force -ErrorAction SilentlyContinue
+# Only this flavor's MSIs go: a debug build must not wipe the normal ones, or vice versa.
+Get-ChildItem -Path $Dist -Filter "MemorySentryForSpicetify-*.msi" -ErrorAction SilentlyContinue |
+    Where-Object { ($_.Name -match '-debug-(x64|arm64)\.msi$') -eq $DebugTools.IsPresent } |
+    Remove-Item -Force
 # Build the TypeScript Custom App first; only its bundle, manifest and stylesheet ship.
 $NpmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
 if (-not $NpmCommand) { $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue }
