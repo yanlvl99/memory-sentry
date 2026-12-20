@@ -48,6 +48,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Rust tests on Windows
         run: cargo test --manifest-path server/Cargo.toml --workspace --locked
+      - name: Run debug-tools tests on Windows
+        run: cargo test --manifest-path server/Cargo.toml --workspace --features debug-tools --locked
       - name: Build server for Windows x64
         run: cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
       - name: Verify safe binary commands
@@ -76,3 +78,11 @@ jobs:
           if-no-files-found: error
           path: |
             dist/MemorySentryForSpicetify-*.msi
+      # After the upload on purpose: debug MSIs are built here but never
+      # uploaded as artifacts. build-package.ps1 owns the version, MSI
+      # names and the host smoke check (--version/--self-test/--check-os).
+      - name: Build debug MSIs
+        shell: pwsh
+        run: |
+          $env:Path += ";$env:USERPROFILE\.dotnet\tools"
+          .\scripts\build-package.ps1 -DebugTools

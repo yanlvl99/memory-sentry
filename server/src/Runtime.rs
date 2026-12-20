@@ -14,6 +14,8 @@ mod Store;
 mod Api;
 mod Monitor;
 
+#[cfg(feature = "debug-tools")]
+pub use Api::debug_cli;
 pub use Setup::{
     check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
     restore_limits_command, swap_server,
@@ -64,6 +66,8 @@ pub(crate) struct Settings {
     optimize_when_minimized: bool,
     optimize_when_hidden: bool,
     manual_role_caps: BTreeMap<(ProcessRole, Option<String>), u32>,
+    #[cfg(feature = "debug-tools")]
+    automatic_caps: BTreeMap<ProcessRole, u32>,
 }
 
 impl Settings {
@@ -187,6 +191,12 @@ pub(crate) struct AppState {
     last_action_failures: Option<Vec<String>>,
     shutdown_requested: bool,
     current_pressure: MemoryPressure,
+    #[cfg(feature = "debug-tools")]
+    debug_window: Option<episode::WindowState>,
+    #[cfg(feature = "debug-tools")]
+    debug_hold_released: bool,
+    #[cfg(feature = "debug-tools")]
+    debug_apply_now: bool,
 }
 
 pub(crate) type SharedState = Arc<Mutex<AppState>>;
@@ -254,6 +264,8 @@ fn default_settings() -> Settings {
         optimize_when_minimized: true,
         optimize_when_hidden: true,
         manual_role_caps: BTreeMap::new(),
+        #[cfg(feature = "debug-tools")]
+        automatic_caps: BTreeMap::new(),
     }
 }
 
@@ -302,7 +314,7 @@ mod tests {
         state.snapshot_ok = true;
         for now in [10_000, 20_000] {
             state.snapshot_captured_at_ms = now;
-            maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
+            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         }
         for (pid, cap_mb) in [(1, 32), (2, 43)] {
             let record = BackupRecord::new(cap_mb, false);
@@ -561,7 +573,7 @@ mod tests {
         state.pending_actions.clear();
         let audio_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.pending_actions.push((episode::Action::TrimAndCap { id: audio_id, cap_mb: 46 }, 30_000));
-        maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::High);
         // Fake pids fail; the due audio retry runs as Cap, no second trim.
         let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert!(failures.iter().filter(|failure| failure.contains("Cap") && failure.contains("pid: 2") && failure.contains("cap_mb: 46")).count() >= 2, "{failures:?}");
@@ -666,14 +678,14 @@ mod tests {
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         state.snapshot_captured_at_ms = 10_000;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         assert!(state.pending_actions.is_empty());
         assert!(state.last_action_failures.is_none());
         let denied = BackupRecord::new(16, false);
         state.active_caps.insert(episode::ProcessId { pid: 4, creation_time: 100 }, denied);
         state.pending_actions.push((episode::Action::ReleaseAll, 20_000));
         state.snapshot_captured_at_ms = 20_000;
-        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         let failures = &state.last_action_failures.as_ref().expect("pass acted");
         assert_eq!(failures.len(), 3, "{failures:?}");
         assert!(failures[0].contains("TrimAndCap") && failures[0].contains("pid: 1"), "{failures:?}");
@@ -705,7 +717,7 @@ mod tests {
         };
         state.pending_actions.push((cap_retry, 30_000));
         state.last_action_failures = None;
-        maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 30_000, MemoryPressure::Normal);
         assert!(state.last_action_failures.is_none(), "stale pass acts on nothing");
         assert_eq!(
             state.policy.desired_cap(episode::ProcessId { pid: 2, creation_time: 100 }),
@@ -724,6 +736,120 @@ mod tests {
         );
         let _ = fs::remove_dir_all(base);
     }
+    #[cfg(feature = "debug-tools")]
+    #[test]
+    fn debug_actions_edit_floors_window_and_hold() {
+        // No Spotify processes: caps and apply fail instead of reporting ok,
+        // and the apply stays pending for a later pass with targets.
+        let base = std::env::temp_dir().join(format!("mss-debug-{}-{}", std::process::id(), now_ms()));
+        let mut state = build_state(base.clone(), test_settings());
+        for body in [
+            r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":86}"#,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#,
+            r#"{"action":"applyCaps"}"#,
+        ] {
+            let (status, _, payload) = api_action(&mut state, body);
+            assert_eq!(status, 400, "{body}: {payload}");
+        }
+        assert!(state.settings.automatic_caps.is_empty());
+        assert!(state.settings.manual_role_caps.is_empty());
+        assert!(state.debug_apply_now, "zero targets must not spend the apply");
+        assert!(!state.debug_hold_released);
+        // Unknown keys and wrong types fail loudly, in actions and config.
+        for body in [
+            r#"{"action":"applyCaps","bogus":1}"#,
+            r#"{"action":"setAutomaticFloor","role":"Renderer","scarce":true,"capMB":86}"#,
+            r#"{"action":"setDebugWindow","state":1}"#,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":"40"}"#,
+            r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#,
+            r#"{"action":"applyCaps","action":"applyCaps"}"#,
+            r#"{"action":"applyCaps",}"#,
+            r#"{"action":"setDebugWindow","state":"minimized","state":"tray"}"#,
+            r#"{"action":"setDebugWindow","role":"Renderer","state":"minimized"}"#,
+            r#"{"action":"clearManualCaps","role":"Renderer"}"#,
+            r#"{"action":"applyCaps","state":"minimized"}"#,
+        ] {
+            let (status, _, payload) = api_action(&mut state, body);
+            assert_eq!(status, 400, "{body}: {payload}");
+        }
+        for body in [
+            r#"{"bogus":true}"#,
+            r#"{"enabled":"true"}"#,
+            r#"{"hiddenDelaySeconds":0.1}"#,
+            r#"{"hiddenDelaySeconds":61}"#,
+            r#"{"hiddenDelaySeconds":"1"}"#,
+            r#"{"refreshIntervalMs":100}"#,
+            r#"{"refreshIntervalMs":1.5}"#,
+            r#"{"optimizeWhenBackground":false,"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
+        ] {
+            assert!(update_config(&mut state, body).is_err(), "{body}");
+        }
+        assert!(state.settings.enabled && state.settings.optimize_when_minimized);
+        assert_eq!(state.settings.hidden_delay_seconds, DEFAULT_HIDDEN_DELAY_SECONDS);
+        update_config(&mut state, r#"{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}"#)
+            .expect("valid debug config");
+        assert_eq!(state.settings.hidden_delay_seconds, 0.5);
+        let _ = fs::remove_dir_all(&base);
+
+        // Fake PIDs cannot be capped, so a real cap attempt surfaces as an
+        // error; setting values while foreground/hold only records them.
+        let base = std::env::temp_dir().join(format!("mss-debug-{}-{}", std::process::id(), now_ms()));
+        let mut state = capped_episode_state(&base);
+        // Episode already running: changing a cap tries to apply it now.
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
+        assert_eq!(status, 400, "manual cap failure must not report ok: {payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCap","role":"Renderer"}"#);
+        assert_eq!(status, 400, "clearing one manual cap also applies now: {payload}");
+        assert!(state.settings.manual_role_caps.is_empty());
+        // Second clear is a no-op: debug runs the pass and errors
+        // instead of reporting ok.
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCap","role":"Renderer"}"#);
+        assert_eq!(status, 400, "no-op clear must not report ok: {payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Main","capMB":20}"#);
+        assert_eq!(status, 400, "floor cap failure must not report ok: {payload}");
+        let (status, _, _) = api_action(&mut state, r#"{"action":"clearAutomaticFloors"}"#);
+        assert_eq!(status, 400, "clearing back to the default cap also applies now");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setDebugWindow","state":"foreground"}"#);
+        assert_eq!(status, 200, "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":86}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""automaticCaps":[{"role":"Renderer","capMB":86}]"#), "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""manualCaps":[{"role":"Renderer","tag":null,"capMB":40}]"#), "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCaps"}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""manualCaps":[]"#), "{payload}");
+        assert!(state.settings.manual_role_caps.is_empty());
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":null,"capMB":40}"#);
+        assert_eq!(status, 200, "tag null is the role cap: {payload}");
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":999}"#);
+        assert_eq!(status, 400);
+        let (status, _, _) = api_action(&mut state, r##"{"action":"setAutomaticFloor","role":"Renderer","tag":"#6","capMB":86}"##);
+        assert_eq!(status, 400, "floors are by role only, no tag");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setDebugWindow","state":"minimized"}"#);
+        assert_eq!(status, 200, "{payload}");
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setDebugWindow"}"#);
+        assert_eq!(status, 400, "missing state must not clear");
+        let (status, _, _) = api_action(&mut state, r#"{"action":"setDebugWindow","state":"unknown"}"#);
+        assert_eq!(status, 400, "unknown is not a debug window");
+        assert_eq!(state.debug_window, Some(episode::WindowState::Minimized));
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"releaseCaps"}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(state.debug_hold_released);
+        // Apply runs the pass now; the fake processes fail to cap.
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"applyCaps"}"#);
+        assert_eq!(status, 400, "cap failure must not report ok: {payload}");
+        assert!(!state.debug_hold_released);
+        assert!(!state.debug_apply_now, "apply with targets is spent");
+        let payload = status_payload(&state);
+        assert!(payload.contains(r#""debug":{"window":"minimized","holdReleased":false,"applyPending":false}"#), "{payload}");
+        assert!(!payload.contains("cpuTimeMs") && !payload.contains("audioActive"), "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearAutomaticFloors"}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""automaticCaps":[]"#), "{payload}");
+        let _ = fs::remove_dir_all(base);
+    }
     #[test]
     fn partial_shutdown_forgets_caps() {
         let base = std::env::temp_dir().join(format!("mss-shutdown-{}-{}", std::process::id(), now_ms()));
@@ -738,9 +864,9 @@ mod tests {
         state.snapshot_ok = true;
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.snapshot_captured_at_ms = 10_000;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         state.snapshot_captured_at_ms = 20_000;
-        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
         state.pending_actions.clear();
 
@@ -764,14 +890,14 @@ mod tests {
             state.pending_actions
         );
         state.snapshot_captured_at_ms = 21_000;
-        maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
         let failures = &state.last_action_failures.as_ref().expect("re-cap pass");
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(failures.iter().all(|f| f.contains("Cap {") && !f.contains("Trim")), "{failures:?}");
         assert_eq!(state.policy.desired_cap(renderer_id), Some(43));
         state.settings.manual_role_caps.insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = 21_500;
-        maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 21_500, MemoryPressure::Normal);
         let failures = &state.last_action_failures.as_ref().expect("manual pass");
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].contains("cap_mb: 40"), "{failures:?}");
@@ -784,7 +910,7 @@ mod tests {
         assert!(state.shutdown_requested);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         state.snapshot_captured_at_ms = 22_000;
-        maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Low);
         assert_eq!(state.pending_actions, pending_before, "no pass re-caps after shutdown");
         let _ = fs::remove_dir_all(base);
     }
@@ -802,23 +928,23 @@ mod tests {
         state.snapshot_ok = true;
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
         state.snapshot_captured_at_ms = 10_000;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Normal);
         state.client_foreground = true;
         state.client_state_at_ms = 10_000;
         state.snapshot_captured_at_ms = 20_000;
-        maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 20_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(43), "stale beacon still caps");
         state.client_state_at_ms = 21_000;
         state.snapshot_captured_at_ms = 21_000;
-        maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 21_000, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), None);
         state.client_foreground = false;
         state.client_state_at_ms = 22_000;
         state.snapshot_captured_at_ms = 22_000;
-        maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 22_000, MemoryPressure::Normal);
         state.client_state_at_ms = 24_001;
         state.snapshot_captured_at_ms = 24_001;
-        maybe_episode_optimize(&mut state, 24_001, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, 24_001, MemoryPressure::Normal);
         assert_eq!(
             state.policy.desired_cap(renderer_id),
             Some(43),
@@ -839,7 +965,7 @@ mod tests {
         state.processes = vec![main, renderer];
         state.snapshot_ok = true;
         state.snapshot_captured_at_ms = 10_000;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::High);
         assert!(state.pending_actions.is_empty());
         let main_id = episode::ProcessId { pid: 1, creation_time: 100 };
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -852,7 +978,7 @@ mod tests {
         ];
         state.window_state = episode::WindowState::Foreground;
         state.snapshot_captured_at_ms = 10_500;
-        maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 10_500, MemoryPressure::High);
         assert_eq!(
             state.pending_actions,
             vec![
@@ -862,9 +988,9 @@ mod tests {
         );
         state.window_state = episode::WindowState::Minimized;
         state.snapshot_captured_at_ms = 11_000;
-        maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 11_000, MemoryPressure::High);
         state.snapshot_captured_at_ms = 12_500;
-        maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 12_500, MemoryPressure::High);
         assert!(
             state.pending_actions.iter().all(|(action, _)| matches!(
                 action,
@@ -874,7 +1000,7 @@ mod tests {
             state.pending_actions
         );
         state.snapshot_captured_at_ms = 13_001;
-        maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
+        let _ = maybe_episode_optimize(&mut state, 13_001, MemoryPressure::High);
         let failures = &state.last_action_failures.as_ref().expect("cap pass");
         assert_eq!(failures.len(), 2, "one cap per process: {failures:?}");
         assert!(failures.iter().all(|f| f.contains("TrimAndCap {")), "{failures:?}");
@@ -895,7 +1021,7 @@ mod tests {
             state.window_state = window;
             state.settings.enabled = enabled;
             state.snapshot_captured_at_ms = now;
-            maybe_episode_optimize(&mut state, now, MemoryPressure::High);
+            let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::High);
             assert_eq!(state.pending_actions, releases, "purge on {window:?} enabled={enabled}");
         }
         let _ = fs::remove_dir_all(base);
@@ -994,6 +1120,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn never_all_triggers_off() {
         let base = std::env::temp_dir().join(format!(
@@ -1203,7 +1331,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             );
         }
         state.current_pressure = MemoryPressure::High;
-        maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, 10_000, MemoryPressure::Low);
         assert_eq!(state.current_pressure, MemoryPressure::Low);
         for (availability, pressure) in [
             (memleash::MemoryAvailability::Low, MemoryPressure::Low),
@@ -1264,6 +1392,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_api_rejects_and_rolls_back() {
         let base = std::env::temp_dir().join(format!("mss-manual-{}-{}", std::process::id(), now_ms()));
@@ -1290,6 +1420,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_clear_noop_unset() {
         let base = std::env::temp_dir().join(format!("mss-manual-rollback-{}-{}", std::process::id(), now_ms()));
@@ -1325,6 +1457,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert_eq!(state.settings.manual_role_caps.get(&(ProcessRole::Renderer, None)), Some(&40));
         let _ = fs::remove_dir_all(base);
     }
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_actions_dispatch() {
         let base = std::env::temp_dir().join(format!("mss-dispatch-{}-{}", std::process::id(), now_ms()));
@@ -1358,6 +1492,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         assert!(state.settings.manual_role_caps.is_empty());
         let _ = fs::remove_dir_all(base);
     }
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn config_clamps_and_writes_first() {
         let base = std::env::temp_dir().join(format!("mss-clamps-{}-{}", std::process::id(), now_ms()));
@@ -1504,6 +1640,8 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_handler_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -1532,6 +1670,9 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
+    // Shipped-build semantics; debug builds surface the cap failure instead
+    // (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn clear_handler_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
@@ -1543,7 +1684,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             .insert((ProcessRole::Renderer, None), 40);
         state.snapshot_captured_at_ms = now_ms();
         let now = state.snapshot_captured_at_ms;
-        maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
+        let _ = maybe_episode_optimize(&mut state, now, MemoryPressure::Normal);
         assert_eq!(state.policy.desired_cap(renderer_id), Some(40));
         let (status, _, payload) = api_action(
             &mut state,
@@ -1559,6 +1700,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn tag_cap_api_and_round_trip() {
         let base = std::env::temp_dir().join(format!("mss-tag-api-{}-{}", std::process::id(), now_ms()));
@@ -1694,6 +1837,8 @@ accept_snapshot(&mut state, Vec::new(), now);
         let _ = fs::remove_dir_all(&base);
     }
 
+    // Shipped-build semantics; debug builds reject instead (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn manual_cap_cardinality() {
         let base = std::env::temp_dir().join(format!("mss-card-{}-{}", std::process::id(), now_ms()));
@@ -1770,7 +1915,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         // Once an observation escalates the episode to scarce, the reported
         // default stays at the scarce floor after pressure recovers.
         state.snapshot_captured_at_ms = now_ms();
-        maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
+        let _ = maybe_episode_optimize(&mut state, now_ms(), MemoryPressure::Low);
         state.current_pressure = MemoryPressure::Normal;
         let payload = status_payload(&state);
         assert!(payload.contains(r#""defaultCapMB":36"#), "scarce audio utility: {payload}");

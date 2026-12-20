@@ -11,6 +11,9 @@ description = "Win32 installer image-path match, forced stop and setup primitive
 name = "memory_sentry_windows"
 path = "src/lib.rs"
 
+[features]
+debug-tools = []
+
 [lints]
 workspace = true
 

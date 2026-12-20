@@ -36,7 +36,7 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("\"{key}\"");
     let pos = text.find(&marker)? + marker.len();
     text[pos..].trim_start().strip_prefix(':').map(str::trim_start)
@@ -227,6 +227,8 @@ fn parse_settings(raw: &str, token: String) -> Settings {
         optimize_when_minimized,
         optimize_when_hidden,
         manual_role_caps,
+        #[cfg(feature = "debug-tools")]
+        automatic_caps: BTreeMap::new(),
     }
 }
 

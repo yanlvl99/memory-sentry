@@ -1,11 +1,12 @@
 [CmdletBinding()]
-param([string]$Version = "")
+param([string]$Version = "", [switch]$DebugTools)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
 $CargoArgs = @("build", "--release", "--locked")
+if ($DebugTools) { $CargoArgs += @("--features", "debug-tools") }
 
 if (-not $Version) {
     $cargo = Get-Content -LiteralPath (Join-Path $Root "server\Cargo.toml") -Raw
@@ -42,7 +43,10 @@ $Stage = Join-Path $Dist "stage"
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 # A failed architecture must not leave a previous run's MSI with the same name next to the new one.
-Remove-Item -Path (Join-Path $Dist "MemorySentryForSpicetify-*.msi") -Force -ErrorAction SilentlyContinue
+# Only this flavor's MSIs go: a debug build must not wipe the normal ones, or vice versa.
+Get-ChildItem -Path $Dist -Filter "MemorySentryForSpicetify-*.msi" -ErrorAction SilentlyContinue |
+    Where-Object { ($_.Name -match '-debug-(x64|arm64)\.msi$') -eq $DebugTools.IsPresent } |
+    Remove-Item -Force
 # Build the TypeScript Custom App first; only its bundle, manifest and stylesheet ship.
 $NpmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
 if (-not $NpmCommand) { $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue }
@@ -82,23 +86,32 @@ foreach ($arch in $Architectures) {
         # Only the host architecture's binary can run here, so the smoke checks are skipped otherwise.
         if ($Name -eq $HostArch) {
             $VersionOutput = & $Binary "--version" 2>&1
-            if ($LASTEXITCODE -ne 0 -or ($VersionOutput -join " ") -notmatch [regex]::Escape($Version)) {
-                throw "Compiled " + $Name + " binary version does not match package version $Version."
+            $ExpectedVersion = if ($DebugTools) { $Version + "+debug" } else { $Version }
+            if ($LASTEXITCODE -ne 0 -or ($VersionOutput -join " ") -notmatch [regex]::Escape($ExpectedVersion) -or (-not $DebugTools -and ($VersionOutput -join " ") -match "\+debug")) {
+                throw "Compiled " + $Name + " binary version does not match package version $ExpectedVersion."
             }
             & $Binary "--self-test"
             if ($LASTEXITCODE -ne 0) { throw "The " + $Name + " binary self-test failed." }
+            # Debug builds must accept this host (Windows Server on CI);
+            # shipped builds reject Server, so only check with -DebugTools.
+            if ($DebugTools) {
+                & $Binary "--check-os"
+                if ($LASTEXITCODE -ne 0) { throw "The debug " + $Name + " binary rejected this OS." }
+            }
         }
 
         Copy-Item -LiteralPath $Binary -Destination (Join-Path $Stage "MemorySentry.exe") -Force
 
-        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + "-" + $Name + ".msi")
+        $Suffix = if ($DebugTools) { "-debug" } else { "" }
+        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + $Suffix + "-" + $Name + ".msi")
         Push-Location $WixProjDir
         try {
             & $WixCommand.Source build -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "MssMsiVersion=$MsiVersion" -arch $arch.WixArch -o $Msi "Product.wxs"
             if ($LASTEXITCODE -ne 0) { throw "WiX MSI build for " + $Name + " failed with exit code $LASTEXITCODE." }
         } finally { Pop-Location }
         if (-not (Test-Path -LiteralPath $Msi -PathType Leaf)) { throw "WiX completed without producing $Msi." }
-        Write-Host ("Official installer (" + $Name + "): " + $Msi)
+        $Label = if ($DebugTools) { "Debug installer" } else { "Official installer" }
+        Write-Host ($Label + " (" + $Name + "): " + $Msi)
     } catch {
         $buildErrors += "${Name}: $_"
         Write-Warning ("Build failed for " + $Name + ": " + $_)

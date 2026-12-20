@@ -69,6 +69,12 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         last_action_failures: None,
         shutdown_requested: false,
         current_pressure: memory_pressure(),
+        #[cfg(feature = "debug-tools")]
+        debug_window: None,
+        #[cfg(feature = "debug-tools")]
+        debug_hold_released: false,
+        #[cfg(feature = "debug-tools")]
+        debug_apply_now: false,
     }
 }
 
@@ -224,7 +230,7 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
     if now.saturating_sub(state.last_memory_sample_at_ms) >= memory_interval {
         sample_memory(state, now, true);
     }
-    maybe_episode_optimize(state, now, memory_pressure());
+    let _ = maybe_episode_optimize(state, now, memory_pressure());
     state.shutdown_requested
 }
 
@@ -561,6 +567,10 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
             Some((*cap_mb).clamp(MIN_CAP_MB, MAX_CAP_MB)),
         );
     }
+    #[cfg(feature = "debug-tools")]
+    for (role, cap_mb) in &settings.automatic_caps {
+        config = config.with_automatic_cap(*role, *cap_mb);
+    }
     config
 }
 
@@ -707,21 +717,32 @@ pub(crate) fn retry_decision(
     }
 }
 
-pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: MemoryPressure) {
+/// Runs one policy pass; `Err` carries this pass's action failures for
+/// callers that must surface them (debug actions). Others log and retry.
+#[cfg_attr(not(feature = "debug-tools"), allow(unused_mut))]
+pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: MemoryPressure) -> Result<(), String> {
     // No pass may re-cap after successful shutdown.
     if state.shutdown_requested {
-        return;
+        return Ok(());
     }
     // Fresh focused beacon outranks window enumeration.
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
-    let window = if client_foreground {
+    let mut window = if client_foreground {
         episode::WindowState::Foreground
     } else {
         state.window_state
     };
-    let config = episode_config(&state.settings);
+    #[cfg(feature = "debug-tools")]
+    if let Some(debug_window) = state.debug_window {
+        window = debug_window;
+    }
+    let mut config = episode_config(&state.settings);
+    #[cfg(feature = "debug-tools")]
+    if state.debug_hold_released {
+        config.enabled = false;
+    }
     let triggered = config.triggered(window);
     if triggered {
         if state.hidden_since_ms == 0 {
@@ -737,7 +758,6 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
             )
         });
     }
-    state.policy.set_config(config);
     let fresh = snapshot_fresh(state, now);
     state.current_pressure = pressure;
 
@@ -755,6 +775,14 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     } else {
         Vec::new()
     };
+    // A pending apply is only spent on a pass that can actually cap:
+    // triggered, fresh and with targets. Otherwise it stays pending.
+    #[cfg(feature = "debug-tools")]
+    if state.debug_apply_now && triggered && fresh && !targets.is_empty() {
+        config.background_delay_ms = 0;
+        state.debug_apply_now = false;
+    }
+    state.policy.set_config(config);
     let actions = if triggered && !fresh {
         Vec::new()
     } else {
@@ -810,6 +838,11 @@ targets.iter().any(|process| process.id == id)
         for failure in failures.iter().take(6) {
             log_event(state, failure.clone(), "warn");
         }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
     }
 }
 
