@@ -53,7 +53,7 @@ Do not put built EXEs, Setup programs, ZIP files, Git bundles, local publishing 
 ## Debug build
 
 The `debug-tools` Cargo feature builds the debug server: same MSI flow, plus a debug API/CLI
-and no Windows Server rejection, so it installs and runs on GitHub-hosted Windows runners
+and no Windows Server rejection, so it can install and run on GitHub-hosted Windows runners
 (x64 Server and ARM64) for cap sweeps in a disposable test repo.
 
     powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -DebugTools
