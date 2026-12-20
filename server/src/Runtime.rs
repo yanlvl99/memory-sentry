@@ -18,7 +18,7 @@ mod Monitor;
 pub use Api::debug_cli;
 pub use Setup::{
     check_supported_os, configure_install, log_setup_outcome, pre_uninstall,
-    restore_limits_command, swap_server,
+    restore_limits_command,
 };
 
 pub(crate) use Store::*;

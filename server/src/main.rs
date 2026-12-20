@@ -44,10 +44,9 @@ fn main() {
             [command] if command == "--pre-uninstall" => Runtime::pre_uninstall(),
             [command] if command == "--restore-limits" => Runtime::restore_limits_command(),
             [command, app_dir] if command == "--configure" => Runtime::configure_install(app_dir),
-            [command, new_exe] if command == "--swap" => Runtime::swap_server(new_exe),
             #[cfg(feature = "debug-tools")]
             [command, rest @ ..] if command == "--debug" => Runtime::debug_cli(rest),
-            _ => Err("Unknown arguments. Supported commands: --version, --self-test, --check-os, --monitor, --launch, --swap <new-server-exe>, --configure <custom-app-folder>, --pre-uninstall, --restore-limits.".to_string()),
+            _ => Err("Unknown arguments. Supported commands: --version, --self-test, --check-os, --monitor, --launch, --configure <custom-app-folder>, --pre-uninstall, --restore-limits.".to_string()),
         };
         let first = args.first().map(String::as_str);
         if matches!(first, Some("--configure" | "--pre-uninstall")) {
