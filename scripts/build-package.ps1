@@ -110,7 +110,8 @@ foreach ($arch in $Architectures) {
             if ($LASTEXITCODE -ne 0) { throw "WiX MSI build for " + $Name + " failed with exit code $LASTEXITCODE." }
         } finally { Pop-Location }
         if (-not (Test-Path -LiteralPath $Msi -PathType Leaf)) { throw "WiX completed without producing $Msi." }
-        Write-Host ("Official installer (" + $Name + "): " + $Msi)
+        $Label = if ($DebugTools) { "Debug installer" } else { "Official installer" }
+        Write-Host ($Label + " (" + $Name + "): " + $Msi)
     } catch {
         $buildErrors += "${Name}: $_"
         Write-Warning ("Build failed for " + $Name + ": " + $_)
