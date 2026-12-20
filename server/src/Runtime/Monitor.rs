@@ -214,7 +214,7 @@ pub(crate) fn monitor_pass(state: &mut AppState, now: u64) -> bool {
         state.window_state = current_window_state;
         state.window_state_reason = reason;
         let message = format!(
-            "Spotify window state: {} ({})",
+            "Spotify window: {} ({})",
             window_state_label(state),
             state.window_state_reason
         );
@@ -867,7 +867,7 @@ pub(crate) fn observe_window_state(
         state.root_pid = None;
         return (
             episode::WindowState::Unknown,
-            format!("no-processes foreground={is_foreground}"),
+            format!("no processes, in front {is_foreground}"),
         );
     }
     // Principal window decides; helpers can own titles.
@@ -880,20 +880,20 @@ pub(crate) fn observe_window_state(
     let (classified, chosen) =
         memleash::window_state(&pids, &main_pids, |window| window.area >= 256);
     let (window, rule) = match classified {
-        memleash::WindowState::Foreground => (episode::WindowState::Foreground, "foreground-window"),
+        memleash::WindowState::Foreground => (episode::WindowState::Foreground, "window in front"),
         memleash::WindowState::BackgroundVisible => {
-            (episode::WindowState::VisibleBackground, "visible-window")
+            (episode::WindowState::VisibleBackground, "visible window")
         }
-        memleash::WindowState::Minimized => (episode::WindowState::Minimized, "iconic-window"),
-        memleash::WindowState::Hidden => (episode::WindowState::Tray, "window-off-screen"),
-        memleash::WindowState::NotFound => (episode::WindowState::Unknown, "no-titled-window"),
+        memleash::WindowState::Minimized => (episode::WindowState::Minimized, "minimized window"),
+        memleash::WindowState::Hidden => (episode::WindowState::Tray, "window off screen"),
+        memleash::WindowState::NotFound => (episode::WindowState::Unknown, "no titled window"),
     };
     let reason = match &chosen {
         Some(window) => format!(
-            "{rule} pid={} onScreen={} iconic={} foreground={is_foreground}",
+            "{rule}, pid {}, on screen {}, minimized {}, in front {is_foreground}",
             window.pid, window.on_screen, window.iconic
         ),
-        None => format!("{rule} foreground={is_foreground}"),
+        None => format!("{rule}, in front {is_foreground}"),
     };
     match &chosen {
         Some(window) => {

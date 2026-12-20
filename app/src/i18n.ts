@@ -401,7 +401,7 @@ export function localizeEvent(message: string): string {
     [/^Dropped the saved limit for exited PID (\d+) \((.*)\)\.$/, "Limite salvo descartado do PID encerrado $1 ($2)."],
     [/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2)."],
     [/^Memory Sentry is off; still trying to release (\d+) remaining limit\(s\)\.$/, "Desativado; ainda tentando liberar $1 limite(s) restante(s)."],
-    [/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)"],
+    [/^Spotify window: ([a-z-]+) \((.*)\)$/, "Janela do Spotify: $1 ($2)"],
     [/^Could not list Spotify's processes: /, "Não foi possível listar os processos do Spotify: "],
     [/^Could not save the recovery file: /, "Não foi possível salvar o arquivo de recuperação: "],
     [/; the recovery file was kept\.$/, "; o arquivo de recuperação foi mantido."],
