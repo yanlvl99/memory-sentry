@@ -27,7 +27,7 @@ The OS check must be run on a Windows 10/11 desktop edition. GitHub-hosted Windo
 
 Test each change at the layer it lives in. Each layer proves only its own thing:
 
-1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the [episode policy](SERVER.md#current-behavior).
+1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server suite) run on any OS and prove the [when limits apply](SERVER.md#when-limits-apply).
 2. **Runtime helper tests** cover the pure server functions bad input can reach (settings parsing, log rotation, API trust checks). Win32 side effects stay out: CI runs on Windows Server, which the product rejects.
 3. **CI** cross-compiles for x64 and ARM64 and builds both installers. Green CI means the packages build and the policy is correct. It never proves live behavior on Spotify, and the ARM64 build has not been run on real ARM64 hardware.
 4. **Real-machine validation** is manual and stays required before a stable call: playback continuity, cap restore, upgrade and uninstall on a Windows 10/11 desktop (see `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).

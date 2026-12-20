@@ -1,32 +1,60 @@
 # Installation guide
 
-**Supported systems: Windows 10 and Windows 11 desktop editions, x64.** An ARM64 installer is published, but it has not been tested on real ARM64 hardware and ARM64 is not a supported configuration; use it at your own risk. If you try it, please [open an issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked or what error you hit.
+**Supported: Windows 10 and Windows 11 desktop editions, x64.**
 
-**Spicetify is required by the current release.** [Spotify Desktop](https://open.spotify.com/download) and [Spicetify CLI](https://spicetify.app/) must be installed for the same Windows user. The plugin is a Spicetify Custom App; the separate Memory Sentry server performs Windows process-memory management.
+You also need [Spotify Desktop](https://open.spotify.com/download) and
+[Spicetify CLI](https://spicetify.app/), installed for the same Windows user. The controls are a
+Spicetify Custom App inside Spotify; a separate small program does the memory work.
 
-## The only supported installation method
+## Install
 
-1. Open the official release page: https://github.com/yanlvl99/memory-sentry/releases
-2. Download the **Memory Sentry** `-x64.msi` installer attached to that release. (The `-arm64.msi` is published untested on real hardware; see the supported-systems note above.)
-3. Run the installer as the same Windows user that runs Spotify and Spicetify. Do not run as Administrator.
-4. The installer stops any running Memory Sentry server silently before replacing installed files. You do not have to close Spotify manually.
-5. The installer lays down the server and Custom App, then checks the supported Windows edition, migrates an existing install's data, writes its local settings, detects and registers with Spicetify, starts and health-checks the local API, and applies the plugin through `spicetify apply` (or `spicetify backup apply` when Spicetify itself reports no backup). That apply step is the slow part: Spicetify patches Spotify, checks for its own update and may restart Spotify, so the status dialog can sit on it for a while even though the files themselves are small. The progress dialog names this step and hides Cancel while it runs, because that step cannot be interrupted safely; each Spicetify command, how long it took and the final configure outcome are kept in `logs\setup.log`.
-6. When Spotify returns, select Memory Sentry in the sidebar. The server is also registered to start at login for the current user.
+1. Open the [releases page](https://github.com/yanlvl99/memory-sentry/releases).
+2. Download the `-x64.msi` installer attached to the release.
+3. Run it as the same Windows user that runs Spotify and Spicetify. Do not run as
+   Administrator.
+4. You do not have to close Spotify. The installer stops any running Memory Sentry first.
+5. Wait for the setup step to finish. It registers Memory Sentry with Spicetify and runs
+   `spicetify apply`, which patches Spotify, checks for its own update and may restart Spotify.
+   This is the slow part, even though the files are small. The progress dialog names the step
+   and hides Cancel while it runs, because it cannot be interrupted safely. What happened is
+   recorded in `logs\setup.log`.
+6. When Spotify returns, open **Memory Sentry** in its sidebar. It is also set to start when
+   you log in.
 
-The only supported installation method is the official per-user MSI from GitHub Releases. GitHub-generated source archives are for code review, not installation.
+That MSI is the only supported installation. The source archives GitHub generates are for
+reading the code, not for installing.
 
-## Upgrade from the Node.js preview
+## Upgrade
 
-The official per-user MSI is also the supported upgrade route. On upgrade the running server is stopped; when the new one starts it releases any caps still recorded in the recovery file before applying new ones. If a previous Node-based version has an outstanding `working-set-backup.json`, the installer stops only the matching legacy server and attempts its restore command. It may require Node.js 22+ temporarily for that migration. Never delete a recovery backup manually to force an upgrade.
+Run the newer MSI the same way. The running program is stopped, and when the new one starts it
+first releases any limits the old one had recorded.
+
+Upgrading from the old Node.js preview: if that version left a `working-set-backup.json`
+behind, the installer stops only that old program and tries its restore command. It may ask for
+Node.js 22+ once, just for that. Never delete a recovery backup by hand to force an upgrade.
 
 ## Uninstall
 
-Use Windows Settings → Apps → Installed apps → Memory Sentry → Uninstall. The pre-uninstall command releases the working-set caps it applied, returning Spotify to the Windows default limits, then removes the current-user startup entry and deregisters the plugin before the files are removed. Spotify does not need to be closed manually; `spicetify apply` may refresh/restart it. If recovery fails, uninstall stops and preserves program/recovery data.
+Use Windows Settings → Apps → Installed apps → Memory Sentry → Uninstall.
 
-Logs remain at `%LOCALAPPDATA%\MemorySentryForSpicetify` after uninstall, and so do parseable settings, so reinstalling keeps the current configuration. The internal access token is erased on uninstall, along with the settings copies that can hold it; a settings file that cannot be parsed is deleted instead of kept. A reinstall generates a new token.
+Before removing files, Memory Sentry releases the limits it applied (Spotify goes back to the
+Windows defaults), removes its start-at-login entry and deregisters from Spicetify. Spotify may
+refresh or restart during this; you do not need to close it yourself.
+
+If releasing the limits fails, uninstall stops and keeps the program and its recovery data, so
+nothing is left limited with no way back.
+
+Logs and settings stay in `%LOCALAPPDATA%\MemorySentryForSpicetify` after uninstall, so a
+reinstall keeps your configuration. The secret created for your install is erased, along with
+the settings copies that can hold it; a settings file that cannot be read is deleted instead of
+kept. A reinstall creates a new secret.
 
 ## Security and unsupported systems
 
-The installer is per-user and should not request administrator privileges. It does not disable antivirus, SmartScreen, the firewall or Windows security controls. Unsigned setup files may still show reputation warnings; verify the download source instead of blindly bypassing warnings.
+The installer is per-user and should not ask for administrator rights. It does not disable
+antivirus, SmartScreen, the firewall or other Windows security controls.
 
-Unsupported: Windows Server, Windows 7/8/8.1, macOS, and Linux. The `arm64` installer is published without support and has not been tested on real ARM64 hardware.
+The installer is unsigned, so Windows may show a reputation warning. Check that the download
+came from the official releases page instead of bypassing warnings blindly.
+
+Not supported: Windows Server, Windows 7/8/8.1, macOS and Linux.

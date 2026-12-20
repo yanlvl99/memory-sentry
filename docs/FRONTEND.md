@@ -42,7 +42,7 @@ the same text falls back to the banner. No toast, success or error (copy, update
 reconnection), replaces or clears a save/action error banner: a failed save or action stays as
 a banner until the next save/action attempt. Validation stays inline in its menu. An automatic update check only adds the Update tab.
 
-Limits are set per role or per tag ([SERVER.md](SERVER.md#current-behavior) says which wins).
+Limits are set per role or per tag ([SERVER.md](SERVER.md#when-limits-apply) says which wins).
 Each role row (and composition-bar segment) opens that role's page: "All processes" (the role
 limit) first, then the processes by tag. Each limit button names its source ("Automatic", "From
 role", or "Manual" plus the MB) and opens a menu with the inherited choice and "Custom limit".
