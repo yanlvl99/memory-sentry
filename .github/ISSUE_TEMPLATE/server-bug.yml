@@ -52,6 +52,7 @@ body:
         Memory Sentry: ...
         Spotify: ...
         Windows: ...
+        Architecture: x64 or ARM64
         Spicetify: ...
     validations:
       required: true
@@ -60,8 +61,8 @@ body:
     id: hardware
     attributes:
       label: Hardware
-      description: CPU, RAM, and whether the PC is low-end or memory-constrained.
-      placeholder: e.g. Intel i5-8250U, 8 GB RAM
+      description: CPU, RAM, architecture (x64 or ARM64), and whether the PC is low-end or memory-constrained.
+      placeholder: e.g. 8 GB RAM, x64
     validations:
       required: false
 
