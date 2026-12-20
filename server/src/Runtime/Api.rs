@@ -57,18 +57,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         if !targets_buf.is_empty() {
             targets_buf.push(',');
         }
-        #[cfg(feature = "debug-tools")]
-        let debug_target = format!(
-            ",\"cpuTimeMs\":{},\"pageFaultCount\":{},\"audioActive\":{}",
-            p.metrics.map(|m| m.cpu_time_ms as u64).map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            p.metrics.map(|m| m.page_fault_count.to_string()).unwrap_or_else(|| "null".to_string()),
-            p.is_audio
-        );
-        #[cfg(not(feature = "debug-tools"))]
-        let debug_target = "";
         let _ = write!(
             targets_buf,
-            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}{}}}",
+            "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
             p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
             json_opt_str(p.sub_label.as_deref()),
             json_opt_num(p.metrics.map(|m| m.working_set_mb)),
@@ -81,7 +72,6 @@ pub(crate) fn status_payload(state: &AppState) -> String {
             json_opt_u32(role_manual_cap),
             json_opt_u32(tag_manual_cap),
             state.policy.default_cap_mb(*role, p.sub_label.as_deref(), p.is_audio, state.current_pressure),
-            debug_target,
         );
     }
 
@@ -129,12 +119,12 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     #[cfg(feature = "debug-tools")]
     let debug_state = format!(
         ",\"debug\":{{\"window\":{},\"holdReleased\":{},\"applyPending\":{}}}",
-        json_opt_str(state.debug_window.map(|w| match w {
-            episode::WindowState::Foreground => "foreground",
-            episode::WindowState::VisibleBackground => "background-visible",
-            episode::WindowState::Minimized => "minimized",
-            episode::WindowState::Tray => "tray",
-            episode::WindowState::Unknown => "unknown",
+        json_opt_str(state.debug_window.and_then(|w| match w {
+            episode::WindowState::Foreground => Some("foreground"),
+            episode::WindowState::VisibleBackground => Some("background-visible"),
+            episode::WindowState::Minimized => Some("minimized"),
+            episode::WindowState::Tray => Some("tray"),
+            episode::WindowState::Unknown => None,
         })),
         state.debug_hold_released,
         state.debug_apply_now
@@ -487,9 +477,8 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
                 Some("background-visible") => Some(episode::WindowState::VisibleBackground),
                 Some("minimized") => Some(episode::WindowState::Minimized),
                 Some("tray") => Some(episode::WindowState::Tray),
-                Some("unknown") => Some(episode::WindowState::Unknown),
                 Some("clear") => None,
-                _ => return Err("state must be foreground, background-visible, minimized, tray, unknown or clear.".to_string()),
+                _ => return Err("state must be foreground, background-visible, minimized, tray or clear.".to_string()),
             };
             maybe_episode_optimize(state, now_ms(), memory_pressure());
             Ok(())
