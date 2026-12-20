@@ -74,17 +74,18 @@ loopback port/token from `%LOCALAPPDATA%\MemorySentryForSpicetify\settings.json`
 prints them. The debug MSI replaces a normal install of the same version (same UpgradeCode),
 and vice versa.
 
-    MemorySentry.exe --debug status
-    MemorySentry.exe --debug config '{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}'
-    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Renderer","capMB":86}'
-    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Utility","tag":"network","capMB":24}'
-    MemorySentry.exe --debug action '{"action":"clearManualCap","role":"Renderer"}'
-    MemorySentry.exe --debug action '{"action":"clearManualCaps"}'
-    MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
-    MemorySentry.exe --debug action '{"action":"clearAutomaticFloors"}'
-    MemorySentry.exe --debug action '{"action":"setDebugWindow","state":"minimized"}'
-    MemorySentry.exe --debug action '{"action":"applyCaps"}'
-    MemorySentry.exe --debug action '{"action":"releaseCaps"}'
+    $exe = "$env:LOCALAPPDATA\Programs\MemorySentryForSpicetify\MemorySentry.exe"
+    & $exe --debug status
+    & $exe --debug config '{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}'
+    & $exe --debug action '{"action":"setManualCap","role":"Renderer","capMB":86}'
+    & $exe --debug action '{"action":"setManualCap","role":"Utility","tag":"network","capMB":24}'
+    & $exe --debug action '{"action":"clearManualCap","role":"Renderer"}'
+    & $exe --debug action '{"action":"clearManualCaps"}'
+    & $exe --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
+    & $exe --debug action '{"action":"clearAutomaticFloors"}'
+    & $exe --debug action '{"action":"setDebugWindow","state":"minimized"}'
+    & $exe --debug action '{"action":"applyCaps"}'
+    & $exe --debug action '{"action":"releaseCaps"}'
 
 `status` returns the config (with a `config.debug` echo of the manual caps and automatic
 floors), a `debug` block (`window` override or null, `holdReleased`, `applyPending`), the
@@ -105,7 +106,8 @@ Spotify snapshot is fresh and targets exist, and stays pending (`applyPending` i
 until then instead of being spent. Debug actions and config are strict: unknown keys, wrong
 types, a delay outside 0.5-60 s, a refresh outside 250-10000 ms or all triggers off are
 errors, not clamps. `setManualCap`, `setAutomaticFloor` and `applyCaps` also error when
-there is no matching Spotify process or a cap fails to apply, so check the exit code.
+there is no matching Spotify process, and a cap-changing action (including
+`clearManualCap`) errors when the cap pass fails to apply, so check the exit code.
 
 One sweep step in PowerShell (repeat from `releaseCaps` with the next caps/floors, so the
 previous step cannot leak into it):
@@ -127,9 +129,10 @@ previous step cannot leak into it):
     $deadline = (Get-Date).AddSeconds(60)
     do {
         $status = Get-Status
-        if ($status.memory.targets.Count -eq 0) { Start-Sleep -Seconds 1 }
-    } while ($status.memory.targets.Count -eq 0 -and (Get-Date) -lt $deadline)
-    if ($status.memory.targets.Count -eq 0) { throw "no Spotify targets in status" }
+        $renderers = @($status.memory.targets | Where-Object role -eq "Renderer")
+        if ($renderers.Count -eq 0) { Start-Sleep -Seconds 1 }
+    } while ($renderers.Count -eq 0 -and (Get-Date) -lt $deadline)
+    if ($renderers.Count -eq 0) { throw "no Renderer targets in status" }
 
     Invoke-Debug action '{"action":"releaseCaps"}'
     Invoke-Debug action '{"action":"clearManualCaps"}'
@@ -145,7 +148,7 @@ previous step cannot leak into it):
     do {
         $status = Get-Status
         $targets = @($status.memory.targets | Where-Object role -eq "Renderer")
-        $pending = $status.debug.applyPending -or
+        $pending = $status.debug.applyPending -or ($targets.Count -eq 0) -or
             @($targets | Where-Object { -not $_.capped -or $_.limitMB -ne 86 }).Count -gt 0
         if ($pending) { Start-Sleep -Milliseconds 500 }
     } while ($pending -and (Get-Date) -lt $deadline)
