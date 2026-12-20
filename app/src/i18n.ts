@@ -19,13 +19,13 @@ const en = {
     "Connection lost. Showing the last known state; retrying.",
   incompatibleTitle: "Update Memory Sentry to continue",
   incompatibleBody:
-    "Dashboard and server versions differ. Run the latest installer, then reopen Spotify.",
+    "The dashboard and the memory program don't match. Run the latest installer, then reopen Spotify.",
   tokenMissingTitle: "Finish installing Memory Sentry",
   tokenMissingBody:
     "The installer did not finish setting up the dashboard. Run the latest installer again, then reopen Spotify.",
   offlineTitle: "Memory Sentry isn't running",
   offlineLead:
-    "The part that limits memory isn't answering, so nothing is being limited right now.",
+    "The part that limits memory isn't answering. Limits already applied can stay until it runs again, so run the installer or start it below.",
   offlineStep1: "Run the latest installer from GitHub Releases — it installs or repairs everything.",
   offlineStep2:
     "Or start MemorySentry.exe from %LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify.",
@@ -51,7 +51,7 @@ const en = {
   enableAction: "Turn Memory Sentry on",
   composition: "By process",
   noProcesses:
-    "Spotify processes have not appeared yet. Open Spotify and wait a moment.",
+    "Spotify's processes haven't appeared yet. Wait a moment.",
   typeColumn: "Type",
   memoryColumn: "Memory in use",
   limitColumn: "Limit / process",
@@ -194,13 +194,13 @@ const pt: Strings = {
     "Conexão perdida. Mostrando o último estado; reconectando.",
   incompatibleTitle: "Atualize o Memory Sentry para continuar",
   incompatibleBody:
-    "Painel e servidor são de versões diferentes. Execute o instalador mais recente e reabra o Spotify.",
+    "O painel e o programa de memória não combinam. Execute o instalador mais recente e reabra o Spotify.",
   tokenMissingTitle: "Termine de instalar o Memory Sentry",
   tokenMissingBody:
     "O instalador não terminou de configurar o painel. Execute o instalador mais recente de novo e reabra o Spotify.",
   offlineTitle: "O Memory Sentry não está rodando",
   offlineLead:
-    "A parte que limita a memória não está respondendo, então nada está sendo limitado agora.",
+    "A parte que limita a memória não está respondendo. Limites já aplicados podem ficar até ela rodar de novo, então execute o instalador ou inicie abaixo.",
   offlineStep1: "Execute o instalador mais recente em GitHub Releases — ele instala ou repara tudo.",
   offlineStep2:
     "Ou inicie o MemorySentry.exe em %LOCALAPPDATA%\\Programs\\MemorySentryForSpicetify.",
@@ -226,7 +226,7 @@ const pt: Strings = {
   enableAction: "Ativar o Memory Sentry",
   composition: "Por processo",
   noProcesses:
-    "Os processos do Spotify ainda não apareceram. Abra o Spotify e aguarde um instante.",
+    "Os processos do Spotify ainda não apareceram. Aguarde um instante.",
   typeColumn: "Tipo",
   memoryColumn: "Memória em uso",
   limitColumn: "Limite / processo",
