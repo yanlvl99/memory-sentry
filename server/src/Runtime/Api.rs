@@ -397,8 +397,25 @@ pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), Str
     {
         return Err("Too many manual limits.".to_string());
     }
+    // Debug sweeps must not record a cap for a process that is not there;
+    // the dashboard may still pre-set one in shipped builds.
+    #[cfg(feature = "debug-tools")]
+    if !descendants(state).iter().any(|(process, role)| {
+        *role == key.0
+            && key.1.as_ref().map_or(true, |tag| process.sub_label.as_deref() == Some(tag.as_str()))
+    }) {
+        return Err("No matching Spotify process to cap.".to_string());
+    }
     let previous = state.settings.manual_role_caps.insert(key.clone(), cap_mb);
-    save_manual_cap(state, key, previous)
+    save_manual_cap(state, key, previous)?;
+    let pass = maybe_episode_optimize(state, now_ms(), memory_pressure());
+    #[cfg(feature = "debug-tools")]
+    return pass;
+    #[cfg(not(feature = "debug-tools"))]
+    {
+        let _ = pass;
+        Ok(())
+    }
 }
 
 fn save_manual_cap(
@@ -410,7 +427,6 @@ fn save_manual_cap(
         rollback(&mut state.settings.manual_role_caps, key, previous);
         return Err(error);
     }
-    maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
@@ -420,7 +436,9 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
     if previous.is_none() {
         return Ok(());
     }
-    save_manual_cap(state, key, previous)
+    save_manual_cap(state, key, previous)?;
+    let _ = maybe_episode_optimize(state, now_ms(), memory_pressure());
+    Ok(())
 }
 
 #[cfg(feature = "debug-tools")]
@@ -441,26 +459,30 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
             if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
                 return Err(format!("Automatic floors must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."));
             }
+            if !descendants(state).iter().any(|(_, role)| *role == key) {
+                return Err("No matching Spotify process to cap.".to_string());
+            }
             state.settings.automatic_caps.insert(key, cap_mb);
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
-            Ok(())
+            maybe_episode_optimize(state, now_ms(), memory_pressure())
         })(),
         "clearAutomaticFloors" => {
             state.settings.automatic_caps.clear();
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
-            Ok(())
+            maybe_episode_optimize(state, now_ms(), memory_pressure())
         }
-        "applyCaps" => {
+        "applyCaps" => (|| {
             state.debug_hold_released = false;
             state.debug_apply_now = true;
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
+            maybe_episode_optimize(state, now_ms(), memory_pressure())?;
+            if descendants(state).is_empty() {
+                return Err("No Spotify processes to cap; apply stays pending.".to_string());
+            }
             Ok(())
-        }
+        })(),
         "releaseCaps" => {
             state.debug_hold_released = true;
             // Disabled pass resets the episode (trimmed set + locked level),
             // so the next applyCaps trims fresh at current pressure.
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
+            let _ = maybe_episode_optimize(state, now_ms(), memory_pressure());
             let (_, failed) = restore_all(state, "debug release");
             state.policy.forget_caps();
             state.pending_actions.clear();
@@ -480,8 +502,7 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
                 Some("clear") => None,
                 _ => return Err("state must be foreground, background-visible, minimized, tray or clear.".to_string()),
             };
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
-            Ok(())
+            maybe_episode_optimize(state, now_ms(), memory_pressure())
         })(),
         _ => return None,
     };
@@ -544,7 +565,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
             );
         }
     }
-    maybe_episode_optimize(state, now_ms(), memory_pressure());
+    let _ = maybe_episode_optimize(state, now_ms(), memory_pressure());
     Ok(())
 }
 
@@ -621,7 +642,7 @@ pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
     state.client_foreground = focused && visible;
     state.client_state_at_ms = now;
     // Focus return lifts now.
-    maybe_episode_optimize(state, now, memory_pressure());
+    let _ = maybe_episode_optimize(state, now, memory_pressure());
 }
 
 pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
