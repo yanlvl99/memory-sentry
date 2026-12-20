@@ -17,8 +17,8 @@ the memory work.
 The trade-off: Spotify may take a moment longer to respond when you bring it back.
 
 It is an independent community project, not an official Spotify or Spicetify product. It is
-still in testing (a release candidate, not stable yet), but it has been in daily use for a
-while. Feedback from real-world use is welcome.
+still in testing (a release candidate, not stable yet), but the x64 build has been in daily
+use for a while. Feedback from real-world use is welcome.
 
 <div align="center">
 
@@ -30,20 +30,20 @@ while. Feedback from real-world use is welcome.
 
 ## Requirements
 
-- Windows 10 or 11 desktop, x64.
+- Windows 10 or 11 desktop, x64 or ARM64.
 - Spotify Desktop and [Spicetify CLI](https://spicetify.app/) for the same Windows user.
 
-An ARM64 installer is also published, untested on real ARM64 hardware and unsupported. If you
-try it, please [open an issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether
-it worked — that is the only way it gets tested.
+On an ARM64 PC, feedback from real hardware is especially welcome: a short
+[issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked helps.
 
 ## Installation
 
-1. Download the `x64` MSI from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases).
+1. Download the MSI matching your PC (`x64` or `arm64`) from
+   [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases).
 2. Run it as the same user that runs Spotify and Spicetify. **Do not run it as Administrator.**
 3. When Spotify reloads, open **Memory Sentry** from its sidebar.
 
-That MSI is the only supported installation. Installers are unsigned and may trigger
+Those MSIs are the only supported installation. Installers are unsigned and may trigger
 SmartScreen warnings; do not disable Windows security tools to get past a warning.
 
 Upgrade and uninstall: [Installation Guide](docs/INSTALLATION.md).
@@ -78,8 +78,8 @@ Everything runs on your PC. No usage data, analytics, crash reports or remote lo
 anywhere.
 
 The one automatic outside request is checking GitHub Releases for a newer version when the
-dashboard opens. That can be turned off in Settings, and nothing downloads or installs by
-itself.
+dashboard opens; the result is reused for 24 hours. That can be turned off in Settings, and
+nothing downloads or installs by itself.
 
 The dashboard talks to the memory program only on this PC (`127.0.0.1`), with a secret created
 for your install.

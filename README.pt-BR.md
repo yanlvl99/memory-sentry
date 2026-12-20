@@ -17,8 +17,8 @@ separado faz o trabalho de memória.
 O custo: o Spotify pode demorar um pouco mais para responder quando você traz ele de volta.
 
 É um projeto independente da comunidade, não um produto oficial do Spotify nem do Spicetify.
-Ainda está em testes (release candidate, ainda não é a versão estável), mas já roda no dia a
-dia faz tempo. Retorno de quem usa é bem-vindo.
+Ainda está em testes (release candidate, ainda não é a versão estável), mas a versão x64 já
+roda no dia a dia faz tempo. Retorno de quem usa é bem-vindo.
 
 <div align="center">
 
@@ -30,20 +30,20 @@ dia faz tempo. Retorno de quem usa é bem-vindo.
 
 ## Requisitos
 
-- Windows 10 ou 11 desktop, x64.
+- Windows 10 ou 11 desktop, x64 ou ARM64.
 - Spotify Desktop e [Spicetify CLI](https://spicetify.app/) para o mesmo usuário do Windows.
 
-Um instalador ARM64 também é publicado, sem teste em hardware ARM64 real e sem suporte. Se
-testar, [abra uma issue](https://github.com/yanlvl99/memory-sentry/issues) contando se
-funcionou — é o único jeito de ele ser testado.
+Num PC ARM64, retorno de hardware real é especialmente bem-vindo: uma
+[issue](https://github.com/yanlvl99/memory-sentry/issues) curta contando se funcionou ajuda.
 
 ## Instalação
 
-1. Baixe o MSI `x64` nas [releases do GitHub](https://github.com/yanlvl99/memory-sentry/releases).
+1. Baixe o MSI do seu PC (`x64` ou `arm64`) nas
+   [releases do GitHub](https://github.com/yanlvl99/memory-sentry/releases).
 2. Rode como o mesmo usuário que roda o Spotify e o Spicetify. **Não rode como Administrador.**
 3. Quando o Spotify recarregar, abra **Memory Sentry** na barra lateral dele.
 
-Esse MSI é a única instalação suportada. Os instaladores não são assinados e podem disparar
+Esses MSIs são a única instalação suportada. Os instaladores não são assinados e podem disparar
 avisos do SmartScreen; não desative ferramentas de segurança do Windows para contornar um aviso.
 
 Atualização e desinstalação: [guia de instalação](docs/INSTALLATION.md).
@@ -79,7 +79,8 @@ Tudo roda no seu PC. Nenhum dado de uso, analytics, crash report ou log remoto �
 lugar nenhum.
 
 A única requisição externa automática é verificar nas releases do GitHub se há versão nova ao
-abrir o painel. Dá para desligar em Configurações, e nada baixa ou instala sozinho.
+abrir o painel; o resultado é reaproveitado por 24 horas. Dá para desligar em Configurações,
+e nada baixa ou instala sozinho.
 
 O painel fala com o programa de memória só neste PC (`127.0.0.1`), com um segredo criado para a
 sua instalação.
