@@ -352,12 +352,6 @@ fn ambiguous_body(body: &str) -> bool {
         || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
             .iter()
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
-        || {
-            #[cfg(feature = "debug-tools")]
-            { body.matches("\"state\"").count() > 1 }
-            #[cfg(not(feature = "debug-tools"))]
-            { false }
-        }
 }
 
 /// Debug builds reject what shipped builds tolerate: unknown keys, wrong
@@ -805,12 +799,8 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "trimProcess" => &["role", "identity", "tag", "capMB"],
         "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
         "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
-        #[cfg(feature = "debug-tools")]
-        "setAutomaticFloor" => &["pid", "creation", "identity", "tag", "state"],
-        #[cfg(feature = "debug-tools")]
-        "clearAutomaticFloors" | "clearManualCaps" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "state"],
-        #[cfg(feature = "debug-tools")]
-        "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation"],
+        // Debug actions need no foreign list: validate_debug_action
+        // already rejects every key outside their allowlist.
         _ => &[],
     };
     if foreign.iter().any(|key| body.contains(&format!("\"{key}\""))) {
