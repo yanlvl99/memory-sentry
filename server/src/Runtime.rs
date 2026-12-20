@@ -801,6 +801,10 @@ mod tests {
         let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCap","role":"Renderer"}"#);
         assert_eq!(status, 400, "clearing one manual cap also applies now: {payload}");
         assert!(state.settings.manual_role_caps.is_empty());
+        // Second clear is a no-op: debug runs the pass and errors
+        // instead of reporting ok.
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCap","role":"Renderer"}"#);
+        assert_eq!(status, 400, "no-op clear must not report ok: {payload}");
         let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Main","capMB":20}"#);
         assert_eq!(status, 400, "floor cap failure must not report ok: {payload}");
         let (status, _, _) = api_action(&mut state, r#"{"action":"clearAutomaticFloors"}"#);
