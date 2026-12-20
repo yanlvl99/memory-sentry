@@ -1050,14 +1050,7 @@ pub(crate) fn loopback_request(
     Ok(response)
 }
 
-/// Debug CLI client: talks to the running server over the same loopback
-/// API and token as the dashboard. Usage:
-///   --debug status
-///   --debug config '{"enabled":true,"optimizeWhenMinimized":true,"hiddenDelaySeconds":0.5}'
-///   --debug action '{"action":"setManualCap","role":"Renderer","capMB":86}'
-///   --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
-///   --debug action '{"action":"setDebugWindow","state":"minimized"}'
-///   --debug action '{"action":"applyCaps"}' / '{"action":"releaseCaps"}'
+/// Debug CLI client over the loopback API; see docs/DEVELOPMENT.md.
 #[cfg(feature = "debug-tools")]
 fn debug_route(args: &[String]) -> Result<(&'static str, &'static str, Option<&str>), String> {
     match args {

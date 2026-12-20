@@ -54,46 +54,103 @@ Do not put built EXEs, Setup programs, ZIP files, Git bundles, local publishing 
 
 The `debug-tools` Cargo feature builds the debug server: same MSI flow, plus a debug API/CLI
 and no Windows Server rejection, so it can install and run on GitHub-hosted Windows runners
-(x64 Server and ARM64) for cap sweeps in a disposable test repo.
+(x64 Server and ARM64) for cap sweeps in a disposable test repo. This is not Server support;
+shipped builds still reject Server.
 
     powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -DebugTools
 
 That produces `dist/MemorySentryForSpicetify-<version>-debug-x64.msi` and `-debug-arm64.msi`
-with the debug server inside; without the switch the MSI is the normal one. Server only:
+with the debug server inside (`--version` ends in `+debug`); without the switch the MSI and
+server are the normal ones. Server only:
 
     cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --features debug-tools --locked
 
-The debug CLI talks to the running server over the same loopback API and token as the
-dashboard (token/port read from the settings file, never printed):
+Prerequisites are the normal ones (see [INSTALLATION.md](INSTALLATION.md)): Spotify Desktop
+and Spicetify installed for the same Windows user, not as Administrator. Install the debug MSI
+quietly, then make sure Spotify is running; the installer registers/applies Spicetify (which
+may restart Spotify), starts the server and health-checks it. The installed server is
+`%LOCALAPPDATA%\Programs\MemorySentryForSpicetify\MemorySentry.exe`; the CLI reads the
+loopback port/token from `%LOCALAPPDATA%\MemorySentryForSpicetify\settings.json` and never
+prints them. The debug MSI replaces a normal install of the same version (same UpgradeCode),
+and vice versa.
 
     MemorySentry.exe --debug status
     MemorySentry.exe --debug config '{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}'
     MemorySentry.exe --debug action '{"action":"setManualCap","role":"Renderer","capMB":86}'
-    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Renderer","tag":"#6","capMB":86}'
+    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Utility","tag":"network","capMB":24}'
     MemorySentry.exe --debug action '{"action":"clearManualCap","role":"Renderer"}'
+    MemorySentry.exe --debug action '{"action":"clearManualCaps"}'
     MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
-    MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Utility","tag":"network","scarce":true,"capMB":24}'
-    MemorySentry.exe --debug action '{"action":"clearAutomaticFloor","role":"Renderer"}'
     MemorySentry.exe --debug action '{"action":"clearAutomaticFloors"}'
     MemorySentry.exe --debug action '{"action":"setDebugWindow","state":"minimized"}'
     MemorySentry.exe --debug action '{"action":"applyCaps"}'
     MemorySentry.exe --debug action '{"action":"releaseCaps"}'
-    MemorySentry.exe --debug action '{"action":"trimRole","role":"Renderer"}'
 
-`status` returns config (incl. debug automatic floors), a `debug` block (`window` override or
-null, `holdReleased`, `applyPending`), the real window state and per-process role/tag,
-working set, private working set, CPU %, page faults/s, cumulative `cpuTimeMs`/`pageFaultCount`
-(diff them per sweep step), `audioActive`, capped/manual and limit/default caps. Manual caps, triggers and delay
-persist like dashboard edits; automatic floors and the debug window are in-memory only and reset
-on restart. `applyCaps` skips the background delay for one pass; `releaseCaps` releases and holds
-released until the next `applyCaps`. Manual caps still win over automatic floors. Floors are
-4-256 MB; a process with active audio uses the `Audio` floor, not its role floor, and an
-episode already locked scarce keeps scarce floors until it ends, so set both normal and
-`scarce` floors for a sweep step. `setDebugWindow` states: `foreground`, `background-visible`,
-`minimized`, `tray`, `unknown`, `clear`. `applyCaps` needs the server enabled, the matching
-trigger on and a fresh Spotify snapshot; until then it stays pending (`applyPending` in
-status) instead of being spent. The debug MSI replaces a normal install of the same version
-(same UpgradeCode), and vice versa.
+`status` returns the config (with a `config.debug` echo of the manual caps and automatic
+floors), a `debug` block (`window` override or null, `holdReleased`, `applyPending`), the
+real window state and per-process `pid`, `role`, `subLabel`, working set, private working
+set, CPU %, page faults/s, `capped`/`manual` and `limitMB`/`roleManualCapMB`/
+`tagManualCapMB`/`defaultCapMB`. The tag for a manual cap is the process's `subLabel` from
+status; `"tag":null` is the role cap, same as omitting it. Manual caps need the server
+enabled (`enabled:true` in config first). Manual caps, triggers and delay persist like
+dashboard edits; automatic floors, the debug window and the hold/pending flags are in-memory
+only and reset on restart.
+
+Automatic floors are one value per role per sweep step (4-256 MB), applied regardless of
+tag, active audio or scarce pressure; a manual cap still wins over the floor.
+`setDebugWindow` states: `foreground`, `background-visible`, `minimized`, `tray`, `clear`.
+`releaseCaps` releases and holds released until the next `applyCaps`; `applyCaps` skips the
+background delay for one pass once the server is enabled, the matching trigger is on, the
+Spotify snapshot is fresh and targets exist, and stays pending (`applyPending` in status)
+until then instead of being spent. Debug actions and config are strict: unknown keys, wrong
+types, a delay outside 0.5-60 s, a refresh outside 250-10000 ms or all triggers off are
+errors, not clamps. `setManualCap`, `setAutomaticFloor` and `applyCaps` also error when
+there is no matching Spotify process or a cap fails to apply, so check the exit code.
+
+One sweep step in PowerShell (repeat from `releaseCaps` with the next caps/floors, so the
+previous step cannot leak into it):
+
+    $ErrorActionPreference = "Stop"
+    $msi = "dist\MemorySentryForSpicetify-<version>-debug-x64.msi"
+    $install = Start-Process msiexec.exe -ArgumentList "/i", $msi, "/qn" -Wait -PassThru
+    if ($install.ExitCode -ne 0) { throw "debug MSI install failed: $($install.ExitCode)" }
+    $exe = "$env:LOCALAPPDATA\Programs\MemorySentryForSpicetify\MemorySentry.exe"
+    function Invoke-Debug([string]$command, [string]$json) {
+        & $exe --debug $command $json
+        if ($LASTEXITCODE -ne 0) { throw "debug $command failed: $json" }
+    }
+    function Get-Status {
+        $raw = & $exe --debug status
+        if ($LASTEXITCODE -ne 0) { throw "debug status failed" }
+        $raw | ConvertFrom-Json
+    }
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        $status = Get-Status
+        if ($status.memory.targets.Count -eq 0) { Start-Sleep -Seconds 1 }
+    } while ($status.memory.targets.Count -eq 0 -and (Get-Date) -lt $deadline)
+    if ($status.memory.targets.Count -eq 0) { throw "no Spotify targets in status" }
+
+    Invoke-Debug action '{"action":"releaseCaps"}'
+    Invoke-Debug action '{"action":"clearManualCaps"}'
+    Invoke-Debug action '{"action":"clearAutomaticFloors"}'
+    Invoke-Debug config '{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}'
+    Invoke-Debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
+    # Manual caps instead of, or on top of, floors; tag is the status subLabel:
+    # Invoke-Debug action '{"action":"setManualCap","role":"Utility","tag":"network","capMB":24}'
+    Invoke-Debug action '{"action":"setDebugWindow","state":"minimized"}'
+    Invoke-Debug action '{"action":"applyCaps"}'
+
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $status = Get-Status
+        $targets = @($status.memory.targets | Where-Object role -eq "Renderer")
+        $pending = $status.debug.applyPending -or
+            @($targets | Where-Object { -not $_.capped -or $_.limitMB -ne 86 }).Count -gt 0
+        if ($pending) { Start-Sleep -Milliseconds 500 }
+    } while ($pending -and (Get-Date) -lt $deadline)
+    if ($pending) { throw "Renderer caps did not apply" }
+    $targets | Select-Object pid, role, subLabel, capped, limitMB, workingSetMB
 
 ## Swap a server build while testing
 
