@@ -2,19 +2,22 @@
 
 ## Toolchain
 
-- Stable Rust toolchain.
-- Windows 10/11 x64 desktop for full runtime verification.
+- Stable Rust toolchain, with the `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`
+  targets installed (`rustup target add` each) to build both installers.
+- Windows 10/11 desktop (x64 or ARM64) for full runtime verification.
 - Node.js 22+ to build the TypeScript Custom App (and, temporarily, for recovery of an earlier
   Node-based installation).
-- WiX v5 (`wix` .NET global tool plus the `WixToolset.UI.wixext` and `WixToolset.Util.wixext`
-  extensions) to build the per-user MSI.
+- .NET SDK, for WiX v5 (`wix` .NET global tool plus the `WixToolset.UI.wixext` and
+  `WixToolset.Util.wixext` extensions) to build the per-user MSIs.
 
 ## Validate
 
 From the repository root:
 
     cargo test --manifest-path server/Cargo.toml --workspace --locked
+    cargo test --manifest-path server/Cargo.toml --workspace --features debug-tools --locked
     cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --locked
+    cargo build --release --manifest-path server/Cargo.toml --target aarch64-pc-windows-msvc --locked
     npm --prefix app ci --ignore-scripts && npm --prefix app run typecheck && npm --prefix app test && npm --prefix app run build
     node --test scripts/release-notes.test.mjs
 
@@ -30,16 +33,18 @@ Windows Server, which the product intentionally rejects.
 
 Test each change at the layer it lives in. Each layer proves only its own thing:
 
-1. **Core policy tests** (`crates/Core`, plus the shared `Runtime` parser tests in the server
-   suite) run on any OS and prove [when limits apply](SERVER.md#when-limits-apply).
-2. **Runtime helper tests** cover the pure server functions bad input can reach (settings
-   parsing, log rotation, API trust checks). Win32 side effects stay out: CI runs on Windows
-   Server, which the product rejects.
+1. **Core policy tests** (`crates/Core`) run on any OS and prove
+   [when limits apply](SERVER.md#when-limits-apply).
+2. **Runtime helper tests** are Windows-only (the `Runtime` module is `cfg(windows)`): they
+   cover the pure server functions bad input can reach (settings parsing, log rotation, API
+   trust checks) and run on Windows, including CI. Win32 side effects stay out.
 3. **CI** cross-compiles for x64 and ARM64 and builds both installers. Green CI means the
    packages build and the policy is correct. It never proves live behavior on Spotify.
 4. **Real-machine validation** is manual and stays required before a stable call: playback
    continuity, limit release, upgrade and uninstall on a Windows 10/11 desktop (see
-   `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol).
+   `RELEASE_CHECKLIST.md`; `BENCHMARKING.md` holds the measurement protocol). The ARM64 MSI
+   is verified to install, limit Spotify when minimized and uninstall cleanly; feedback from
+   ARM64 hardware in daily use is still wanted.
 
 Anything that needs a running Spotify is a manual step, not a mock of Win32.
 
@@ -164,6 +169,10 @@ Spotify.
 - [BENCHMARKING.md](BENCHMARKING.md) — repeatable RAM and interaction-latency tests.
 - [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release gates.
 
+Wire names are the local API's JSON field names (`helper`, `telemetry`, `contractVersion`);
+they stay as shipped even where the UI says it differently (program, measurements, details).
+Renaming one is a contract change, not a cleanup.
+
 ## Branching and release model
 
 `main` is the only long-lived branch. Every feature, fix and documentation pull request targets
@@ -171,8 +180,10 @@ Spotify.
 `main` is protected: changes arrive through a pull request with green status checks, and direct
 pushes, force-pushes and deletions are disallowed.
 
-A release is cut by creating the version tag (`v*`) on a `main` commit; the publish workflow
-builds and attaches the per-user MSIs from that tag.
+A release is cut either by creating the version tag (`v*`) on a `main` commit, or by pushing
+to `main` a commit whose message starts with `chore(release): publish v`. Either way the
+publish workflow builds and attaches the per-user MSIs, tagging the release `v<version>` from
+`server/Cargo.toml` (a pushed tag must match that version).
 
 ## Publishing
 
