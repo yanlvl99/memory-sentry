@@ -7,6 +7,7 @@
 - Update check compares the build commit too, so a re-release under the same version shows as an update; Copy versions shows the short build commit when known.
 - Dashboard layout fits narrow panes without clipping, and setting sliders stay centered on their label row.
 - Dashboard, installer and docs use plain words (process types, memory in use, release memory, details); issue forms ask what went wrong and which architecture.
+- Offline and wrong-architecture messages no longer claim nothing is limited or nothing changed.
 - Copy versions and Copy details include the architecture (x64 or arm64); the raw debug copies warn they contain PIDs.
 
 ## 1.0.0-rc.12
