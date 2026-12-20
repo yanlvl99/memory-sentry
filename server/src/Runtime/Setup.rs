@@ -528,7 +528,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     let native_arch = windows::native_arch()?;
     if built_arch != native_arch {
         return Err(format!(
-            "This Memory Sentry installer is built for {built_arch} PCs, but this machine is {native_arch}. Download and run the matching {native_arch} installer instead; nothing was changed."
+            "This Memory Sentry installer is built for {built_arch} PCs, but this machine is {native_arch}. Download and run the matching {native_arch} installer instead."
         ));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
