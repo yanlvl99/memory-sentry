@@ -95,10 +95,14 @@ CLI reads the loopback port and secret from
     & $exe --debug action '{"action":"applyCaps"}'
     & $exe --debug action '{"action":"releaseCaps"}'
 
-`status` returns the config (with a `config.debug` echo of the manual limits and automatic
-floors), a `debug` block (`window` override or null, `holdReleased`, `applyPending`), the real
-window state and per-process `pid`, `role`, `subLabel`, working set, private working set, CPU %,
-page faults/s, `capped`/`manual` and `limitMB`/`roleManualCapMB`/`tagManualCapMB`/`defaultCapMB`.
+`status` returns:
+
+- the config, with a `config.debug` echo of the manual limits and automatic floors,
+- a `debug` block (`window` override or null, `holdReleased`, `applyPending`),
+- the real window state, and
+- per-process `pid`, `role`, `subLabel`, working set, private working set, CPU %, page faults/s,
+  `capped`/`manual` and `limitMB`/`roleManualCapMB`/`tagManualCapMB`/`defaultCapMB`.
+
 The tag for a manual limit is the process's `subLabel` from status; `"tag":null` is the role
 limit, same as omitting it.
 

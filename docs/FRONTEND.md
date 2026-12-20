@@ -139,12 +139,16 @@ Limits are set per role or per tag ([SERVER.md](SERVER.md#when-limits-apply) say
 | GitHub button | 32x32 px circle, 20 px glyph | Primer icon-button size; Octicons mark-github |
 | About rows | 44 px rows, 240 px label column | Same row geometry as Settings |
 
-At 320 px the content column is 288 px (16 px padding each side) and the header wraps instead of
-scrolling sideways, so no screen scrolls horizontally. The composition bar is
-24 px tall with 2 px gaps. Settings chips are equal 112 px tracks (widest label 83.8 + padding +
-border, ceil4), so the group is 352 px and wraps 2+1 below that plus page padding. The update notes
-area is 244 px: 16 px top padding, nine 24 px lines, and half the tenth line so it is obvious the
-list scrolls. The low-limit dialog is 440 px max with 24 px padding (16 px at 320 px).
+At 320 px:
+
+- The content column is 288 px (16 px padding each side). The header wraps instead of scrolling
+  sideways, so no screen scrolls horizontally.
+- The composition bar is 24 px tall with 2 px gaps.
+- Settings chips are equal 112 px tracks (widest label 83.8 + padding + border, ceil4), so the
+  group is 352 px and wraps 2+1 below that plus page padding.
+- The update notes area is 244 px: 16 px top padding, nine 24 px lines, and half the tenth line
+  so it is obvious the list scrolls.
+- The low-limit dialog is 440 px max with 24 px padding (16 px at 320 px).
 
 ## Accessibility
 
