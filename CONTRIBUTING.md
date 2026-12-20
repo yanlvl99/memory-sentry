@@ -22,8 +22,8 @@ Windows machine and what you could not test.
 
 ## Pull requests
 
-- Target `main`, with CI green. The title must match the whole diff, and the template filled
-  in, including what was not tested. Set fitting labels and an assignee.
+- Target `main`, with CI green. The title must match the whole diff. Fill in the template,
+  including what was not tested.
 - Commits are small and granular: English [Conventional Commits](https://www.conventionalcommits.org/),
   one kind of change per commit, each one building and passing its tests on its own.
 - When user-visible behavior changes, update the docs in the same pull request. Add one line
