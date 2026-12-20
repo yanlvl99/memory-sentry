@@ -51,6 +51,10 @@ pub struct Config {
     pub triggers: Triggers,
     pub background_delay_ms: u64,
     manual_caps_mb: BTreeMap<(ProcessRole, Option<String>), u32>,
+    /// Debug builds only: automatic floor overrides, keyed by
+    /// (role, tag, scarce). In-memory; never persisted.
+    #[cfg(feature = "debug-tools")]
+    automatic_caps_mb: BTreeMap<(ProcessRole, Option<String>, bool), u32>,
 }
 
 impl Default for Config {
@@ -60,6 +64,8 @@ impl Default for Config {
             triggers: Triggers::default(),
             background_delay_ms: PROVISIONAL_BACKGROUND_DELAY_MS,
             manual_caps_mb: BTreeMap::new(),
+            #[cfg(feature = "debug-tools")]
+            automatic_caps_mb: BTreeMap::new(),
         }
     }
 }
@@ -89,6 +95,36 @@ impl Config {
         tag.and_then(|tag| self.manual_caps_mb.get(&(role, Some(tag.to_owned()))))
             .or_else(|| self.manual_caps_mb.get(&(role, None)))
             .copied()
+    }
+
+    #[cfg(feature = "debug-tools")]
+    pub fn with_automatic_cap(mut self, role: ProcessRole, tag: Option<&str>, scarce: bool, cap_mb: Option<u32>) -> Self {
+        let key = (role, tag.map(str::to_owned), scarce);
+        match cap_mb {
+            Some(cap) => { self.automatic_caps_mb.insert(key, cap.max(MIN_CAP_MB)); }
+            None => { self.automatic_caps_mb.remove(&key); }
+        }
+        self
+    }
+
+    #[cfg(feature = "debug-tools")]
+    pub fn automatic_caps(&self) -> &BTreeMap<(ProcessRole, Option<String>, bool), u32> {
+        &self.automatic_caps_mb
+    }
+
+    fn automatic_cap_mb(&self, role: ProcessRole, tag: Option<&str>, audio_active: bool, pressure: MemoryPressure) -> u32 {
+        #[cfg(feature = "debug-tools")]
+        {
+            let role = if audio_active { ProcessRole::Audio } else { role };
+            let scarce = pressure == MemoryPressure::Low;
+            if let Some(cap) = tag
+                .and_then(|tag| self.automatic_caps_mb.get(&(role, Some(tag.to_owned()), scarce)))
+                .or_else(|| self.automatic_caps_mb.get(&(role, None, scarce)))
+            {
+                return *cap;
+            }
+        }
+        default_cap_mb(role, tag, audio_active, pressure)
     }
 }
 
@@ -204,7 +240,7 @@ impl Policy {
         audio_active: bool,
         current: MemoryPressure,
     ) -> u32 {
-        default_cap_mb(role, tag, audio_active, self.episode.level.unwrap_or(current))
+        self.config.automatic_cap_mb(role, tag, audio_active, self.episode.level.unwrap_or(current))
     }
 
     pub fn forget_caps(&mut self) {
@@ -254,7 +290,7 @@ impl Policy {
             ordered.sort_by_key(|process| process.role as usize);
         }
         for process in ordered {
-            let automatic = default_cap_mb(process.role, process.tag.as_deref(), process.audio_active, level);
+            let automatic = self.config.automatic_cap_mb(process.role, process.tag.as_deref(), process.audio_active, level);
             let cap_mb = self.config.manual_cap_mb(process.role, process.tag.as_deref()).unwrap_or(automatic);
 
             if !self.episode.trimmed.contains(&process.id) {
@@ -952,6 +988,22 @@ mod tests {
             observe(&mut policy, 6_000, WindowState::Minimized, MemoryPressure::Normal, &processes),
             vec![Action::TrimAndCap { id: id(1), cap_mb: 43 }]
         );
+    }
+
+    #[cfg(feature = "debug-tools")]
+    #[test]
+    fn debug_automatic_floor_override() {
+        let config = Config::default()
+            .with_automatic_cap(ProcessRole::Renderer, None, false, Some(86))
+            .with_automatic_cap(ProcessRole::Utility, Some("network"), true, Some(24));
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, Some("#6"), false, MemoryPressure::Normal), 86);
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, None, false, MemoryPressure::Low), 8);
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 24);
+        let config = config.with_manual_cap(ProcessRole::Renderer, None, Some(40));
+        let mut policy = Policy::new(config);
+        observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &[process(1, ProcessRole::Renderer)]);
+        let actions = observe(&mut policy, PROVISIONAL_BACKGROUND_DELAY_MS, WindowState::Minimized, MemoryPressure::Normal, &[process(1, ProcessRole::Renderer)]);
+        assert_eq!(actions, [Action::TrimAndCap { id: id(1), cap_mb: 40 }]);
     }
 
     #[test]
