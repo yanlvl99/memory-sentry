@@ -1666,6 +1666,9 @@ accept_snapshot(&mut state, Vec::new(), now);
 
     }
 
+    // Shipped-build semantics; debug builds surface the cap failure instead
+    // (see debug test).
+    #[cfg(not(feature = "debug-tools"))]
     #[test]
     fn clear_handler_reconciles_immediately() {
         let renderer_id = episode::ProcessId { pid: 2, creation_time: 100 };
