@@ -24,7 +24,10 @@ pub(crate) fn public_config(settings: &Settings) -> String {
         let floors: Vec<String> = settings.automatic_caps.iter().map(|(role, cap)| {
             format!("{{\"role\":{},\"capMB\":{}}}", json_quote(role.label()), cap)
         }).collect();
-        format!(",\"debug\":{{\"automaticCaps\":[{}]}}", floors.join(","))
+        let manual: Vec<String> = settings.manual_role_caps.iter().map(|((role, tag), cap)| {
+            format!("{{\"role\":{},\"tag\":{},\"capMB\":{}}}", json_quote(role.label()), json_opt_str(tag.as_deref()), cap)
+        }).collect();
+        format!(",\"debug\":{{\"automaticCaps\":[{}],\"manualCaps\":[{}]}}", floors.join(","), manual.join(","))
     };
     #[cfg(not(feature = "debug-tools"))]
     let debug = "";
@@ -469,6 +472,14 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
             state.settings.automatic_caps.clear();
             maybe_episode_optimize(state, now_ms(), memory_pressure())
         }
+        "clearManualCaps" => (|| {
+            let previous = std::mem::take(&mut state.settings.manual_role_caps);
+            if let Err(error) = write_settings(&state.settings_path, &state.settings) {
+                state.settings.manual_role_caps = previous;
+                return Err(error);
+            }
+            maybe_episode_optimize(state, now_ms(), memory_pressure())
+        })(),
         "applyCaps" => (|| {
             state.debug_hold_released = false;
             state.debug_apply_now = true;
@@ -583,7 +594,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         #[cfg(feature = "debug-tools")]
         "setAutomaticFloor" => &["pid", "creation", "identity", "tag", "state"],
         #[cfg(feature = "debug-tools")]
-        "clearAutomaticFloors" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "state"],
+        "clearAutomaticFloors" | "clearManualCaps" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "state"],
         #[cfg(feature = "debug-tools")]
         "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation"],
         _ => &[],

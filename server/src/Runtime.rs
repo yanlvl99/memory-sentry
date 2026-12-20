@@ -775,6 +775,13 @@ mod tests {
         assert!(payload.contains(r#""automaticCaps":[{"role":"Renderer","capMB":86}]"#), "{payload}");
         let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
         assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""manualCaps":[{"role":"Renderer","tag":null,"capMB":40}]"#), "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCaps"}"#);
+        assert_eq!(status, 200, "{payload}");
+        assert!(payload.contains(r#""manualCaps":[]"#), "{payload}");
+        assert!(state.settings.manual_role_caps.is_empty());
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
+        assert_eq!(status, 200, "{payload}");
         let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":999}"#);
         assert_eq!(status, 400);
         let (status, _, _) = api_action(&mut state, r##"{"action":"setAutomaticFloor","role":"Renderer","tag":"#6","capMB":86}"##);
