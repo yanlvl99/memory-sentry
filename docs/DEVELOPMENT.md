@@ -108,6 +108,8 @@ types, a delay outside 0.5-60 s, a refresh outside 250-10000 ms or all triggers 
 errors, not clamps. `setManualCap`, `setAutomaticFloor` and `applyCaps` also error when
 there is no matching Spotify process, and a cap-changing action (including
 `clearManualCap`) errors when the cap pass fails to apply, so check the exit code.
+Clearing a manual cap that is not set also errors in debug builds (the pass
+still runs first); shipped builds treat it as a no-op.
 
 One sweep step in PowerShell (repeat from `releaseCaps` with the next caps/floors, so the
 previous step cannot leak into it):
