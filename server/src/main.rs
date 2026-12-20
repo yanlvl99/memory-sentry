@@ -10,9 +10,9 @@ fn main() {
 
     if args.first().map(String::as_str) == Some("--version") {
         #[cfg(feature = "debug-tools")]
-        println!("Memory Sentry server {}+debug", env!("CARGO_PKG_VERSION"));
+        println!("Memory Sentry {}+debug", env!("CARGO_PKG_VERSION"));
         #[cfg(not(feature = "debug-tools"))]
-        println!("Memory Sentry server {}", env!("CARGO_PKG_VERSION"));
+        println!("Memory Sentry {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if args.first().map(String::as_str) == Some("--self-test") {

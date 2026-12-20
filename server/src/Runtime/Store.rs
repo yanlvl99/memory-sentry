@@ -173,9 +173,9 @@ pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<(ProcessRole, Optio
 pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     let raw = fs::read_to_string(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let token = parse_json_string(&raw, "token").ok_or("settings.json has no token")?;
+    let token = parse_json_string(&raw, "token").ok_or("settings.json has no secret")?;
     if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("settings.json token is invalid".to_string());
+        return Err("settings.json secret is invalid".to_string());
     }
     Ok(parse_settings(&raw, token))
 }
