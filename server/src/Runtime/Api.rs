@@ -97,7 +97,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
     } else {
         0
     };
-    // Beacon age, for Debug verification.
+    // Age of the last window-state report, shown in Debug.
     let client_state_age_seconds = if state.client_state_at_ms > 0 {
         Some(now_ms().saturating_sub(state.client_state_at_ms) / 1000)
     } else {
@@ -134,12 +134,12 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     );
     #[cfg(not(feature = "debug-tools"))]
     let debug_state = "";
-    let telemetry = format!(
+    let measurements = format!(
         "{{\"lastRestoreDurationMs\":{},\"lastRestoreRestored\":{},\"lastRestoreFailures\":{},\"pageFaultsPerSecond\":{}}}",
-        json_opt_num(state.telemetry.last_restore_duration_ms),
-        state.telemetry.last_restore_restored,
-        state.telemetry.last_restore_failures,
-        json_opt_num(state.telemetry.page_faults_per_second)
+        json_opt_num(state.measurements.last_restore_duration_ms),
+        state.measurements.last_restore_restored,
+        state.measurements.last_restore_failures,
+        json_opt_num(state.measurements.page_faults_per_second)
     );
 
     format!(
@@ -157,7 +157,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
         json_opt_num(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
-        telemetry,
+        measurements,
         json_quote(&state.last_error),
         events_buf,
         debug_state

@@ -580,7 +580,7 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     println!("{APP_NAME} configured for {os_name} build {build}.");
     println!("Server: {}", base.display());
     println!("Dashboard: {}", app_dir.display());
-    println!("Current-user startup is registered and the local API passed its health check. No telemetry is uploaded.");
+    println!("Current-user startup is registered and the local API passed its health check. Nothing is uploaded.");
     Ok(())
 }
 

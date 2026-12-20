@@ -288,7 +288,7 @@ function redactedDiagnostic(status: Status | null): string {
         limitMB: target.limitMB,
         defaultCapMB: target.defaultCapMB,
       })),
-      telemetry: status.telemetry,
+      measurements: status.measurements,
       hasLastError: status.lastError.length > 0,
     },
     null,
@@ -496,19 +496,19 @@ export function App(): ReactElement {
   }, [reloadNonce, config?.refreshIntervalMs]);
 
   useEffect(() => {
-    function beacon(): void {
+    function reportWindowState(): void {
       void sendWindowState(document.hasFocus(), document.visibilityState !== "hidden").catch(
         () => undefined,
       );
     }
-    beacon();
-    addEventListener("focus", beacon);
-    addEventListener("blur", beacon);
-    document.addEventListener("visibilitychange", beacon);
+    reportWindowState();
+    addEventListener("focus", reportWindowState);
+    addEventListener("blur", reportWindowState);
+    document.addEventListener("visibilitychange", reportWindowState);
     return () => {
-      removeEventListener("focus", beacon);
-      removeEventListener("blur", beacon);
-      document.removeEventListener("visibilitychange", beacon);
+      removeEventListener("focus", reportWindowState);
+      removeEventListener("blur", reportWindowState);
+      document.removeEventListener("visibilitychange", reportWindowState);
     };
   }, []);
 
@@ -1917,7 +1917,7 @@ function Diagnostics(props: {
       target.role.toLowerCase().includes(needle) ||
       (target.subLabel ?? "").toLowerCase().includes(needle),
   );
-  const telemetry = status.telemetry;
+  const measurements = status.measurements;
   const field = (label: string, value: string): ReactElement =>
     h("div", { className: "mss-field" }, h("span", null, label), h("strong", { className: "mss-num" }, value));
   const time = (value: string | null): string =>
@@ -1960,14 +1960,14 @@ function Diagnostics(props: {
       ? h(
           Fragment,
           null,
-          h("h3", { className: "mss-h3" }, t.telemetry),
+          h("h3", { className: "mss-h3" }, t.measurements),
           h(
             "div",
             { className: "mss-fields" },
-            field(t.pageFaultRate, num1(telemetry.pageFaultsPerSecond)),
-            field(t.restoreDuration, num1(telemetry.lastRestoreDurationMs, " ms")),
-            field(t.restored, formatInt(telemetry.lastRestoreRestored)),
-            field(t.restoreFailures, formatInt(telemetry.lastRestoreFailures)),
+            field(t.pageFaultRate, num1(measurements.pageFaultsPerSecond)),
+            field(t.restoreDuration, num1(measurements.lastRestoreDurationMs, " ms")),
+            field(t.restored, formatInt(measurements.lastRestoreRestored)),
+            field(t.restoreFailures, formatInt(measurements.lastRestoreFailures)),
           ),
           h("h3", { className: "mss-h3" }, t.serverAndWindow),
           h(

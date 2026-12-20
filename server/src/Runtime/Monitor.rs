@@ -62,7 +62,7 @@ pub(crate) fn build_state(base: PathBuf, settings: Settings) -> AppState {
         policy,
         pending_actions: Vec::new(),
         samples: BTreeMap::new(),
-        telemetry: Telemetry::default(),
+        measurements: Measurements::default(),
         recent_events: VecDeque::new(),
         last_error: String::new(),
         #[cfg(test)]
@@ -127,7 +127,7 @@ let result = result.map(|processes| (processes, now_ms()));
 
     {
         let mut s = shared.lock().map_err(|_| "State lock poisoned")?;
-        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Episode policy, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. No external telemetry."), "info");
+        log_event(&mut s, format!("Memory Sentry {VERSION} started. Supported OS: Windows 10/11. Episode policy, manual limits {MIN_CAP_MB}-{MAX_CAP_MB} MB. Nothing is sent anywhere."), "info");
     }
 
     loop {
@@ -299,9 +299,9 @@ fn sample_memory(state: &mut AppState, now: u64, inspect: bool) {
     if inspect {
         // No measurement, no aggregate: stale totals must not survive.
         let aggregate = interval.filter(|_| measured > 0);
-        state.telemetry.page_fault_delta = aggregate.map(|_| fault_delta);
-        state.telemetry.page_faults_per_second = aggregate.map(|_| fault_rate);
-        state.telemetry.sample_interval_ms = aggregate;
+        state.measurements.page_fault_delta = aggregate.map(|_| fault_delta);
+        state.measurements.page_faults_per_second = aggregate.map(|_| fault_rate);
+        state.measurements.sample_interval_ms = aggregate;
     }
     if inspect {
         state.last_memory_sample_at_ms = now;
@@ -505,10 +505,10 @@ fn restore_records(
         // Released in memory, still on disk: count it so the caller retries.
         failed += 1;
     }
-    state.telemetry.last_restore_duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-    state.telemetry.last_restore_at = Some(iso_now());
-    state.telemetry.last_restore_restored = restored_or_gone as u32;
-    state.telemetry.last_restore_failures = failed as u32;
+    state.measurements.last_restore_duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+    state.measurements.last_restore_at = Some(iso_now());
+    state.measurements.last_restore_restored = restored_or_gone as u32;
+    state.measurements.last_restore_failures = failed as u32;
     (restored_or_gone, failed)
 }
 
@@ -725,7 +725,7 @@ pub(crate) fn maybe_episode_optimize(state: &mut AppState, now: u64, pressure: M
     if state.shutdown_requested {
         return Ok(());
     }
-    // Fresh focused beacon outranks window enumeration.
+    // A fresh focus report from the dashboard outranks window enumeration.
     let client_foreground = state.client_foreground
         && state.client_state_at_ms > 0
         && now.saturating_sub(state.client_state_at_ms) <= CLIENT_STATE_FRESH_MS;
