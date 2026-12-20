@@ -49,7 +49,8 @@ Three screens share one header:
 
 - **Overview** — memory in use, composition bar, process types.
 - **Settings** — background triggers, delay/refresh, limits and risks, About and update check.
-- **Details** — measurements, process table, activity.
+- **Details** — Copy details, plus a Debug mode switch. Measurements, the process table
+  (with PIDs) and activity show only with Debug mode on.
 
 The header has the tabs and a GitHub link. It shows a Disabled pill while Memory Sentry is off
 (clicking it turns it back on), and connection state only when the server cannot be reached.
@@ -166,14 +167,16 @@ At 320 px:
 - Busy and offline states use `aria-disabled` plus handler guards, so controls stay mounted
   and focus is not dropped. The low-limit dialog traps Tab, restores focus to the field, and
   announces only when the wait is over.
-- Manual limits commit on blur/Enter; empty reverts, out-of-range sets `aria-invalid` with an inline
-  error. Copy actions report success or failure. External links say they open in a new tab.
+- Manual limits commit with Apply or Enter, never on blur; empty or out-of-range sets
+  `aria-invalid` with an inline error. Copy actions report success or failure. External
+  links say they open in a new tab.
 - States are explicit: loading, server missing (setup steps), connection lost (last known values,
   auto-retry), version mismatch, token not substituted, and empty process list.
 - Strings are typed in `app/src/i18n.ts`: English defines the shape and pt-BR must match it key for
   key, so a missing translation fails typecheck.
 - The copied details contain no token, file paths, PIDs, track names or raw error text, so it can
-  be pasted into a GitHub issue as-is.
+  be pasted into a GitHub issue as-is. The Debug mode copies (Copy status, Copy events) are
+  raw instead, PIDs included; review them before sharing.
 
 ## Sources
 
