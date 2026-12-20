@@ -97,7 +97,7 @@ For users: [Installation](docs/INSTALLATION.md) · [When limits apply](docs/SERV
 [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) ·
 [Changelog](CHANGELOG.md)
 
-For contributors: [Development](docs/DEVELOPMENT.md) · [Frontend](docs/FRONTEND.md) ·
+For contributors: [Contributing](CONTRIBUTING.md) · [Development](docs/DEVELOPMENT.md) · [Frontend](docs/FRONTEND.md) ·
 [Benchmarking](docs/BENCHMARKING.md) · [Release checklist](docs/RELEASE_CHECKLIST.md)
 
 ## License

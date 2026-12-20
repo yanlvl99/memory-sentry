@@ -48,6 +48,7 @@ Each document has one job. Do not copy the limiting rules into several files.
 - `docs/INSTALLATION.md` — install, upgrade, repair, uninstall, data/log retention.
 - `docs/TROUBLESHOOTING.md` — symptoms and safe recovery steps.
 - `docs/BENCHMARKING.md` — how to measure the memory/latency trade-off.
+- `CONTRIBUTING.md` — how to contribute: scope, issue/PR flow, commit and changelog rules.
 - `docs/DEVELOPMENT.md` — contributor build/test/packaging and architecture map.
 - `docs/FRONTEND.md` — Custom App layout, accessibility, measured scale and sources.
 - `docs/RELEASE_CHECKLIST.md` — release gates following the actual pipeline.
