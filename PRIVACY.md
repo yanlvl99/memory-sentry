@@ -12,9 +12,9 @@ To find Spotify's processes and limit them, the program reads Windows process de
 processes belong to Spotify, how much memory each keeps in RAM, an estimate of CPU use, and
 identity checks so it never touches the wrong process.
 
-The dashboard shows process types, memory in use, CPU estimates, page-fault rates, window state
-and recent activity, all from the local program. Process IDs appear only in the process menu
-and the debug table.
+The dashboard shows process types, memory in use, CPU estimates and window state, all from
+the local program. Page-fault rates and recent activity show only with Debug mode on in
+Details. Process IDs appear only in the process menu and the Debug mode table.
 
 Spotify account credentials, track names, playlist data and listening history are not read or
 stored.
@@ -22,8 +22,9 @@ stored.
 ## What stays on your PC
 
 Settings, the secret created for your install, a recovery file listing the processes currently
-limited, and logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. Each log file is
-rotated once it passes 512 KB, keeping the previous file next to it.
+limited, and logs are stored under `%LOCALAPPDATA%\MemorySentryForSpicetify`. A log file
+past 512 KB is renamed aside (a timestamped `.previous.log`) before the next write; rotated
+logs are not deleted automatically, so the folder can grow over time.
 
 Uninstall leaves the data folder and logs in place, so a reinstall keeps them — except the
 secret, which is erased along with the settings copies that can hold it. A settings file that
@@ -44,7 +45,10 @@ dismissed update version, whether the low-limit warning was acknowledged, the au
 update-check switch, and the last update-check result (version, notes and time, reused for 24
 hours; if a later check fails, the last result is shown). Nothing else is stored there.
 
-Copy buttons write to the clipboard only when clicked. **Report issue** opens a prefilled GitHub
+Copy buttons write to the clipboard only when clicked. **Copy details** and **Copy versions**
+are cleaned for sharing (no secret, paths or process IDs); the Debug mode copies in Details
+(**Copy status**, **Copy events**) are raw, process IDs included, so review them first.
+**Report issue** opens a prefilled GitHub
 issue form in your browser, carrying the versions and details in the URL; you review and edit
 them there, and nothing is submitted until you send the form.
 
