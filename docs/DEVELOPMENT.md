@@ -50,6 +50,42 @@ inspection.
 
 Do not put built EXEs, Setup programs, ZIP files, Git bundles, local publishing scripts, secrets or local logs into source commits.
 
+## Debug build
+
+The `debug-tools` Cargo feature builds the debug server: same MSI flow, plus a debug API/CLI
+and no Windows Server rejection, so it installs and runs on GitHub-hosted Windows runners
+(x64 Server and ARM64) for cap sweeps in a disposable test repo.
+
+    powershell -ExecutionPolicy Bypass -File scripts\build-package.ps1 -DebugTools
+
+That produces `dist/MemorySentryForSpicetify-<version>-debug-x64.msi` and `-debug-arm64.msi`
+with the debug server inside; without the switch the MSI is the normal one. Server only:
+
+    cargo build --release --manifest-path server/Cargo.toml --target x86_64-pc-windows-msvc --features debug-tools --locked
+
+The debug CLI talks to the running server over the same loopback API and token as the
+dashboard (token/port read from the settings file, never printed):
+
+    MemorySentry.exe --debug status
+    MemorySentry.exe --debug config '{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}'
+    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Renderer","capMB":86}'
+    MemorySentry.exe --debug action '{"action":"setManualCap","role":"Renderer","tag":"#6","capMB":86}'
+    MemorySentry.exe --debug action '{"action":"clearManualCap","role":"Renderer"}'
+    MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Renderer","capMB":86}'
+    MemorySentry.exe --debug action '{"action":"setAutomaticFloor","role":"Utility","tag":"network","scarce":true,"capMB":24}'
+    MemorySentry.exe --debug action '{"action":"clearAutomaticFloors"}'
+    MemorySentry.exe --debug action '{"action":"setDebugWindow","state":"minimized"}'
+    MemorySentry.exe --debug action '{"action":"applyCaps"}'
+    MemorySentry.exe --debug action '{"action":"releaseCaps"}'
+    MemorySentry.exe --debug action '{"action":"trimRole","role":"Renderer"}'
+
+`status` returns config (incl. debug automatic floors), window state and per-process role/tag,
+working set, private working set, CPU %, page faults/s, capped/manual and limit/default caps —
+enough to sweep caps and record WS/page faults/CPU per step. Manual caps, triggers and delay
+persist like dashboard edits; automatic floors and the debug window are in-memory only and reset
+on restart. `applyCaps` skips the background delay for one pass; `releaseCaps` releases and holds
+released until the next `applyCaps`. Manual caps still win over automatic floors.
+
 ## Swap a server build while testing
 
 To test a new server build without restarting Spotify or the plugin, run:

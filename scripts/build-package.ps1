@@ -1,11 +1,12 @@
 [CmdletBinding()]
-param([string]$Version = "")
+param([string]$Version = "", [switch]$DebugTools)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
 $CargoArgs = @("build", "--release", "--locked")
+if ($DebugTools) { $CargoArgs += @("--features", "debug-tools") }
 
 if (-not $Version) {
     $cargo = Get-Content -LiteralPath (Join-Path $Root "server\Cargo.toml") -Raw
@@ -91,7 +92,8 @@ foreach ($arch in $Architectures) {
 
         Copy-Item -LiteralPath $Binary -Destination (Join-Path $Stage "MemorySentry.exe") -Force
 
-        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + "-" + $Name + ".msi")
+        $Suffix = if ($DebugTools) { "-debug" } else { "" }
+        $Msi = Join-Path $Dist ("MemorySentryForSpicetify-" + $Version + $Suffix + "-" + $Name + ".msi")
         Push-Location $WixProjDir
         try {
             & $WixCommand.Source build -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "MssMsiVersion=$MsiVersion" -arch $arch.WixArch -o $Msi "Product.wxs"
