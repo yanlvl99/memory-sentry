@@ -57,8 +57,8 @@ function escapeTitle(title) {
 export function renderReleaseNotes(version, changelog, pullRequests, buildCommit = "") {
   const prerelease = version.includes("-") || version.startsWith("0.");
   const intro = prerelease
-    ? "**Release candidate.** Do not treat this build as stable until the complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix has passed. The official per-user MSI from GitHub Releases is the sole supported installation method."
-    : "**Release.** Stable build. The complete real-desktop Windows 10/11 audio, recovery, upgrade/uninstall, and restore-latency test matrix should be reviewed before production use. The official per-user MSI from GitHub Releases is the sole supported installation method.";
+    ? "**Release candidate.** Still in testing, not stable yet. Feedback from real use is welcome. Install with the official per-user MSI from GitHub Releases."
+    : "**Release.** Install with the official per-user MSI from GitHub Releases.";
   const prs = pullRequests.length
     ? pullRequests.map((pr) => `- [#${pr.number}](${pr.url}) — ${escapeTitle(pr.title)} by @${pr.author}`).join("\n")
     : "- No pull requests.";
