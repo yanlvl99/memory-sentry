@@ -8,6 +8,7 @@
 - Dashboard layout fits narrow panes without clipping, and setting sliders stay centered on their label row.
 - Dashboard, installer and docs use plain words (process types, memory in use, release memory, details); issue forms ask what went wrong and which architecture.
 - Development happens on `main` only; releases are cut from `main` by tag or release commit.
+- Copy versions and Copy details include the architecture (x64 or arm64); the raw debug copies warn they contain PIDs.
 
 ## 1.0.0-rc.12
 
