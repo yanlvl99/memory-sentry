@@ -738,7 +738,6 @@ pub fn prepare_upgrade() -> Result<(), String> {
     Ok(())
 }
 
-
 pub fn pre_uninstall() -> Result<(), String> {
     windows::detach_stdio_from_children();
     // Do not make the user close Spotify just to uninstall.
