@@ -14,8 +14,7 @@ to the dashboard and the saved settings are Memory Sentry's own.
   opt-in. Existing settings keep their choices.
 - After the background delay in a selected state, each Spotify process has its memory released
   once, then a limit is set for it. This happens even when the PC has plenty of free memory.
-  When free memory runs low, lower limits are used, starting with the smaller background
-  processes.
+  When free memory runs low, the lower scarce limits in the table are used.
 - While Spotify is in front of you, limits are released and none are applied. The same happens
   when the window state is unknown, when you select **Disabled**, and at startup for anything a
   previous run left behind.
@@ -53,7 +52,8 @@ dashboard's process list.
   listing succeeds, and existing limits are not released on a guess.
 - The dashboard connection only listens on this PC (`127.0.0.1`), requires the secret created
   for your install, and checks that requests really come from Spotify.
-- The dashboard never downloads or runs the program; it only talks to it locally.
+- The dashboard never downloads or runs the program by itself; it only talks to it locally.
+  Its update screen links the installer matching your PC for you to run.
 - Setup is per-user: no administrator rights, and no Windows security tools are disabled.
 - Logs stay in `%LOCALAPPDATA%\MemorySentryForSpicetify\logs`, which uninstall leaves in place.
 
@@ -72,4 +72,4 @@ download source instead of disabling security tools.
 The project is still in testing. Reports from people running it on real Windows desktops are
 what will get it to a stable release: playback continuity, coming back to the foreground,
 startup recovery, upgrade and uninstall on Windows 10 and 11 with Spotify and Spicetify
-installed.
+installed. Reports from ARM64 PCs are especially welcome.
