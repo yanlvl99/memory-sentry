@@ -380,7 +380,7 @@ fn debug_fields(body: &str) -> Result<Vec<(String, String)>, String> {
     let mut fields = Vec::new();
     loop {
         skip_ws(&mut at);
-        if bytes.get(at) == Some(&b'}') {
+        if fields.is_empty() && bytes.get(at) == Some(&b'}') {
             at += 1;
             break;
         }

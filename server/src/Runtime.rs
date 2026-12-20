@@ -763,6 +763,7 @@ mod tests {
             r#"{"action":"setManualCap","role":"Renderer","capMB":"40"}"#,
             r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#,
             r#"{"action":"applyCaps","action":"applyCaps"}"#,
+            r#"{"action":"applyCaps",}"#,
         ] {
             let (status, _, payload) = api_action(&mut state, body);
             assert_eq!(status, 400, "{body}: {payload}");
