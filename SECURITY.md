@@ -9,7 +9,7 @@ investigate. Report vulnerabilities privately through GitHub private vulnerabili
 For everything else, use [GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). For
 a bug report, paste the details copied from the dashboard (**Copy details**, and **Copy
 versions** for the version block). They contain no secret, file paths, process IDs, track names
-or raw error text. The Debug mode copies in Details (**Copy status**, **Copy events**) are
+or raw error text. The Debug mode copies in Details (**Copy status JSON**, **Copy activity log**) are
 raw instead, process IDs included. Review those, and any log file, yourself before attaching
 them to a public issue.
 

@@ -47,7 +47,7 @@ hours; if a later check fails, the last result is shown). Nothing else is stored
 
 Copy buttons write to the clipboard only when clicked. **Copy details** and **Copy versions**
 are cleaned for sharing (no secret, paths or process IDs); the Debug mode copies in Details
-(**Copy status**, **Copy events**) are raw, process IDs included, so review them first.
+(**Copy status JSON**, **Copy activity log**) are raw, process IDs included, so review them first.
 **Report issue** opens a prefilled GitHub
 issue form in your browser, carrying the versions and details in the URL; you review and edit
 them there, and nothing is submitted until you send the form.

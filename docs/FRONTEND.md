@@ -175,7 +175,7 @@ At 320 px:
 - Strings are typed in `app/src/i18n.ts`: English defines the shape and pt-BR must match it key for
   key, so a missing translation fails typecheck.
 - The copied details contain no token, file paths, PIDs, track names or raw error text, so it can
-  be pasted into a GitHub issue as-is. The Debug mode copies (Copy status, Copy events) are
+  be pasted into a GitHub issue as-is. The Debug mode copies (Copy status JSON, Copy activity log) are
   raw instead, PIDs included; review them before sharing.
 
 ## Sources
