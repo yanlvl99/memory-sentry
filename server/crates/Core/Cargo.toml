@@ -11,5 +11,8 @@ description = "Platform-independent episode policy for the Memory Sentry server"
 name = "memory_sentry_core"
 path = "src/lib.rs"
 
+[features]
+debug-tools = []
+
 [lints]
 workspace = true
