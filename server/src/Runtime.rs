@@ -794,6 +794,9 @@ mod tests {
         // Episode already running: changing a cap tries to apply it now.
         let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
         assert_eq!(status, 400, "manual cap failure must not report ok: {payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"clearManualCap","role":"Renderer"}"#);
+        assert_eq!(status, 400, "clearing one manual cap also applies now: {payload}");
+        assert!(state.settings.manual_role_caps.is_empty());
         let (status, _, payload) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Main","capMB":20}"#);
         assert_eq!(status, 400, "floor cap failure must not report ok: {payload}");
         let (status, _, _) = api_action(&mut state, r#"{"action":"clearAutomaticFloors"}"#);

@@ -642,8 +642,14 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
         return Ok(());
     }
     save_manual_cap(state, key, previous)?;
-    let _ = maybe_episode_optimize(state, now_ms(), memory_pressure());
-    Ok(())
+    let pass = maybe_episode_optimize(state, now_ms(), memory_pressure());
+    #[cfg(feature = "debug-tools")]
+    return pass;
+    #[cfg(not(feature = "debug-tools"))]
+    {
+        let _ = pass;
+        Ok(())
+    }
 }
 
 #[cfg(feature = "debug-tools")]
