@@ -487,7 +487,7 @@ fn apply_spicetify(cli: &Path) -> Result<(), String> {
 
 fn stop_monitor_after_setup_failure(context: &str) -> String {
     match prepare_upgrade() {
-        Ok(()) => format!("{context}; the server was stopped and working-set recovery was checked."),
+        Ok(()) => format!("{context}; Memory Sentry was stopped and the saved limits were checked."),
         Err(cleanup_error) => format!("{context}; automatic cleanup could not be fully confirmed: {cleanup_error}. Keep the recovery files and retry Setup."),
     }
 }
@@ -677,17 +677,17 @@ fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> 
         };
     }
     if !helper.is_file() {
-        return Err("A legacy Node recovery backup exists but helper.js is missing. Restore the old limits before migrating; recovery data was preserved.".to_string());
+        return Err("An old Node-based install left saved limits, but its helper.js is missing. Release those limits before migrating; the recovery file was kept.".to_string());
     }
     stop_legacy_node_helper(legacy)?;
-    let node = find_node().ok_or("A legacy Node recovery backup exists. Install Node.js 22+ temporarily so the old helper can restore limits, then rerun setup.")?;
+    let node = find_node().ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so its helper can release them, then run setup again.")?;
     let result = Command::new(node)
         .arg(&helper)
         .arg("--restore-limits")
         .output()
-        .map_err(|e| format!("Could not start legacy working-set recovery: {e}"))?;
+        .map_err(|e| format!("Could not start the old helper to release its limits: {e}"))?;
     if !result.status.success() {
-        return Err("The previous helper could not restore every working-set limit. Stopped and the recovery backup was preserved.".to_string());
+        return Err("The old helper could not release every limit. Setup stopped and the recovery file was kept.".to_string());
     }
     cleanup_legacy_node_files(legacy)
 }
@@ -732,7 +732,7 @@ pub fn prepare_upgrade() -> Result<(), String> {
         }
     }
     if !failures.is_empty() {
-        return Err(format!("Upgrade stopped because some working-set limits could not be restored; recovery data was preserved:\n{}", failures.join("\n")));
+        return Err(format!("Upgrade stopped because some limits could not be released; the recovery file was kept:\n{}", failures.join("\n")));
     }
     remove_backup_files(&backup_path)?;
     Ok(())
@@ -1038,7 +1038,7 @@ fn cleanup_legacy_node_files(base: &Path) -> Result<(), String> {
 pub fn restore_limits_command() -> Result<(), String> {
     let base = data_dir()?;
     if install_dir().is_ok_and(|dir| dir.join("working-set-backup.json").exists()) {
-        return Err("This installation still has the legacy Node recovery format. Use its installed Node helper to restore limits before changing versions.".to_string());
+        return Err("This install still has limits saved by the old Node-based version. Use its helper to release them before changing versions.".to_string());
     }
     let backup_path = base.join("working-set-backup.tsv");
     let records = load_backup_file(&backup_path);
@@ -1054,12 +1054,12 @@ pub fn restore_limits_command() -> Result<(), String> {
     }
     if !failed.is_empty() {
         return Err(format!(
-            "Some limits could not be restored; recovery data was preserved:\n{}",
+            "Some limits could not be released; the recovery file was kept:\n{}",
             failed.join("\n")
         ));
     }
     remove_backup_files(&backup_path)?;
-    println!("Recovery completed. {} record(s) processed.", records.len());
+    println!("Done. {} saved limit(s) processed.", records.len());
     Ok(())
 }
 

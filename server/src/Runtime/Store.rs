@@ -434,7 +434,7 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
             ));
         }
         let mut file =
-            File::create(&temp).map_err(|e| format!("Could not stage recovery data: {e}"))?;
+            File::create(&temp).map_err(|e| format!("Could not prepare the recovery file: {e}"))?;
         file.write_all(contents.as_bytes())
             .map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
