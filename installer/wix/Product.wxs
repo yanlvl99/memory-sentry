@@ -13,8 +13,9 @@
            Scope="perUser"
            Compressed="yes">
 
-    <!-- Remove the old product inside the transaction, after the server is
-         stopped, so a failed configure rolls back to it. -->
+    <!-- afterInstallInitialize: remove the old product inside this
+         transaction, after HideCancel and StopMemorySentry, so a failed
+         configure rolls back to it instead of leaving none. -->
     <MajorUpgrade Schedule="afterInstallInitialize"
                   AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of Memory Sentry For Spicetify is already installed." />
@@ -109,8 +110,11 @@
                   Return="ignore" />
 
     <!-- Configure: migrate data, register the Custom App, apply. Failure
-         stops the install. The trailing dot keeps the path from ending in a
-         backslash, which would escape the closing quote. -->
+         stops the install. QuietExec hides the console; the server it starts
+         clears its std-handle inherit flag (detach_stdio_from_children), so
+         it does not hold the output pipe and hang this action. The trailing
+         dot keeps the path from ending in a backslash, which would escape
+         the closing quote. -->
     <SetProperty Id="ConfigureApp"
                  Value="&quot;[INSTALLFOLDER]MemorySentry.exe&quot; --configure &quot;[CUSTOMAPPFOLDER].&quot;"
                  Before="ConfigureApp"

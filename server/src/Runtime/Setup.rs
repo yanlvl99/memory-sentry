@@ -494,8 +494,8 @@ fn stop_monitor_after_setup_failure(context: &str) -> String {
 
 /// Pre-split app would duplicate the icon.
 fn cleanup_legacy_custom_app(cli: &Path, legacy_listed: bool) {
-    // Only deregister when listed: launching the Spicetify CLI on every
-    // install just to remove an app that was never registered is waste.
+    // Only deregister when listed; launching the Spicetify CLI to remove an
+    // app that was never registered is wasted work on every install.
     if legacy_listed {
         let removal = format!("{LEGACY_APP_NAME}-");
         let _ = run_spicetify(
