@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Memory Sentry supports Windows 10 and Windows 11 desktop editions, x64.
+Memory Sentry supports Windows 10 and Windows 11 desktop editions, x64 or ARM64.
 
 ## The dashboard says Memory Sentry isn't running
 
@@ -24,7 +24,8 @@ was created.
 
 - If `MemorySentry.exe` itself is missing, run the MSI again and choose Repair.
 - For events after startup, look at `helper.log` in the same `logs` folder.
-- "Port already in use" means another program is listening on port 38472.
+- "Could not bind local API on 127.0.0.1:38472" means another program is already
+  listening on that port.
 - "Invalid local token" means the dashboard and the program were set up with different
   secrets. Run the MSI again to set both up together.
 
@@ -60,9 +61,9 @@ itself.
 
 ## Setup says Spicetify was not found
 
-Install [Spicetify CLI](https://spicetify.app/) for the same Windows user that runs Spotify,
-then run Setup again. The installer reports this before changing any files and never downloads
-or runs Spicetify for you.
+Memory Sentry never downloads Spicetify for you. Install
+[Spicetify CLI](https://spicetify.app/) for the same Windows user that runs Spotify, then run
+Setup again.
 
 ## Spotify is slow to respond after coming back
 
