@@ -628,9 +628,10 @@ test("offline paths keep their backslashes in both languages", () => {
 });
 
 test("versions text and prefilled issue url carry no host data beyond versions", () => {
-  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123", "0123456789abcdef0123456789abcdef01234567");
-  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12 (0123456)\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown");
-  assert.ok(versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe", "main").startsWith("Memory Sentry: 1.0.0-rc.12\nSpotify: unknown"));
+  const versions = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "1.3.9.123", "0123456789abcdef0123456789abcdef01234567", "arm64");
+  assert.equal(versions, "Memory Sentry: 1.0.0-rc.12 (0123456)\nSpotify: 1.3.9.123\nWindows: Windows 11 (build 26100)\nSpicetify: unknown\nArchitecture: arm64");
+  const bad = versionsText("1.0.0-rc.12", "Windows 11 (build 26100)", "C:\\Users\\x\\Spotify.exe", "main", "C:\\x");
+  assert.ok(bad.startsWith("Memory Sentry: 1.0.0-rc.12\nSpotify: unknown") && bad.endsWith("Architecture: unknown"));
   const url = issueUrl(versions, "{\"ok\":true}");
   assert.ok(url?.startsWith("https://github.com/yanlvl99/memory-sentry/issues/new?template=plugin-bug.yml&"));
   assert.ok(url?.includes(encodeURIComponent("Spotify: 1.3.9.123").replace(/%20/g, "+")));
