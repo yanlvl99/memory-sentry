@@ -443,7 +443,7 @@ pub(crate) fn persist_or_log(state: &mut AppState) -> bool {
     match result {
         Ok(()) => true,
         Err(error) => {
-            log_event(state, format!("Could not persist recovery data: {error}"), "error");
+            log_event(state, format!("Could not save the recovery file: {error}"), "error");
             false
         }
     }

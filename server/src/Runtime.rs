@@ -591,10 +591,10 @@ mod tests {
         execute_action(&mut state, episode::Action::Cap { id, cap_mb: 64 }, &targets)
             .expect("cap without trim");
         assert_eq!(state.active_caps[&id].applied_maximum_mb, Some(64));
-        assert!(!state.recent_events.back().unwrap().message.contains("one-time trim"));
+        assert!(!state.recent_events.back().unwrap().message.contains("memory released first"));
         execute_action(&mut state, episode::Action::TrimAndCap { id, cap_mb: 64 }, &targets)
             .expect("trim then cap");
-        assert!(state.recent_events.back().unwrap().message.contains("one-time trim requested"));
+        assert!(state.recent_events.back().unwrap().message.contains("memory released first"));
         execute_action(&mut state, episode::Action::Release { id }, &targets).expect("release");
         assert!(state.active_caps.is_empty());
         let fake = episode::ProcessId { pid: 7, creation_time: 100 };
@@ -1557,7 +1557,7 @@ accept_snapshot(&mut state, Vec::new(), now);
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         apply_snapshot_result(&mut state, Err("scan refused".to_string()));
         assert!(!state.snapshot_ok);
-        assert_eq!(state.last_error, "Process discovery failed: scan refused");
+        assert_eq!(state.last_error, "Could not list Spotify's processes: scan refused");
         apply_snapshot_result(
             &mut state,
             Ok((

@@ -764,7 +764,7 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     log_event(
         state,
         format!(
-            "Settings updated: enabled={}, hiddenDelaySeconds={}, optimizeWhen(bg/min/hidden)={}/{}/{}",
+            "Settings updated: enabled={}, delay={}s, optimize when (out of focus/minimized/tray)={}/{}/{}",
             state.settings.enabled,
             state.settings.hidden_delay_seconds,
             state.settings.optimize_when_background,
@@ -775,14 +775,14 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
     );
     if disabling {
         // Release now; failures keep retrying while disabled.
-        let (_, failed) = restore_all(state, "plugin disabled");
+        let (_, failed) = restore_all(state, "turned off");
         if failed > 0 {
             // Disabled observe misses orphan records; queue explicitly.
             queue_retry(state, episode::Action::ReleaseAll, now_ms());
             log_event(
                 state,
                 format!(
-                    "Memory Sentry is disabled; retrying restoration of {failed} remaining process limit(s)."
+                    "Memory Sentry is off; still trying to release {failed} remaining limit(s)."
                 ),
                 "warn",
             );
@@ -842,7 +842,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         },
         "shutdown" => {
             // Only partial shutdown forgets caps; full shutdown exits.
-            let result = restore_all(state, "installer shutdown request");
+            let result = restore_all(state, "installer asked to stop");
             if result.1 > 0 {
                 state.policy.forget_caps();
                 queue_retry(state, episode::Action::ReleaseAll, now_ms());

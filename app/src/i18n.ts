@@ -392,19 +392,25 @@ export function errorText(err: unknown): string {
 export function localizeEvent(message: string): string {
   if (locale !== "pt-BR") return message;
   const rules: [RegExp, string][] = [
-    [/^Settings updated: enabled=(\w+), hiddenDelaySeconds=([\d.]+), optimizeWhen\(bg\/min\/hidden\)=(\w+)\/(\w+)\/(\w+)$/, "Configurações atualizadas: ativado=$1, atraso=$2s, otimizar (fora de foco/minimizado/bandeja)=$3/$4/$5"],
+    [/^Settings updated: enabled=(\w+), delay=([\d.]+)s, optimize when \(out of focus\/minimized\/tray\)=(\w+)\/(\w+)\/(\w+)$/, "Configurações atualizadas: ativado=$1, atraso=$2s, otimizar (fora de foco/minimizado/bandeja)=$3/$4/$5"],
     [/^Memory Sentry ([\w.-]+) started\..*$/, "Memory Sentry $1 iniciado."],
-    [/^(Startup|Shutdown) recovery: (\d+) restored\/gone, (\d+) pending\.$/, "Recuperação: $2 restaurados/encerrados, $3 pendentes."],
+    [/^Startup: (\d+) limit\(s\) released or already gone, (\d+) pending\.$/, "Início: $1 limite(s) liberado(s) ou já encerrado(s), $2 pendente(s)."],
+    [/^Shutdown: (\d+) limit\(s\) released or already gone, (\d+) pending\.$/, "Encerramento: $1 limite(s) liberado(s) ou já encerrado(s), $2 pendente(s)."],
     [/^Applied (\w+) limit to PID (\d+) at (\d+) MB(.*)\.$/, "Limite de $1 aplicado ao PID $2 em $3 MB$4."],
-    [/^Released working-set cap for PID (\d+) \((.*)\)\.$/, "Limite liberado do PID $1 ($2)."],
-    [/^Removed recovery for exited PID (\d+) \((.*)\)\.$/, "Recuperação removida do PID encerrado $1 ($2)."],
+    [/^Released the limit on PID (\d+) \((.*)\)\.$/, "Limite liberado do PID $1 ($2)."],
+    [/^Dropped the saved limit for exited PID (\d+) \((.*)\)\.$/, "Limite salvo descartado do PID encerrado $1 ($2)."],
     [/^PID (\d+) was reused;.*\((.*)\)\.$/, "PID $1 reutilizado; novo processo não tocado ($2)."],
-    [/^Memory Sentry is disabled; retrying restoration of (\d+).*$/, "Desativado; tentando restaurar $1 limite(s) restante(s)."],
+    [/^Memory Sentry is off; still trying to release (\d+) remaining limit\(s\)\.$/, "Desativado; ainda tentando liberar $1 limite(s) restante(s)."],
     [/^Spotify window state: ([a-z-]+) \((.*)\)$/, "Estado da janela: $1 ($2)"],
-    [/^Process discovery failed: /, "Não foi possível encontrar os processos do Spotify: "],
-    [/^Could not persist recovery data: /, "Não foi possível persistir a recuperação: "],
-    [/; recovery was preserved\.$/, "; recuperação preservada."],
-    [/^Trimmed (\d+) process\(es\) on request; no limit applied\.$/, "Memória liberada a pedido (processos: $1); nenhum limite aplicado."],
+    [/^Could not list Spotify's processes: /, "Não foi possível listar os processos do Spotify: "],
+    [/^Could not save the recovery file: /, "Não foi possível salvar o arquivo de recuperação: "],
+    [/; the recovery file was kept\.$/, "; o arquivo de recuperação foi mantido."],
+    [/^Released memory in (\d+) process\(es\) on request; no limit applied\.$/, "Memória liberada a pedido (processos: $1); nenhum limite aplicado."],
+    [/\(background rules\)/, "(regras de segundo plano)"],
+    [/\(at startup\)/, "(na inicialização)"],
+    [/\(shutting down\)/, "(no encerramento)"],
+    [/\(turned off\)/, "(desativado)"],
+    [/\(installer asked to stop\)/, "(o instalador pediu para parar)"],
   ];
   return rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), message);
 }

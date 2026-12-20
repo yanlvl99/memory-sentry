@@ -163,14 +163,14 @@ pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
     if state.active_caps.is_empty() {
         return;
     }
-    let result = restore_all(state, "recovery at startup");
+    let result = restore_all(state, "at startup");
     if result.1 > 0 {
         queue_retry(state, episode::Action::ReleaseAll, now);
     }
     log_event(
         state,
         format!(
-            "Startup recovery: {} restored/gone, {} pending.",
+            "Startup: {} limit(s) released or already gone, {} pending.",
             result.0, result.1
         ),
         if result.1 > 0 { "warn" } else { "info" },
@@ -178,11 +178,11 @@ pub(crate) fn startup_recovery(state: &mut AppState, now: u64) {
 }
 
 pub(crate) fn shutdown_recovery(state: &mut AppState) {
-    let result = restore_all(state, "server shutdown");
+    let result = restore_all(state, "shutting down");
     log_event(
         state,
         format!(
-            "Shutdown recovery: {} restored/gone, {} pending.",
+            "Shutdown: {} limit(s) released or already gone, {} pending.",
             result.0, result.1
         ),
         if result.1 > 0 { "error" } else { "info" },
@@ -198,7 +198,7 @@ pub(crate) fn apply_snapshot_result(
         Ok((processes, captured_at_ms)) => accept_snapshot(state, processes, captured_at_ms),
         Err(error) => {
             state.snapshot_ok = false;
-            let message = format!("Process discovery failed: {error}");
+            let message = format!("Could not list Spotify's processes: {error}");
             if state.last_error != message {
                 log_event(state, message, "error");
             }
@@ -368,7 +368,7 @@ pub(crate) fn apply_episode_cap(
         }
         if !persist_or_log(state) {
             return Err(
-                "Could not clear stale recovery data; no memory limit was changed.".to_string(),
+                "Could not clear the old recovery record; no limit was changed.".to_string(),
             );
         }
     }
@@ -377,21 +377,21 @@ pub(crate) fn apply_episode_cap(
     state.active_caps.insert(id, BackupRecord::new(cap_mb, manual));
     if !persist_or_log(state) {
         rollback(&mut state.active_caps, id, previous.clone());
-        return Err("Recovery data could not be saved; no memory limit was changed.".to_string());
+        return Err("The recovery file could not be saved; no limit was changed.".to_string());
     }
     match memleash::pin_working_set(memleash_id(id), cap_mb, trim_first)
         .map_err(|error| error.to_string())
     {
         Ok(outcome) => {
             let trim = match outcome.trim {
-                memleash::PinTrim::Trimmed => ", one-time trim requested",
-                memleash::PinTrim::TrimFailed => ", one-time trim failed",
+                memleash::PinTrim::Trimmed => ", memory released first",
+                memleash::PinTrim::TrimFailed => ", releasing memory first failed",
                 memleash::PinTrim::NotRequested => "",
             };
             let note = match &outcome.pin_error {
-                None => format!(" pinned{trim}"),
+                None => format!(", fixed{trim}"),
                 Some(error) => {
-                    format!(" ceiling only, pin failed with a Win32 error ({error}){trim}")
+                    format!(", maximum only, fixing it failed (Windows error {error}){trim}")
                 }
             };
             log_event(
@@ -407,7 +407,7 @@ pub(crate) fn apply_episode_cap(
                 Err(error)
             } else {
                 Err(format!(
-                    "{error}; recovery data could not be updated after rollback"
+                    "{error}; the recovery file could not be updated"
                 ))
             }
         }
@@ -424,14 +424,14 @@ fn release_and_log(
         Ok(ReleaseOutcome::Released) => log_event(
             state,
             format!(
-                "Released working-set cap for PID {} ({reason}).",
+                "Released the limit on PID {} ({reason}).",
                 id.pid
             ),
             "info",
         ),
         Ok(ReleaseOutcome::ProcessGone) => log_event(
             state,
-            format!("Removed recovery for exited PID {} ({reason}).", id.pid),
+            format!("Dropped the saved limit for exited PID {} ({reason}).", id.pid),
             "warn",
         ),
         Ok(ReleaseOutcome::PidReused) => log_event(
@@ -456,7 +456,7 @@ pub(crate) fn restore_one_record(
     release_and_log(state, id, reason).map_err(|error| error.message)?;
     if !persist_or_log(state) {
         return Err(
-            "The cap was released, but recovery data could not be updated.".to_string(),
+            "The limit was released, but the recovery file could not be updated.".to_string(),
         );
     }
     Ok(())
@@ -495,7 +495,7 @@ fn restore_records(
                 failed += 1;
                 log_event(
                     state,
-                    format!("{}; recovery was preserved.", error.message),
+                    format!("{}; the recovery file was kept.", error.message),
                     if error.access_denied { "warn" } else { "error" },
                 );
             }
@@ -607,7 +607,7 @@ pub(crate) fn trim_manual(state: &mut AppState, target: TrimTarget) -> Result<()
     }
     let trimmed = targets.len() - failures.len();
     if trimmed > 0 {
-        log_event(state, format!("Trimmed {trimmed} process(es) on request; no limit applied."), "info");
+        log_event(state, format!("Released memory in {trimmed} process(es) on request; no limit applied."), "info");
     }
     if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }
@@ -639,7 +639,7 @@ pub(crate) fn execute_action(
                 if persist_or_log(state) {
                     Ok(())
                 } else {
-                    Err("The cap was released, but recovery data could not be updated.".to_string())
+                    Err("The limit was released, but the recovery file could not be updated.".to_string())
                 }
             }
         }
