@@ -57,8 +57,8 @@ function escapeTitle(title) {
 export function renderReleaseNotes(version, changelog, pullRequests, buildCommit = "") {
   const prerelease = version.includes("-") || version.startsWith("0.");
   const intro = prerelease
-    ? "**Release candidate.** Still in testing, not stable yet. Feedback from real use is welcome. Install with the official per-user MSI from GitHub Releases."
-    : "**Release.** Install with the official per-user MSI from GitHub Releases.";
+    ? "**Release candidate.** Still in testing, not stable yet. Feedback from real use is welcome. Install with the official per-user MSI matching your PC (x64 or arm64) from GitHub Releases."
+    : "**Release.** Install with the official per-user MSI matching your PC (x64 or arm64) from GitHub Releases.";
   const prs = pullRequests.length
     ? pullRequests.map((pr) => `- [#${pr.number}](${pr.url}) — ${escapeTitle(pr.title)} by @${pr.author}`).join("\n")
     : "- No pull requests.";
