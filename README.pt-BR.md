@@ -11,8 +11,8 @@
 </div>
 
 O Memory Sentry reduz quanta RAM o Spotify Desktop mantém em uso enquanto roda em segundo plano
-no Windows. Os controles ficam dentro do Spotify, pelo Spicetify; um programinha separado faz o
-trabalho de memória.
+no Windows. Os controles ficam dentro do Spotify, pelo Spicetify; um programa pequeno e
+separado faz o trabalho de memória.
 
 O custo: o Spotify pode demorar um pouco mais para responder quando você traz ele de volta.
 
@@ -64,8 +64,8 @@ Regras completas: [quando os limites se aplicam](docs/SERVER.md#when-limits-appl
 ## Como funciona
 
 O Spotify roda vários processos (áudio, renderização, GPU, utilitários). O Memory Sentry
-encontra eles, separa por tipo e limita a memória que cada um mantém na RAM — o **working
-set** — através de
+acha esses processos, separa cada um por tipo e limita a memória que cada um mantém na RAM —
+o **working set** — através de
 [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
 Working set menor não é memória liberada de vez. A memória comprometida do Spotify não cai, e
