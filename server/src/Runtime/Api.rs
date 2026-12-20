@@ -360,6 +360,199 @@ fn ambiguous_body(body: &str) -> bool {
         }
 }
 
+/// Debug builds reject what shipped builds tolerate: unknown keys, wrong
+/// types and out-of-range config must fail a sweep script loudly instead
+/// of being ignored or clamped. Flat bodies only (see `ambiguous_body`).
+#[cfg(feature = "debug-tools")]
+fn debug_fields(body: &str) -> Result<Vec<(String, String)>, String> {
+    let bytes = body.as_bytes();
+    let mut at = 0;
+    let skip_ws = |at: &mut usize| {
+        while bytes.get(*at).is_some_and(u8::is_ascii_whitespace) {
+            *at += 1;
+        }
+    };
+    skip_ws(&mut at);
+    if bytes.get(at) != Some(&b'{') {
+        return Err("Invalid request.".to_string());
+    }
+    at += 1;
+    let mut fields = Vec::new();
+    loop {
+        skip_ws(&mut at);
+        if bytes.get(at) == Some(&b'}') {
+            at += 1;
+            break;
+        }
+        if bytes.get(at) != Some(&b'"') {
+            return Err("Invalid request.".to_string());
+        }
+        let key_start = at + 1;
+        let key_end = body[key_start..]
+            .find('"')
+            .map(|offset| key_start + offset)
+            .ok_or("Invalid request.")?;
+        let key = body[key_start..key_end].to_string();
+        at = key_end + 1;
+        skip_ws(&mut at);
+        if bytes.get(at) != Some(&b':') {
+            return Err("Invalid request.".to_string());
+        }
+        at += 1;
+        skip_ws(&mut at);
+        let value_start = at;
+        if bytes.get(at) == Some(&b'"') {
+            at = body[at + 1..]
+                .find('"')
+                .map(|offset| at + offset + 2)
+                .ok_or("Invalid request.")?;
+        } else {
+            while bytes.get(at).is_some_and(|b| !matches!(b, b',' | b'}')) {
+                at += 1;
+            }
+        }
+        let value = body[value_start..at].trim().to_string();
+        if fields.iter().any(|(seen, _)| *seen == key) {
+            return Err(format!("Duplicate key \"{key}\"."));
+        }
+        fields.push((key, value));
+        skip_ws(&mut at);
+        match bytes.get(at) {
+            Some(b',') => at += 1,
+            Some(b'}') => {
+                at += 1;
+                break;
+            }
+            _ => return Err("Invalid request.".to_string()),
+        }
+    }
+    skip_ws(&mut at);
+    if at != bytes.len() {
+        return Err("Invalid request.".to_string());
+    }
+    Ok(fields)
+}
+
+#[cfg(feature = "debug-tools")]
+fn debug_check_keys(fields: &[(String, String)], allowed: &[&str]) -> Result<(), String> {
+    for (key, _) in fields {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("Unknown key \"{key}\"."));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "debug-tools")]
+fn validate_debug_action(action: &str, body: &str) -> Result<(), String> {
+    let allowed: &[&str] = match action {
+        "setManualCap" => &["action", "role", "tag", "capMB"],
+        "clearManualCap" => &["action", "role", "tag"],
+        "setAutomaticFloor" => &["action", "role", "capMB"],
+        "setDebugWindow" => &["action", "state"],
+        "trimProcess" => &["action", "pid", "creation"],
+        "trimRole" => &["action", "role"],
+        "clearAutomaticFloors" | "clearManualCaps" | "applyCaps" | "releaseCaps"
+        | "shutdown" => &["action"],
+        _ => return Ok(()),
+    };
+    let fields = debug_fields(body)?;
+    debug_check_keys(&fields, allowed)?;
+    for (key, value) in &fields {
+        let valid = match key.as_str() {
+            "tag" => value == "null" || value.starts_with('"'),
+            "capMB" | "pid" => {
+                !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+            }
+            _ => value.starts_with('"'),
+        };
+        if !valid {
+            return Err(format!("\"{key}\" has the wrong type."));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "debug-tools")]
+fn validate_debug_config(state: &AppState, body: &str) -> Result<(), String> {
+    let fields = debug_fields(body)?;
+    debug_check_keys(
+        &fields,
+        &[
+            "enabled",
+            "optimizeWhenBackground",
+            "optimizeWhenMinimized",
+            "optimizeWhenHidden",
+            "hiddenDelaySeconds",
+            "refreshIntervalMs",
+        ],
+    )?;
+    let mut triggers = (
+        state.settings.optimize_when_background,
+        state.settings.optimize_when_minimized,
+        state.settings.optimize_when_hidden,
+    );
+    for (key, value) in &fields {
+        match key.as_str() {
+            "enabled" | "optimizeWhenBackground" | "optimizeWhenMinimized"
+            | "optimizeWhenHidden" => {
+                let parsed = match value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(format!("\"{key}\" must be true or false.")),
+                };
+                match key.as_str() {
+                    "optimizeWhenBackground" => triggers.0 = parsed,
+                    "optimizeWhenMinimized" => triggers.1 = parsed,
+                    "optimizeWhenHidden" => triggers.2 = parsed,
+                    _ => {}
+                }
+            }
+            "hiddenDelaySeconds" => {
+                let plain = value
+                    .split_once('.')
+                    .map_or(value.as_str(), |(whole, _)| whole);
+                let valid = !plain.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                    && value.matches('.').count() <= 1
+                    && !value.ends_with('.');
+                let parsed = valid.then(|| value.parse::<f64>().ok()).flatten();
+                match parsed {
+                    Some(delay)
+                        if (MIN_HIDDEN_DELAY_SECONDS..=MAX_HIDDEN_DELAY_SECONDS)
+                            .contains(&delay) => {}
+                    _ => {
+                        return Err(format!(
+                            "hiddenDelaySeconds must be between {MIN_HIDDEN_DELAY_SECONDS} and {MAX_HIDDEN_DELAY_SECONDS}."
+                        ))
+                    }
+                }
+            }
+            "refreshIntervalMs" => {
+                let parsed = (!value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| value.parse::<u64>().ok())
+                .flatten();
+                match parsed {
+                    Some(ms)
+                        if (MIN_REFRESH_INTERVAL_MS..=MAX_REFRESH_INTERVAL_MS)
+                            .contains(&ms) => {}
+                    _ => {
+                        return Err(format!(
+                            "refreshIntervalMs must be between {MIN_REFRESH_INTERVAL_MS} and {MAX_REFRESH_INTERVAL_MS}."
+                        ))
+                    }
+                }
+            }
+            _ => unreachable!("keys checked above"),
+        }
+    }
+    if !triggers.0 && !triggers.1 && !triggers.2 {
+        return Err("At least one optimize trigger must stay on.".to_string());
+    }
+    Ok(())
+}
+
 fn manual_cap_key(
     state: &AppState,
     body: &str,
@@ -375,7 +568,16 @@ fn manual_cap_key(
         .ok_or_else(|| "A valid process role is required.".to_string())?;
     let tag = parse_json_string(body, "tag");
     if tag.is_none() && body.contains("\"tag\"") {
-        return Err("A valid process tag is required.".to_string());
+        // "tag":null means the role cap, same as omitting the tag.
+        let null_tag = json_value_tail(body, "tag").is_some_and(|tail| {
+            tail == "null"
+                || tail.strip_prefix("null").is_some_and(|rest| {
+                    rest.starts_with([',', '}', ' ', '\t', '\r', '\n'])
+                })
+        });
+        if !null_tag {
+            return Err("A valid process tag is required.".to_string());
+        }
     }
     if let Some(tag) = &tag {
         if !valid_tag(tag) {
@@ -521,6 +723,8 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
+    #[cfg(feature = "debug-tools")]
+    validate_debug_config(state, body)?;
     let mut next = state.settings.clone();
     if let Some(value) = parse_json_bool(body, "enabled") {
         next.enabled = value;
@@ -585,6 +789,10 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     }
     let action = parse_json_string(body, "action").unwrap_or_default();
+    #[cfg(feature = "debug-tools")]
+    if let Err(error) = validate_debug_action(&action, body) {
+        return (400, "Bad Request", error_payload("bad_request", &error));
+    }
     let foreign: &[&str] = match action.as_str() {
         "setManualCap" => &["pid", "creation", "identity"],
         "clearManualCap" => &["pid", "creation", "capMB", "identity"],

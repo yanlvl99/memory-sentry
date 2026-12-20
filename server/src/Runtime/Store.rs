@@ -36,7 +36,7 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("\"{key}\"");
     let pos = text.find(&marker)? + marker.len();
     text[pos..].trim_start().strip_prefix(':').map(str::trim_start)

@@ -755,6 +755,35 @@ mod tests {
         assert!(state.settings.manual_role_caps.is_empty());
         assert!(state.debug_apply_now, "zero targets must not spend the apply");
         assert!(!state.debug_hold_released);
+        // Unknown keys and wrong types fail loudly, in actions and config.
+        for body in [
+            r#"{"action":"applyCaps","bogus":1}"#,
+            r#"{"action":"setAutomaticFloor","role":"Renderer","scarce":true,"capMB":86}"#,
+            r#"{"action":"setDebugWindow","state":1}"#,
+            r#"{"action":"setManualCap","role":"Renderer","capMB":"40"}"#,
+            r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#,
+            r#"{"action":"applyCaps","action":"applyCaps"}"#,
+        ] {
+            let (status, _, payload) = api_action(&mut state, body);
+            assert_eq!(status, 400, "{body}: {payload}");
+        }
+        for body in [
+            r#"{"bogus":true}"#,
+            r#"{"enabled":"true"}"#,
+            r#"{"hiddenDelaySeconds":0.1}"#,
+            r#"{"hiddenDelaySeconds":61}"#,
+            r#"{"hiddenDelaySeconds":"1"}"#,
+            r#"{"refreshIntervalMs":100}"#,
+            r#"{"refreshIntervalMs":1.5}"#,
+            r#"{"optimizeWhenBackground":false,"optimizeWhenMinimized":false,"optimizeWhenHidden":false}"#,
+        ] {
+            assert!(update_config(&mut state, body).is_err(), "{body}");
+        }
+        assert!(state.settings.enabled && state.settings.optimize_when_minimized);
+        assert_eq!(state.settings.hidden_delay_seconds, DEFAULT_HIDDEN_DELAY_SECONDS);
+        update_config(&mut state, r#"{"enabled":true,"optimizeWhenMinimized":true,"optimizeWhenHidden":true,"optimizeWhenBackground":false,"hiddenDelaySeconds":0.5}"#)
+            .expect("valid debug config");
+        assert_eq!(state.settings.hidden_delay_seconds, 0.5);
         let _ = fs::remove_dir_all(&base);
 
         // Fake PIDs cannot be capped, so a real cap attempt surfaces as an
@@ -780,8 +809,8 @@ mod tests {
         assert_eq!(status, 200, "{payload}");
         assert!(payload.contains(r#""manualCaps":[]"#), "{payload}");
         assert!(state.settings.manual_role_caps.is_empty());
-        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","capMB":40}"#);
-        assert_eq!(status, 200, "{payload}");
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"setManualCap","role":"Renderer","tag":null,"capMB":40}"#);
+        assert_eq!(status, 200, "tag null is the role cap: {payload}");
         let (status, _, _) = api_action(&mut state, r#"{"action":"setAutomaticFloor","role":"Renderer","capMB":999}"#);
         assert_eq!(status, 400);
         let (status, _, _) = api_action(&mut state, r##"{"action":"setAutomaticFloor","role":"Renderer","tag":"#6","capMB":86}"##);
