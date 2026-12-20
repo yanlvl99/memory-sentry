@@ -26,13 +26,12 @@ body:
       label: Area
       multiple: true
       options:
-        - Dashboard or plugin UI
-        - Memory policy or trim/restore behavior
-        - Server behavior
-        - Setup, upgrade, or uninstall
+        - Dashboard or settings
+        - When or how much memory is limited
+        - Coming back to the foreground
+        - Install, upgrade, or uninstall
         - Documentation
-        - Build or development workflow
-        - Other
+        - Something else
     validations:
       required: true
 

@@ -1,12 +1,12 @@
-name: Server bug
-description: Report a problem with the Memory Sentry server (memory trimming, restore, local API, startup, upgrade, or uninstall).
-title: "[Server] "
+name: Memory, playback or install problem
+description: Spotify uses too much memory, playback or coming back misbehaves, or install, upgrade or uninstall fails.
+title: "[Problem] "
 labels: ["bug", "server"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a server issue.
+        Thanks for taking the time to report this.
 
         Before you start:
         - Install Memory Sentry with the **official installer** from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases) and keep Spicetify installed.
@@ -32,14 +32,14 @@ body:
       label: Affected area
       multiple: true
       options:
-        - Working-set limits while minimized, hidden, or in the background
-        - Restore when Spotify returns to the foreground
-        - Playback or audio continuity
-        - Local dashboard API
-        - Startup at login
-        - Setup, upgrade, or uninstall
-        - Recovery data or preserved limits
-        - Other server behavior
+        - Memory stays high while Spotify is minimized, hidden, or in the background
+        - Spotify is slow or stuck when it comes back to the foreground
+        - Playback or audio interrupted
+        - Dashboard says Memory Sentry is not running
+        - Does not start at login
+        - Install, upgrade, or uninstall fails
+        - Limits seem stuck on, or uninstall stops
+        - Something else
     validations:
       required: true
 
@@ -69,7 +69,7 @@ body:
     id: description
     attributes:
       label: What happened?
-      description: A clear and concise description of the server problem.
+      description: What happened, in your own words.
     validations:
       required: true
 
@@ -77,7 +77,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Include the Spotify window state (foreground, visible in background, minimized, or hidden), whether Memory Sentry is Enabled or Disabled, the selected Optimize when states, the background delay, and how long the issue took to appear.
+      description: Include whether Spotify was in front, visible in the background, minimized or in the tray; whether Memory Sentry is Enabled or Disabled; the selected Optimize when states; the background delay; and how long the problem took to appear.
       placeholder: |
         1. Start playback and note Enabled/Disabled and the Optimize when states, and delay
         2. Minimize Spotify and wait for the delay plus time for the issue to appear
@@ -121,7 +121,7 @@ body:
         Paste relevant files from `%LOCALAPPDATA%\MemorySentryForSpicetify\logs`:
         `setup.log` for setup/configuration failures, `startup.log` for launch failures,
         and `helper.log` for runtime events.
-        If available, include Task Manager working-set figures before and after the issue.
+        If available, include Task Manager memory figures before and after the problem.
       render: text
     validations:
       required: false

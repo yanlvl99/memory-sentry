@@ -1,12 +1,12 @@
-name: Plugin bug
-description: Report a problem with the Memory Sentry Spicetify Custom App (dashboard, settings, sidebar, or UI behavior).
-title: "[Plugin] "
+name: Dashboard problem
+description: The dashboard looks wrong, a setting does not stick, or a button does nothing.
+title: "[Dashboard] "
 labels: ["bug", "plugin"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a plugin issue.
+        Thanks for taking the time to report this.
 
         Before you start:
         - Install Memory Sentry with the **official installer** from [GitHub Releases](https://github.com/yanlvl99/memory-sentry/releases).
@@ -42,7 +42,7 @@ body:
     id: description
     attributes:
       label: What happened?
-      description: A clear and concise description of the plugin problem.
+      description: What looks wrong, in your own words. A screenshot helps.
     validations:
       required: true
 
@@ -50,7 +50,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: List the exact steps that trigger the problem. For policy/settings issues, include whether it is Enabled, the selected Optimize when states (out of focus, minimized, tray), the background delay, and Spotify window state.
+      description: List the exact steps that trigger the problem. If it is about limits or settings, include whether Memory Sentry is Enabled, the selected Optimize when states (out of focus, minimized, tray), the background delay, and whether Spotify was in front, minimized or in the tray.
       placeholder: |
         1. Open Spotify
         2. Select Memory Sentry in the sidebar
@@ -77,7 +77,7 @@ body:
     attributes:
       label: Logs and error messages
       description: |
-        Paste dashboard or browser-console errors. If relevant, add logs from
+        Paste any error text you saw. If relevant, add logs from
         `%LOCALAPPDATA%\MemorySentryForSpicetify\logs`: `setup.log` for setup/configuration
         failures, `startup.log` for launch failures, or `helper.log` for runtime events.
       render: text
