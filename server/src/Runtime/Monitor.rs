@@ -568,8 +568,8 @@ pub(crate) fn episode_config(settings: &Settings) -> episode::Config {
         );
     }
     #[cfg(feature = "debug-tools")]
-    for ((role, tag, scarce), cap_mb) in &settings.automatic_caps {
-        config = config.with_automatic_cap(*role, tag.as_deref(), *scarce, *cap_mb);
+    for (role, cap_mb) in &settings.automatic_caps {
+        config = config.with_automatic_cap(*role, *cap_mb);
     }
     config
 }

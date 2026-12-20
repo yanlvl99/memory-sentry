@@ -51,10 +51,10 @@ pub struct Config {
     pub triggers: Triggers,
     pub background_delay_ms: u64,
     manual_caps_mb: BTreeMap<(ProcessRole, Option<String>), u32>,
-    /// Debug builds only: automatic floor overrides, keyed by
-    /// (role, tag, scarce). In-memory; never persisted.
+    /// Debug builds only: automatic floor overrides by role, applied
+    /// regardless of tag, audio or pressure. In-memory; never persisted.
     #[cfg(feature = "debug-tools")]
-    automatic_caps_mb: BTreeMap<(ProcessRole, Option<String>, bool), u32>,
+    automatic_caps_mb: BTreeMap<ProcessRole, u32>,
 }
 
 impl Default for Config {
@@ -98,22 +98,15 @@ impl Config {
     }
 
     #[cfg(feature = "debug-tools")]
-    pub fn with_automatic_cap(mut self, role: ProcessRole, tag: Option<&str>, scarce: bool, cap_mb: u32) -> Self {
-        self.automatic_caps_mb.insert((role, tag.map(str::to_owned), scarce), cap_mb.max(MIN_CAP_MB));
+    pub fn with_automatic_cap(mut self, role: ProcessRole, cap_mb: u32) -> Self {
+        self.automatic_caps_mb.insert(role, cap_mb.max(MIN_CAP_MB));
         self
     }
 
     fn automatic_cap_mb(&self, role: ProcessRole, tag: Option<&str>, audio_active: bool, pressure: MemoryPressure) -> u32 {
         #[cfg(feature = "debug-tools")]
-        {
-            let role = if audio_active { ProcessRole::Audio } else { role };
-            let scarce = pressure == MemoryPressure::Low;
-            if let Some(cap) = tag
-                .and_then(|tag| self.automatic_caps_mb.get(&(role, Some(tag.to_owned()), scarce)))
-                .or_else(|| self.automatic_caps_mb.get(&(role, None, scarce)))
-            {
-                return *cap;
-            }
+        if let Some(cap) = self.automatic_caps_mb.get(&role) {
+            return *cap;
         }
         default_cap_mb(role, tag, audio_active, pressure)
     }
@@ -985,11 +978,12 @@ mod tests {
     #[test]
     fn debug_automatic_floor_override() {
         let config = Config::default()
-            .with_automatic_cap(ProcessRole::Renderer, None, false, 86)
-            .with_automatic_cap(ProcessRole::Utility, Some("network"), true, 24);
-        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, Some("#6"), false, MemoryPressure::Normal), 86);
-        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, None, false, MemoryPressure::Low), 8);
+            .with_automatic_cap(ProcessRole::Renderer, 86)
+            .with_automatic_cap(ProcessRole::Utility, 24);
+        // One floor per role: tag, audio and scarce pressure do not change it.
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Renderer, Some("#6"), true, MemoryPressure::Low), 86);
         assert_eq!(config.automatic_cap_mb(ProcessRole::Utility, Some("network"), false, MemoryPressure::Low), 24);
+        assert_eq!(config.automatic_cap_mb(ProcessRole::Main, None, false, MemoryPressure::Normal), 32);
         let config = config.with_manual_cap(ProcessRole::Renderer, None, Some(40));
         let mut policy = Policy::new(config);
         observe(&mut policy, 0, WindowState::Minimized, MemoryPressure::Normal, &[process(1, ProcessRole::Renderer)]);

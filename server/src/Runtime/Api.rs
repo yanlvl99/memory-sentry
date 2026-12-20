@@ -21,8 +21,8 @@ pub(crate) fn error_payload(code: &str, message: &str) -> String {
 pub(crate) fn public_config(settings: &Settings) -> String {
     #[cfg(feature = "debug-tools")]
     let debug = {
-        let floors: Vec<String> = settings.automatic_caps.iter().map(|((role, tag, scarce), cap)| {
-            format!("{{\"role\":{},\"tag\":{},\"scarce\":{},\"capMB\":{}}}", json_quote(role.label()), json_opt_str(tag.as_deref()), scarce, cap)
+        let floors: Vec<String> = settings.automatic_caps.iter().map(|(role, cap)| {
+            format!("{{\"role\":{},\"capMB\":{}}}", json_quote(role.label()), cap)
         }).collect();
         format!(",\"debug\":{{\"automaticCaps\":[{}]}}", floors.join(","))
     };
@@ -361,7 +361,7 @@ fn ambiguous_body(body: &str) -> bool {
             .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
         || {
             #[cfg(feature = "debug-tools")]
-            { ["scarce", "state"].iter().any(|key| body.matches(&format!("\"{key}\"")).count() > 1) }
+            { body.matches("\"state\"").count() > 1 }
             #[cfg(not(feature = "debug-tools"))]
             { false }
         }
@@ -434,49 +434,24 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
 }
 
 #[cfg(feature = "debug-tools")]
-fn debug_floor_key(body: &str) -> Result<(ProcessRole, Option<String>, bool), String> {
-    let role = parse_json_string(body, "role")
+fn debug_role(body: &str) -> Result<ProcessRole, String> {
+    parse_json_string(body, "role")
         .and_then(|value| ProcessRole::from_label(&value))
-        .ok_or_else(|| "A valid process role is required.".to_string())?;
-    let tag = parse_json_string(body, "tag");
-    if tag.is_none() && body.contains("\"tag\"") {
-        return Err("A valid process tag is required.".to_string());
-    }
-    if let Some(tag) = &tag {
-        if !valid_tag(tag) {
-            return Err("A valid process tag is required.".to_string());
-        }
-    }
-    let scarce = parse_json_bool(body, "scarce");
-    if scarce.is_none() && body.contains("\"scarce\"") {
-        return Err("scarce must be true or false.".to_string());
-    }
-    Ok((role, tag, scarce.unwrap_or(false)))
+        .ok_or_else(|| "A valid process role is required.".to_string())
 }
 
 #[cfg(feature = "debug-tools")]
 pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Option<Result<(), String>> {
     let result = match action {
         "setAutomaticFloor" => (|| {
-            let key = debug_floor_key(body)?;
+            let key = debug_role(body)?;
             let cap_mb = parse_json_number(body, "capMB")
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or("A whole-number limit is required.")?;
             if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
                 return Err(format!("Automatic floors must be between {MIN_CAP_MB} and {MAX_CAP_MB} MB."));
             }
-            if !state.settings.automatic_caps.contains_key(&key)
-                && state.settings.automatic_caps.len() >= MAX_MANUAL_CAPS
-            {
-                return Err("Too many automatic floors.".to_string());
-            }
             state.settings.automatic_caps.insert(key, cap_mb);
-            maybe_episode_optimize(state, now_ms(), memory_pressure());
-            Ok(())
-        })(),
-        "clearAutomaticFloor" => (|| {
-            let key = debug_floor_key(body)?;
-            state.settings.automatic_caps.remove(&key);
             maybe_episode_optimize(state, now_ms(), memory_pressure());
             Ok(())
         })(),
@@ -596,13 +571,11 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "trimRole" => &["identity", "tag", "capMB", "pid", "creation"],
         "shutdown" => &["role", "identity", "tag", "capMB", "pid", "creation"],
         #[cfg(feature = "debug-tools")]
-        "setAutomaticFloor" => &["pid", "creation", "identity", "state"],
+        "setAutomaticFloor" => &["pid", "creation", "identity", "tag", "state"],
         #[cfg(feature = "debug-tools")]
-        "clearAutomaticFloor" => &["pid", "creation", "identity", "state", "capMB"],
+        "clearAutomaticFloors" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "state"],
         #[cfg(feature = "debug-tools")]
-        "clearAutomaticFloors" | "applyCaps" | "releaseCaps" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce", "state"],
-        #[cfg(feature = "debug-tools")]
-        "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation", "scarce"],
+        "setDebugWindow" => &["role", "identity", "tag", "capMB", "pid", "creation"],
         _ => &[],
     };
     if foreign.iter().any(|key| body.contains(&format!("\"{key}\""))) {
