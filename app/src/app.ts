@@ -2065,6 +2065,7 @@ function Details(props: {
                 ),
               )
             : h("p", { className: "mss-empty" }, t.noEvents),
+          h("p", { className: "mss-hint" }, t.debugCopyNote),
           h(
             "div",
             { className: "mss-actions" },
