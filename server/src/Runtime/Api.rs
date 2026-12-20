@@ -1059,13 +1059,18 @@ pub(crate) fn loopback_request(
 ///   --debug action '{"action":"setDebugWindow","state":"minimized"}'
 ///   --debug action '{"action":"applyCaps"}' / '{"action":"releaseCaps"}'
 #[cfg(feature = "debug-tools")]
+fn debug_route(args: &[String]) -> Result<(&'static str, &'static str, Option<&str>), String> {
+    match args {
+        [command] if command == "status" => Ok(("GET", "/api/status", None)),
+        [command, json] if command == "config" => Ok(("POST", "/api/config", Some(json.as_str()))),
+        [command, json] if command == "action" => Ok(("POST", "/api/action", Some(json.as_str()))),
+        _ => Err("Usage: --debug status | --debug config '<json>' | --debug action '<json>'".to_string()),
+    }
+}
+
+#[cfg(feature = "debug-tools")]
 pub fn debug_cli(args: &[String]) -> Result<(), String> {
-    let (method, path, body) = match args {
-        [command] if command == "status" => ("GET", "/api/status", None),
-        [command, json] if command == "config" => ("POST", "/api/config", Some(json.as_str())),
-        [command, json] if command == "action" => ("POST", "/api/action", Some(json.as_str())),
-        _ => return Err("Usage: --debug status | --debug config '<json>' | --debug action '<json>'".to_string()),
-    };
+    let (method, path, body) = debug_route(args)?;
     let settings = load_settings(&data_dir()?.join("settings.json"))?;
     let response = loopback_request(settings.port, &settings.token, method, path, body, Duration::from_secs(10))?;
     let (head, payload) = response.split_once("\r\n\r\n").unwrap_or((response.as_str(), ""));
@@ -1106,6 +1111,26 @@ mod tests {
     use super::*;
 
     // shortcut: framing limits need live runs; tests cover pure helpers.
+
+    #[cfg(feature = "debug-tools")]
+    #[test]
+    fn debug_cli_routes_and_usage() {
+        let args = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>();
+        assert_eq!(debug_route(&args(&["status"])), Ok(("GET", "/api/status", None)));
+        assert_eq!(
+            debug_route(&args(&["config", "{}"])),
+            Ok(("POST", "/api/config", Some("{}")))
+        );
+        assert_eq!(
+            debug_route(&args(&["action", "{}"])),
+            Ok(("POST", "/api/action", Some("{}")))
+        );
+        for bad in [&[][..], &["status", "extra"][..], &["config"][..], &["bogus", "{}"][..]] {
+            let error = debug_route(&args(bad)).unwrap_err();
+            assert!(error.starts_with("Usage: --debug"), "{error}");
+            assert!(debug_cli(&args(bad)).is_err());
+        }
+    }
 
     #[test]
     fn json_quote_escapes_every_response_breaking_character() {
