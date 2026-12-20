@@ -612,12 +612,12 @@ test("a scope aggregates its distinct automatic defaults", () => {
   // whichever process comes first.
   const audio = { ...renderer, pid: 9999, defaultCapMB: 46 };
   const plain = { ...renderer, pid: 8888, tagManualCapMB: null, roleManualCapMB: null };
-  assert.deepEqual(limitScope([plain, audio]), { pinned: null, inherited: [43, 46] });
-  assert.deepEqual(limitScope([audio, plain]), { pinned: null, inherited: [43, 46] });
+  assert.deepEqual(limitScope([plain, audio]), { pinned: null, inherited: [32, 46] });
+  assert.deepEqual(limitScope([audio, plain]), { pinned: null, inherited: [32, 46] });
   // A tag scope inherits the role limit when one is set, else the defaults.
   const rolePinned = { ...plain, roleManualCapMB: 40 };
   assert.deepEqual(limitScope([rolePinned, audio], "#7"), { pinned: null, inherited: [40] });
-  assert.deepEqual(limitScope([renderer], "#7"), { pinned: 40, inherited: [43] });
+  assert.deepEqual(limitScope([renderer], "#7"), { pinned: 40, inherited: [32] });
 });
 
 test("offline paths keep their backslashes in both languages", () => {

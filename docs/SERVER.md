@@ -25,10 +25,9 @@ Process discovery, classification, command lines, memory counters and the workin
   tag limit falls back to the role limit, or to the automatic floor when there is none.
 - A user-requested trim from the process menu trims resident pages only: it applies no cap and
   needs no trigger.
-- Automatic floors are Main/GPU 32 MB, Renderer 43 MB, Utility `network` 16 MB, other
-  Utility/Helper 8 MB, Crashpad 4 MB and Audio 46 MB. Under scarcity they drop to Main/GPU/Renderer
-  8 MB, Utility/Helper/Crashpad 4 MB and Audio 36 MB. These are provisional starting points, not
-  measured values.
+- Automatic floors are Main/Renderer 32 MB, GPU 16 MB, Utility 12 MB, Helper 8 MB, Crashpad
+  4 MB and Audio 46 MB. Under scarcity they drop to Main/GPU/Renderer 8 MB,
+  Utility/Helper/Crashpad 4 MB and Audio 36 MB.
 - A cap trims first, then pins floor and ceiling at the same value — trimming after pinning would
   empty the working set past the hard floor. If pinning fails with a Win32 error, the server falls
   back to a ceiling-only cap at the same value and logs it as such.
