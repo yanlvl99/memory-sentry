@@ -19,8 +19,10 @@ background on Windows, so that memory is there for whatever you are actually doi
 You control it from inside Spotify itself, through Spicetify (the tool that lets you customize
 Spotify). A small separate program does the actual memory work.
 
-The trade-off is simple: when you switch back to Spotify, it may take a moment longer to
-respond.
+Your music keeps playing without interruptions while Memory Sentry is on. The trade-off shows
+up when you open the Spotify window again: it may take a moment longer to respond. If you
+minimize Spotify and change tracks from the thumbnail preview or the miniplayer, this is
+exactly the case it is made for.
 
 This is an independent community project, not an official Spotify or Spicetify product. It is
 still in testing — a release candidate, not the stable version yet — but the x64 build has been

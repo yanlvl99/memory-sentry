@@ -19,8 +19,10 @@ segundo plano no Windows, pra essa memória ficar livre pro que você está faze
 Você controla tudo de dentro do próprio Spotify, pelo Spicetify (a ferramenta que permite
 customizar o Spotify). Um programa pequeno e separado faz o trabalho de memória.
 
-O custo é simples: quando você voltar pro Spotify, ele pode demorar um instante a mais pra
-responder.
+Sua música continua tocando sem interrupções com o Memory Sentry ligado. O custo aparece
+quando você abre a janela do Spotify de novo: ele pode demorar um instante a mais pra
+responder. Se você minimiza o Spotify e troca de música pela miniatura ou pelo miniplayer,
+esse é exatamente o caso pra que ele foi feito.
 
 É um projeto independente da comunidade, não um produto oficial do Spotify nem do Spicetify.
 Ainda está em testes — é um release candidate, ainda não é a versão estável —, mas a versão
