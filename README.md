@@ -5,20 +5,28 @@
 # Memory Sentry
 
 ![Status](https://img.shields.io/badge/status-release%20candidate-blue)
+[![CI](https://github.com/yanlvl99/memory-sentry/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/yanlvl99/memory-sentry/actions/workflows/validate.yml)
+[![Latest release](https://img.shields.io/github/v/release/yanlvl99/memory-sentry?include_prereleases&display_name=tag)](https://github.com/yanlvl99/memory-sentry/releases)
 
 English · [Português (Brasil)](README.pt-BR.md)
 
 </div>
 
-Memory Sentry lowers how much RAM Spotify Desktop keeps in use while it runs in the background
-on Windows. The controls live inside Spotify, through Spicetify; a separate small program does
-the memory work.
+Leave Spotify open in the background and it still holds on to a good chunk of RAM, even when
+you are not listening to anything. Memory Sentry makes it hold on to less while it sits in the
+background on Windows, so that memory is there for whatever you are actually doing.
 
-The trade-off: Spotify may take a moment longer to respond when you bring it back.
+You control it from inside Spotify itself, through Spicetify (the tool that lets you customize
+Spotify). A small separate program does the actual memory work.
 
-It is an independent community project, not an official Spotify or Spicetify product. It is
-still in testing (a release candidate, not stable yet), but the x64 build has been in daily
-use for a while. Feedback from real-world use is welcome.
+Your music keeps playing without interruptions while Memory Sentry is on. The trade-off shows
+up when you open the Spotify window again: it may take a moment longer to respond. If you
+minimize Spotify and change tracks from the thumbnail preview or the miniplayer, this is
+exactly the case it is made for.
+
+This is an independent community project, not an official Spotify or Spicetify product. It is
+still in testing — a release candidate, not the stable version yet — but the x64 build has been
+in daily use for a while. If you try it, telling us how it went helps.
 
 <div align="center">
 
@@ -33,8 +41,8 @@ use for a while. Feedback from real-world use is welcome.
 - Windows 10 or 11 desktop, x64 or ARM64.
 - Spotify Desktop and [Spicetify CLI](https://spicetify.app/) for the same Windows user.
 
-On an ARM64 PC, feedback from real hardware is especially welcome: a short
-[issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked helps.
+If you have an ARM64 PC, we especially want to hear from you: a short
+[issue](https://github.com/yanlvl99/memory-sentry/issues) saying whether it worked helps a lot.
 
 ## Installation
 
@@ -43,53 +51,59 @@ On an ARM64 PC, feedback from real hardware is especially welcome: a short
 2. Run it as the same user that runs Spotify and Spicetify. **Do not run it as Administrator.**
 3. When Spotify reloads, open **Memory Sentry** from its sidebar.
 
-Those MSIs are the only supported installation. Installers are unsigned and may trigger
-SmartScreen warnings; do not disable Windows security tools to get past a warning.
+Those MSIs are the only supported way to install it. They are not signed, so Windows
+SmartScreen may warn you about them. Do not turn off Windows security tools to get past that
+warning.
 
 Upgrade and uninstall: [Installation Guide](docs/INSTALLATION.md).
 
 ## Using it
 
-- **Enabled** limits Spotify's memory in the background. **Disabled** stops new limits and
-  releases the ones already applied.
-- **Optimize when** picks when limiting starts: minimized, hidden in the tray, or visible but
-  out of focus. At least one stays selected; a fresh install selects minimized and tray.
-  Limiting starts after a short background delay.
-- You can set your own limits (4–256 MB) per process type or per process tag. They only apply
-  in the background states you selected, never while Spotify is in front of you. Automatic
-  limits never pass 46 MB.
+- **Enabled** keeps Spotify's memory down in the background. **Disabled** stops applying
+  limits and lets go of the ones already in place.
+- **Optimize when** is where you choose when that starts: when Spotify is minimized, hidden in
+  the tray, or on screen but not the window you are using. At least one option stays on; a
+  fresh install starts with minimized and tray. There is a short delay before limiting kicks
+  in.
+- If the automatic limits are not what you want, set your own (4–256 MB) for each kind of
+  Spotify process, or for a specific one by its tag. Your limits only apply in the background
+  situations you picked — never while Spotify is in front of you. Automatic limits never go
+  above 46 MB.
 
 The full rules: [when limits apply](docs/SERVER.md#when-limits-apply).
 
 ## How it works
 
-Spotify runs several processes (audio, rendering, GPU, utilities). Memory Sentry finds them,
-sorts each by type, and limits the memory each one keeps in RAM — its **working set** — through
+Spotify is not one program but several running side by side: one plays the audio, another
+draws the window, another talks to the GPU, and so on. Memory Sentry finds each of them and
+caps how much RAM each one keeps for itself — what Windows calls its **working set** — using
 [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
-A smaller working set is not memory freed for good. Spotify's committed memory does not drop,
-and pages can come back when it resumes, which is where the short delay comes from.
+That does not free Spotify's memory for good. The memory Spotify has reserved stays reserved,
+and when you come back, some of it has to be pulled back into RAM — that is the short delay
+you may notice.
 
-Memory Sentry only touches Spotify's processes, and it promises no fixed saving.
+Memory Sentry only touches Spotify's own processes, and how much you save depends on your
+machine. There is no fixed number to promise.
 
 ## Privacy and security
 
-Everything runs on your PC. No usage data, analytics, crash reports or remote logs are sent
-anywhere.
+Everything runs on your PC. Nothing about how you use it is sent anywhere: no usage data, no
+analytics, no crash reports, no logs.
 
-The one automatic outside request is checking GitHub Releases for a newer version when the
-dashboard opens; the result is reused for 24 hours. That can be turned off in Settings, and
-nothing downloads or installs by itself.
+The only automatic request to the outside is a check for a newer version on GitHub Releases
+when you open the dashboard, and the answer is reused for 24 hours. You can turn that off in
+Settings. Nothing ever downloads or installs itself.
 
-The dashboard talks to the memory program only on this PC (`127.0.0.1`), with a secret created
-for your install.
+The dashboard and the memory program only talk to each other on your own PC (`127.0.0.1`),
+using a secret created when you installed it.
 
 Details: [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
-Suggestions and bug reports are welcome in
-[GitHub issues](https://github.com/yanlvl99/memory-sentry/issues). The dashboard can copy the
-versions and details for you to review before submitting. Vulnerabilities go through
-[private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
+Found a bug, or have an idea? Open a
+[GitHub issue](https://github.com/yanlvl99/memory-sentry/issues). The dashboard can copy your
+version details for you, so you can check them before sending. Security problems go through
+[private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new) instead.
 
 ## Documentation
 
@@ -102,6 +116,7 @@ For contributors: [Contributing](CONTRIBUTING.md) · [Development](docs/DEVELOPM
 
 ## License
 
-[MPL-2.0](LICENSE). Releases published before this change remain under the license they shipped
-with. Third-party crate notices are in
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), shipped in the installer's docs folder.
+[MPL-2.0](LICENSE). Older releases stay under the license they shipped with. The notices for
+the third-party crates it uses are in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which also comes in the installer's docs
+folder.

@@ -1,5 +1,7 @@
 # Installation guide
 
+Português (Brasil): [INSTALLATION.pt-BR.md](INSTALLATION.pt-BR.md)
+
 **Supported: Windows 10 and Windows 11 desktop editions, x64 or ARM64.**
 
 Not sure which your PC is? Settings → System → About shows the system type

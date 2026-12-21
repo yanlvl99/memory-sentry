@@ -1,5 +1,7 @@
 # Security Policy
 
+Português (Brasil): [SECURITY.pt-BR.md](SECURITY.pt-BR.md)
+
 ## Reporting a vulnerability
 
 Please do not publish exploit details for a live issue before maintainers have had a chance to

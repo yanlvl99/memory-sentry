@@ -60,12 +60,12 @@ Each document has one job. Do not copy the limiting rules into several files.
 
 ## Documentation conventions
 
-- Project docs are written in English, with a Brazilian Portuguese README (`README.pt-BR.md`)
-  kept in sync with `README.md`. Portuguese also exists as runtime UI localization in
-  `app/src/i18n.ts`.
+- User docs are written in English and Brazilian Portuguese, kept in sync in both languages
+  (README, installation, limits, troubleshooting, privacy, security). Contributor docs are
+  English only. Portuguese also exists as runtime UI localization in `app/src/i18n.ts`.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
 - Write plainly, like a developer explaining their own software. No marketing filler, no
-  decorative emojis or badges (the README status badge is the one exception), no invented
+  decorative emojis or badges (the README status, CI and latest-release badges are the exception), no invented
   quotes or numbers.
 - User-facing text uses plain words (limits, process types, memory in use, release memory,
   details, secret). Internal vocabulary (episode, floor, cap, token, helper) stays in code and

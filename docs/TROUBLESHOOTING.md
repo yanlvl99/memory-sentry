@@ -1,5 +1,7 @@
 # Troubleshooting
 
+Português (Brasil): [TROUBLESHOOTING.pt-BR.md](TROUBLESHOOTING.pt-BR.md)
+
 Memory Sentry supports Windows 10 and Windows 11 desktop editions, x64 or ARM64.
 
 ## The dashboard says Memory Sentry isn't running

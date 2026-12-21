@@ -29,5 +29,6 @@ Windows machine and what you could not test.
 - When user-visible behavior changes, update the docs in the same pull request. Add one line
   per bullet under `Unreleased` in [CHANGELOG.md](CHANGELOG.md); never edit entries of
   versions already released.
-- User-facing text uses plain words, in English and Brazilian Portuguese together
-  ([README.md](README.md), [README.pt-BR.md](README.pt-BR.md) and the dashboard strings).
+- User-facing text uses plain words, in English and Brazilian Portuguese together: the
+  READMEs, the user docs and their `.pt-BR.md` versions, and the dashboard strings. Change
+  both languages in the same pull request.
