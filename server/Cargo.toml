@@ -2,6 +2,13 @@
 members = ["crates/Core", "crates/Windows"]
 resolver = "2"
 
+[workspace.package]
+version = "1.0.0-rc.13"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+license = "MPL-2.0"
+
 # Module files use PascalCase names; silence the snake-case lint for them.
 [workspace.lints.rust]
 non_snake_case = "allow"
@@ -16,11 +23,11 @@ strip = true
 
 [package]
 name = "memory-sentry-server"
-version = "1.0.0-rc.13"
-edition = "2021"
-rust-version = "1.75"
-publish = false
-license = "MPL-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
 description = "Windows server for Memory Sentry, implemented in Rust"
 
 [[bin]]

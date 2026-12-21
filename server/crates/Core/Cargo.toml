@@ -1,10 +1,10 @@
 [package]
 name = "memory-sentry-core"
-version = "1.0.0-rc.13"
-edition = "2021"
-rust-version = "1.75"
-publish = false
-license = "MPL-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
 description = "Platform-independent episode policy for the Memory Sentry server"
 
 [lib]
