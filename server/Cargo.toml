@@ -13,6 +13,15 @@ license = "MPL-2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 memleash = { git = "https://github.com/yanlvl99/memleash", rev = "f7bec6a0801433daf7b0c605904c82e7e16a6d01" }
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 # Module files use PascalCase names; silence the snake-case lint for them.
 [workspace.lints.rust]
