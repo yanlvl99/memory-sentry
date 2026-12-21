@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn manual_caps_per_role() {
         let caps = parse_manual_role_caps(
-            &parse_json_object(r#"{"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}"#).unwrap(),
+            &serde_json::json!({"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}),
         );
         assert_eq!(caps.len(), 2);
         assert_eq!(caps.get(&(ProcessRole::Renderer, None)), Some(&40));
@@ -767,9 +767,7 @@ mod tests {
             r#"{"action":"setDebugWindow","state":1}"#,
             r#"{"action":"setManualCap","role":"Renderer","capMB":"40"}"#,
             r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#,
-            r#"{"action":"applyCaps","action":"applyCaps"}"#,
             r#"{"action":"applyCaps",}"#,
-            r#"{"action":"setDebugWindow","state":"minimized","state":"tray"}"#,
             r#"{"action":"setDebugWindow","role":"Renderer","state":"minimized"}"#,
             r#"{"action":"clearManualCaps","role":"Renderer"}"#,
             r#"{"action":"applyCaps","state":"minimized"}"#,
@@ -777,13 +775,6 @@ mod tests {
             let (status, _, payload) = api_action(&mut state, body);
             assert_eq!(status, 400, "{body}: {payload}");
         }
-        let (status, _, payload) = api_action(&mut state, r#"{"action":"applyCaps","action":"applyCaps"}"#);
-        assert_eq!(status, 400);
-        assert!(payload.contains(r#"Duplicate key \"action\"."#), "{payload}");
-        assert_eq!(
-            update_config(&mut state, r#"{"enabled":true,"enabled":false}"#).unwrap_err(),
-            r#"Duplicate key "enabled"."#
-        );
         for body in [
             r#"{"bogus":true}"#,
             r#"{"enabled":"true"}"#,
@@ -1184,39 +1175,23 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn json_accessors_keep_whole_typed_values() {
-        let object = parse_json_object(r#"{"capMB":36,"enabled":true,"autoOptimize":false,"delay":1.5}"#).unwrap();
-        assert_eq!(json_u64(&object, "capMB"), Some(36));
-        assert_eq!(json_bool(&object, "enabled"), Some(true));
-        assert_eq!(json_bool(&object, "autoOptimize"), Some(false));
-        assert_eq!(json_f64(&object, "delay"), Some(1.5));
-        assert_eq!(json_f64(&object, "capMB"), Some(36.0));
-        for body in [
-            r#"{"capMB":36.5}"#,
-            r#"{"capMB":-36}"#,
-            r#"{"capMB":"36"}"#,
-            r#"{"enabled":"true"}"#,
-            r#"{"enabled":truex}"#,
-        ] {
-            let object = parse_json_object(body).unwrap_or_default();
-            assert_eq!(json_u64(&object, "capMB"), None, "{body}");
-            assert_eq!(json_bool(&object, "enabled"), None, "{body}");
+    fn typed_values_keep_their_whole_type() {
+        let object: serde_json::Value =
+            serde_json::from_str(r#"{"capMB":36,"enabled":true,"delay":1.5}"#).unwrap();
+        assert_eq!(object["capMB"].as_u64(), Some(36));
+        assert_eq!(object["enabled"].as_bool(), Some(true));
+        assert_eq!(object["delay"].as_f64(), Some(1.5));
+        for body in [r#"{"capMB":36.5}"#, r#"{"capMB":-36}"#, r#"{"capMB":"36"}"#] {
+            let object: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(object["capMB"].as_u64(), None, "{body}");
         }
-        assert!(parse_json_object(r#"{"enabled": tru x}"#).is_none());
-        assert!(parse_json_object("[1,2]").is_none());
-        assert!(parse_json_object("{} garbage").is_none());
-    }
-
-    #[test]
-    fn duplicate_keys_first_wins_for_settings_and_bodies_reject() {
-        let object = parse_json_object(r#"{"port":1111,"port":2222}"#).unwrap();
-        assert_eq!(json_u64(&object, "port"), Some(1111));
-        assert!(parse_flat_body(r#"{"action":"shutdown","action":"shutdown"}"#).is_none());
-        assert!(parse_flat_body(r#"{"action":{"nested":true}}"#).is_none());
-        assert!(parse_flat_body(r#"{"action":["shutdown"]}"#).is_none());
-        // Escapes decode now instead of rejecting the whole body.
-        let object = parse_flat_body(r#"{"role":"Render\u0065r"}"#).unwrap();
-        assert_eq!(json_string(&object, "role"), Some("Renderer"));
+        assert!(serde_json::from_str::<serde_json::Value>(r#"{"enabled": tru x}"#).is_err());
+        assert!(serde_json::from_str::<serde_json::Value>("{} garbage").is_err());
+        // Duplicate keys keep the last value; escapes decode.
+        let object: serde_json::Value =
+            serde_json::from_str(r#"{"port":1111,"port":2222,"role":"Render\u0065r"}"#).unwrap();
+        assert_eq!(object["port"].as_u64(), Some(2222));
+        assert_eq!(object["role"].as_str(), Some("Renderer"));
     }
 
     #[test]
@@ -1229,7 +1204,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"{{"token":"{token}","port":39001,"port":1,"enabled":"yes","hiddenDelaySeconds":1e2,"refreshIntervalMs":1.5,"manualRoleCaps":["Audio:36",7]}}"#
         )).unwrap();
         let loaded = load_settings(&path).expect("tolerant settings load");
-        assert_eq!(loaded.port, 39001, "first duplicate wins");
+        assert_eq!(loaded.port, 1, "last duplicate wins");
         assert!(loaded.enabled, "mistyped bool defaults");
         assert_eq!(loaded.hidden_delay_seconds, MAX_HIDDEN_DELAY_SECONDS, "exponent clamps");
         assert_eq!(loaded.refresh_interval_ms, DEFAULT_REFRESH_INTERVAL_MS);
@@ -1776,8 +1751,6 @@ accept_snapshot(&mut state, Vec::new(), now);
             assert_eq!(status, 400, "invalid tag {tag:?}");
         }
         for body in [
-            r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
-            r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
             r#"{"action":"trimRole","identity":"Renderer"}"#,
             r##"{"action":"trimRole","role":"Renderer","tag":"#7"}"##,
             r#"{"action":"setManualCap","role":"Renderer","capMB":40,"pid":2}"#,
@@ -1785,10 +1758,6 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"[{"action":"shutdown"}]"#,
             r#"{"action":"shutdown"}junk"#,
             r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
-            r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
-            r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
-            r##"{"action":"setManualCap","role":"Renderer","tag":"#8","\u0074ag":"#7","capMB":4}"##,
-            r#"{"action":"setManualCap","identity":"Renderer","identity":"Main","capMB":4}"#,
             r#"{"action":"setManualCap","role":"Renderer","identity":"Main","capMB":4}"#,
         ] {
             let (status, _, payload) = api_action(&mut state, body);
@@ -1865,7 +1834,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             let (stream, _) = listener.accept().expect("accept");
             handle_http_request(stream, shared);
         });
-        let body = r#"{"enabled":true,"enabled":false}"#;
+        let body = r#"{"enabled":{"nested":true}}"#;
         let mut client = std::net::TcpStream::connect(addr).expect("connect");
         write!(
             client,
@@ -1901,7 +1870,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             .map(|i| format!("\"Renderer:@#{i}:40\""))
             .collect::<Vec<_>>()
             .join(",");
-        let parsed = parse_manual_role_caps(&parse_json_object(&format!("{{\"manualRoleCaps\":[{many}]}}")).unwrap());
+        let parsed = parse_manual_role_caps(&serde_json::from_str(&format!("{{\"manualRoleCaps\":[{many}]}}")).unwrap());
         assert_eq!(parsed.len(), MAX_MANUAL_CAPS);
         let _ = fs::remove_dir_all(&base);
     }

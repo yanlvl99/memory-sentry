@@ -36,70 +36,6 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-/// A parsed JSON object keeping every key in order, duplicates included:
-/// settings read the first value, API bodies reject duplicates outright.
-pub(crate) type JsonObject = Vec<(String, serde_json::Value)>;
-
-struct FlatObject(JsonObject);
-
-impl<'de> serde::Deserialize<'de> for FlatObject {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct Visitor;
-        impl<'de> serde::de::Visitor<'de> for Visitor {
-            type Value = FlatObject;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A>(self, mut map: A) -> Result<FlatObject, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let mut fields = Vec::new();
-                while let Some((key, value)) = map.next_entry()? {
-                    fields.push((key, value));
-                }
-                Ok(FlatObject(fields))
-            }
-        }
-        deserializer.deserialize_map(Visitor)
-    }
-}
-
-pub(crate) fn parse_json_object(text: &str) -> Option<JsonObject> {
-    serde_json::from_str::<FlatObject>(text).ok().map(|o| o.0)
-}
-
-pub(crate) fn json_get<'a>(object: &'a JsonObject, key: &str) -> Option<&'a serde_json::Value> {
-    object.iter().find(|(name, _)| name == key).map(|(_, value)| value)
-}
-
-pub(crate) fn json_string<'a>(object: &'a JsonObject, key: &str) -> Option<&'a str> {
-    json_get(object, key)?.as_str()
-}
-
-pub(crate) fn json_u64(object: &JsonObject, key: &str) -> Option<u64> {
-    json_get(object, key)?.as_u64()
-}
-
-pub(crate) fn json_f64(object: &JsonObject, key: &str) -> Option<f64> {
-    json_get(object, key)?.as_f64().filter(|v| v.is_finite())
-}
-
-pub(crate) fn json_bool(object: &JsonObject, key: &str) -> Option<bool> {
-    json_get(object, key)?.as_bool()
-}
-
-fn json_string_array(object: &JsonObject, key: &str) -> Option<Vec<String>> {
-    json_get(object, key)?
-        .as_array()?
-        .iter()
-        .map(|value| value.as_str().map(str::to_owned))
-        .collect()
-}
-
 pub(crate) const MAX_MANUAL_CAPS: usize = 64;
 
 /// "Role:cap" is the role cap; "Role:@tag:cap" caps only that tag.
@@ -108,10 +44,16 @@ pub(crate) fn valid_tag(tag: &str) -> bool {
         && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn parse_manual_role_caps(object: &JsonObject) -> BTreeMap<(ProcessRole, Option<String>), u32> {
-    json_string_array(object, "manualRoleCaps")
-        .unwrap_or_default()
-        .into_iter()
+pub(crate) fn parse_manual_role_caps(object: &serde_json::Value) -> BTreeMap<(ProcessRole, Option<String>), u32> {
+    let Some(entries) = object["manualRoleCaps"].as_array() else {
+        return BTreeMap::new();
+    };
+    if entries.iter().any(|entry| !entry.is_string()) {
+        return BTreeMap::new();
+    }
+    entries
+        .iter()
+        .filter_map(|entry| entry.as_str())
         .filter_map(|entry| {
             let (head, raw) = entry.rsplit_once(':')?;
             let cap = raw.parse::<u32>().ok()?;
@@ -130,8 +72,8 @@ pub(crate) fn parse_manual_role_caps(object: &JsonObject) -> BTreeMap<(ProcessRo
 pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     let raw = fs::read_to_string(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let object = parse_json_object(&raw).unwrap_or_default();
-    let token = json_string(&object, "token").ok_or("settings.json has no secret")?.to_owned();
+    let object: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let token = object["token"].as_str().ok_or("settings.json has no secret")?.to_owned();
     if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("settings.json secret is invalid".to_string());
     }
@@ -158,20 +100,20 @@ pub(crate) fn settings_for_setup(
 fn parse_settings(raw: &str, token: String) -> Settings {
     // Tolerant per field: a missing or mistyped value falls back to its
     // default, numbers clamp, and an unparsable file reads as all defaults.
-    let object = parse_json_object(raw).unwrap_or_default();
-    let port = json_u64(&object, "port")
+    let object: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let port = object["port"].as_u64()
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
-    let enabled = json_bool(&object, "enabled").unwrap_or(true);
-    let hidden_delay_seconds = json_f64(&object, "hiddenDelaySeconds")
+    let enabled = object["enabled"].as_bool().unwrap_or(true);
+    let hidden_delay_seconds = object["hiddenDelaySeconds"].as_f64().filter(|v| v.is_finite())
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
         .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
-    let refresh_interval_ms = json_u64(&object, "refreshIntervalMs")
+    let refresh_interval_ms = object["refreshIntervalMs"].as_u64()
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
         .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
-    let optimize_when_background = json_bool(&object, "optimizeWhenBackground").unwrap_or(false);
-    let mut optimize_when_minimized = json_bool(&object, "optimizeWhenMinimized").unwrap_or(true);
-    let mut optimize_when_hidden = json_bool(&object, "optimizeWhenHidden").unwrap_or(true);
+    let optimize_when_background = object["optimizeWhenBackground"].as_bool().unwrap_or(false);
+    let mut optimize_when_minimized = object["optimizeWhenMinimized"].as_bool().unwrap_or(true);
+    let mut optimize_when_hidden = object["optimizeWhenHidden"].as_bool().unwrap_or(true);
     // At least one trigger stays selected, even in a hand-edited file.
     if !optimize_when_background && !optimize_when_minimized && !optimize_when_hidden {
         optimize_when_minimized = true;
