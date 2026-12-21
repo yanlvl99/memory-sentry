@@ -49,16 +49,21 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-fn expand_env_vars(value: &str) -> String {
-    let mut expanded = String::with_capacity(value.len());
-    let mut rest = value;
+fn registry_path_folders(hive: &RegKey, key: &str) -> Vec<PathBuf> {
+    let Ok(environment) = hive.open_subkey(key) else {
+        return Vec::new();
+    };
+    let Ok(path) = environment.get_value::<String, _>("Path") else {
+        return Vec::new();
+    };
+    let mut expanded = String::with_capacity(path.len());
+    let mut rest = path.as_str();
     while let Some(start) = rest.find('%') {
         let after = &rest[start + 1..];
         match after.find('%') {
             Some(end) if end > 0 => {
-                let name = &after[..end];
                 expanded.push_str(&rest[..start]);
-                if let Some(replacement) = std::env::var_os(name) {
+                if let Some(replacement) = std::env::var_os(&after[..end]) {
                     expanded.push_str(&replacement.to_string_lossy());
                 }
                 rest = &after[end + 1..];
@@ -67,17 +72,7 @@ fn expand_env_vars(value: &str) -> String {
         }
     }
     expanded.push_str(rest);
-    expanded
-}
-
-fn registry_path_folders(hive: &RegKey, key: &str) -> Vec<PathBuf> {
-    let Ok(environment) = hive.open_subkey(key) else {
-        return Vec::new();
-    };
-    let Ok(path) = environment.get_value::<String, _>("Path") else {
-        return Vec::new();
-    };
-    std::env::split_paths(&expand_env_vars(&path)).collect()
+    std::env::split_paths(&expanded).collect()
 }
 
 /// Checked locations feed the setup error message.
@@ -566,18 +561,6 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn find_node() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("PATH") {
-        for folder in std::env::split_paths(&path) {
-            let candidate = folder.join("node.exe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
 fn register_startup(exe: &Path) -> Result<(), String> {
     let value = format!("\"{}\" --launch", exe.display());
     let (run, _) = RegKey::predef(HKEY_CURRENT_USER)
@@ -641,7 +624,14 @@ fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> 
         return Err("An old Node-based install left saved limits, but the old helper.js file is missing. Release those limits before migrating; the recovery file was kept.".to_string());
     }
     stop_legacy_node_helper(legacy)?;
-    let node = find_node().ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so the old program can release them, then run setup again.")?;
+    let node = std::env::var("PATH")
+        .ok()
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|folder| folder.join("node.exe"))
+                .find(|candidate| candidate.is_file())
+        })
+        .ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so the old program can release them, then run setup again.")?;
     let result = Command::new(node)
         .arg(&helper)
         .arg("--restore-limits")
