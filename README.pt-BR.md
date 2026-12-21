@@ -54,7 +54,7 @@ Esses MSIs são o único jeito suportado de instalar. Eles não são assinados, 
 SmartScreen do Windows pode mostrar um aviso. Não desligue as ferramentas de segurança do
 Windows pra passar por esse aviso.
 
-Atualização e desinstalação: [guia de instalação](docs/INSTALLATION.md).
+Atualização e desinstalação: [guia de instalação](docs/INSTALLATION.pt-BR.md).
 
 ## Uso
 
@@ -69,7 +69,7 @@ Atualização e desinstalação: [guia de instalação](docs/INSTALLATION.md).
   situações de segundo plano que você escolheu — nunca com o Spotify na sua frente. Os limites
   automáticos nunca passam de 46 MB.
 
-Regras completas: [quando os limites se aplicam](docs/SERVER.md#when-limits-apply) (em inglês).
+Regras completas: [quando os limites valem](docs/SERVER.pt-BR.md#quando-os-limites-valem).
 
 ## Como funciona
 
@@ -97,7 +97,7 @@ Configurações. Nada baixa nem se instala sozinho.
 O painel e o programa de memória só conversam entre si no seu próprio PC (`127.0.0.1`),
 usando um segredo criado na instalação.
 
-Detalhes: [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.md) (em inglês).
+Detalhes: [PRIVACY.pt-BR.md](PRIVACY.pt-BR.md) e [SECURITY.pt-BR.md](SECURITY.pt-BR.md).
 
 Achou um bug ou teve uma ideia? Abra uma
 [issue no GitHub](https://github.com/yanlvl99/memory-sentry/issues). O painel copia os dados
@@ -106,11 +106,11 @@ das suas versões pra você conferir antes de enviar. Problema de segurança vai
 
 ## Documentação
 
-A documentação detalhada é em inglês.
+A documentação pra quem contribui é em inglês.
 
-Para usuários: [Instalação](docs/INSTALLATION.md) · [Quando os limites se aplicam](docs/SERVER.md) ·
-[Solução de problemas](docs/TROUBLESHOOTING.md) · [Privacidade](PRIVACY.md) ·
-[Segurança](SECURITY.md) · [Changelog](CHANGELOG.md)
+Para usuários: [Instalação](docs/INSTALLATION.pt-BR.md) · [Quando os limites valem](docs/SERVER.pt-BR.md) ·
+[Solução de problemas](docs/TROUBLESHOOTING.pt-BR.md) · [Privacidade](PRIVACY.pt-BR.md) ·
+[Segurança](SECURITY.pt-BR.md) · [Changelog](CHANGELOG.md) (em inglês)
 
 Para quem contribui: [Como contribuir](CONTRIBUTING.md) · [Desenvolvimento](docs/DEVELOPMENT.md) · [Frontend](docs/FRONTEND.md) ·
 [Benchmarking](docs/BENCHMARKING.md) · [Checklist de release](docs/RELEASE_CHECKLIST.md)

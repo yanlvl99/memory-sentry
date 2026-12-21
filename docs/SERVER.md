@@ -1,5 +1,7 @@
 # How Memory Sentry limits Spotify
 
+Português (Brasil): [SERVER.pt-BR.md](SERVER.pt-BR.md)
+
 A small per-user program does the Windows memory work; the dashboard inside Spotify is only the
 controls. For installation steps, see [INSTALLATION.md](INSTALLATION.md).
 

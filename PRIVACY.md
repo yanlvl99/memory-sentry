@@ -1,5 +1,7 @@
 # Privacy
 
+Português (Brasil): [PRIVACY.pt-BR.md](PRIVACY.pt-BR.md)
+
 Memory Sentry runs on your PC and sends no usage data anywhere: no analytics, no crash
 reporting, no remote logging.
 
