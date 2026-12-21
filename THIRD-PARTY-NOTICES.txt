@@ -8,6 +8,7 @@ dependencies) are not part of the shipped executable and are not listed.
 
 MIT OR Apache-2.0, used under the MIT license:
 
+  cfg-if 1.0.5
   itoa 1.0.19
   serde 1.0.230
   serde_core 1.0.230
@@ -30,6 +31,7 @@ Unlicense OR MIT, used under the MIT license:
 
 MIT:
 
+  winreg 0.56.0
   zmij 1.0.23
 
 Mozilla Public License 2.0 (same license as Memory Sentry, see LICENSE):
@@ -43,6 +45,8 @@ MIT license text
 
 Copyright (c) Microsoft Corporation (windows crates)
 Copyright (c) 2015 Andrew Gallant (memchr)
+Copyright (c) 2015 Igor Shaula (winreg)
+Copyright (c) 2014 Alex Crichton (cfg-if)
 The remaining MIT crates above are distributed without a separate
 copyright line in their license files; their authors are named in the
 crate metadata at https://crates.io.
