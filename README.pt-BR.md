@@ -108,6 +108,8 @@ das suas versões pra você conferir antes de enviar. Problema de segurança vai
 
 ## Code signing policy
 
+A assinatura de código ainda não está configurada, e os downloads atuais não são assinados. Depois que o projeto for aprovado:
+
 Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
 - Authors: [yanlvl99](https://github.com/yanlvl99)
@@ -115,7 +117,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 - Approvers: [yanlvl99](https://github.com/yanlvl99)
 - Privacy policy: [PRIVACY.pt-BR.md](PRIVACY.pt-BR.md) — o Memory Sentry não coleta dados de uso.
 
-Só builds de release feitos a partir do código-fonte deste repositório são enviados para
+Só builds de release feitos a partir do código-fonte deste repositório serão enviados para
 assinatura, e cada release é aprovada manualmente. Downloads publicados antes da assinatura
 estar configurada podem continuar sem assinatura.
 
