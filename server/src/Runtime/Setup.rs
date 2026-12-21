@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
 use winreg::RegKey;
 
 fn load_app_token(index_path: &Path) -> Option<String> {
@@ -588,8 +588,10 @@ fn register_startup(exe: &Path) -> Result<(), String> {
 }
 
 fn unregister_startup() -> Result<(), String> {
-    let run = match RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+    let run = match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        KEY_SET_VALUE,
+    )
     {
         Ok(run) => run,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1152,6 +1154,20 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(output.len() <= 64 * 1024 + 128, "{}", output.len());
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn startup_registration_round_trips() {
+        register_startup(Path::new(r"C:\Memory Sentry\memory-sentry-server.exe"))
+            .expect("register");
+        let run = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+            .expect("run key");
+        let value: String = run.get_value("Memory Sentry").expect("value");
+        assert_eq!(value, "\"C:\\Memory Sentry\\memory-sentry-server.exe\" --launch");
+        unregister_startup().expect("unregister");
+        assert!(run.get_value::<String, _>("Memory Sentry").is_err());
+        unregister_startup().expect("unregister again");
     }
 
     #[test]
