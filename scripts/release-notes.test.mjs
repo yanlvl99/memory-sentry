@@ -62,7 +62,7 @@ test("release body is the changelog with pull requests folded at the end", () =>
     /<details>\n<summary><b>Pull requests<\/b><\/summary>\n\n- \[#137\]\(https:\/\/github\.com\/yanlvl99\/memory-sentry\/pull\/137\) — Build the \\\[release\\\] &lt;body&gt; by @yanlvl99\n\n<\/details>\n$/,
   );
   assert.doesNotMatch(body, /Old change/);
-  assert.match(body, /## Code signing policy\n\nFree code signing provided by SignPath\.io, certificate by SignPath Foundation\./);
+  assert.match(body, /## Code signing policy\n\nCode signing is not set up yet, and current downloads are unsigned\. Once the project is approved:\n\nFree code signing provided by SignPath\.io, certificate by SignPath Foundation\./);
   assert.match(body, /- Approvers: \[yanlvl99\]\(https:\/\/github\.com\/yanlvl99\)/);
 });
 

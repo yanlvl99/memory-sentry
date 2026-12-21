@@ -107,6 +107,8 @@ version details for you, so you can check them before sending. Security problems
 
 ## Code signing policy
 
+Code signing is not set up yet, and current downloads are unsigned. Once the project is approved:
+
 Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
 - Authors: [yanlvl99](https://github.com/yanlvl99)
@@ -114,7 +116,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 - Approvers: [yanlvl99](https://github.com/yanlvl99)
 - Privacy policy: [PRIVACY.md](PRIVACY.md) — Memory Sentry collects no usage data.
 
-Only release builds made from this repository's source code are submitted for signing, and
+Only release builds made from this repository's source code will be submitted for signing, and
 each release is approved manually. Downloads published before signing is set up may still be
 unsigned.
 
