@@ -97,7 +97,7 @@ pub(crate) fn settings_for_setup(
     }
 }
 
-fn parse_settings(raw: &str, token: String) -> Settings {
+pub(crate) fn parse_settings(raw: &str, token: String) -> Settings {
     // Tolerant per field: a missing or mistyped value falls back to its
     // default, numbers clamp, and an unparsable file reads as all defaults.
     let object: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
