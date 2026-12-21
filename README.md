@@ -103,4 +103,5 @@ For contributors: [Contributing](CONTRIBUTING.md) · [Development](docs/DEVELOPM
 ## License
 
 [MPL-2.0](LICENSE). Releases published before this change remain under the license they shipped
-with.
+with. Third-party crate notices are in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), shipped in the installer's docs folder.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The installer now ships third-party license notices for the Rust crates in the executable, in the installed docs folder.
+
 ## 1.0.0-rc.13
 
 - ARM64 is a supported install like x64: download the MSI matching your PC; feedback from ARM64 hardware is welcome.
