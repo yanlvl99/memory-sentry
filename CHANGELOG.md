@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0-rc.13
+
 - ARM64 is a supported install like x64: download the MSI matching your PC; feedback from ARM64 hardware is welcome.
 - Automatic limits readjusted: Renderer 32 MB (was 43), GPU 16 MB (was 32), Utility 12 MB for every tag (was 16 for `network`, 8 for the rest).
 - Update check compares the build commit too, so a re-release under the same version shows as an update; Copy versions shows the short build commit when known.
