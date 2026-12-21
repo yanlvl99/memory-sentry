@@ -22,6 +22,7 @@ MIT OR Apache-2.0, used under the MIT license:
   windows-result 0.4.1
   windows-strings 0.5.1
   windows-threading 0.2.1
+  windows-sys 0.61.2
 
 Unlicense OR MIT, used under the MIT license:
 
