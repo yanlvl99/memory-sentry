@@ -421,6 +421,11 @@ mod tests {
         write_settings(&path, &settings).expect("write settings");
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains(&format!("\"schemaVersion\": {CURRENT_SCHEMA_VERSION}")));
+        // Field order stays the hand-written one, floats keep a decimal.
+        let keys = ["\"port\"", "\"token\"", "\"enabled\"", "\"hiddenDelaySeconds\"", "\"refreshIntervalMs\"", "\"optimizeWhenBackground\"", "\"optimizeWhenMinimized\"", "\"optimizeWhenHidden\"", "\"manualRoleCaps\"", "\"schemaVersion\"", "\"version\""];
+        let positions: Vec<usize> = keys.iter().map(|k| raw.find(k).unwrap()).collect();
+        assert!(positions.windows(2).all(|w| w[0] < w[1]), "{raw}");
+        assert!(raw.contains("\"hiddenDelaySeconds\": 2.0"), "{raw}");
         let loaded = load_settings(&path).expect("load settings");
         assert_eq!(loaded.token, "0".repeat(32));
         let _ = fs::remove_file(&path);

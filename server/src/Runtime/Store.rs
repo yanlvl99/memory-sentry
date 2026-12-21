@@ -193,26 +193,51 @@ fn parse_settings(raw: &str, token: String) -> Settings {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsFile<'a> {
+    port: u16,
+    token: &'a str,
+    enabled: bool,
+    hidden_delay_seconds: f64,
+    refresh_interval_ms: u64,
+    optimize_when_background: bool,
+    optimize_when_minimized: bool,
+    optimize_when_hidden: bool,
+    manual_role_caps: Vec<String>,
+    schema_version: u32,
+    version: &'a str,
+}
+
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let temp = path.with_extension("json.tmp");
-    let manual_role_caps = settings
-        .manual_role_caps
-        .iter()
-        .map(|((role, tag), value)| json_quote(&match tag {
-            Some(tag) => format!("{}:@{tag}:{value}", role.label()),
-            None => format!("{}:{value}", role.label()),
-        }))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let contents = format!(
-        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
-        settings.port, json_quote(&settings.token), settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, CURRENT_SCHEMA_VERSION, VERSION
-    );
+    let contents = serde_json::to_string_pretty(&SettingsFile {
+        port: settings.port,
+        token: &settings.token,
+        enabled: settings.enabled,
+        hidden_delay_seconds: settings.hidden_delay_seconds,
+        refresh_interval_ms: settings.refresh_interval_ms,
+        optimize_when_background: settings.optimize_when_background,
+        optimize_when_minimized: settings.optimize_when_minimized,
+        optimize_when_hidden: settings.optimize_when_hidden,
+        manual_role_caps: settings
+            .manual_role_caps
+            .iter()
+            .map(|((role, tag), value)| match tag {
+                Some(tag) => format!("{}:@{tag}:{value}", role.label()),
+                None => format!("{}:{value}", role.label()),
+            })
+            .collect(),
+        schema_version: CURRENT_SCHEMA_VERSION,
+        version: VERSION,
+    })
+    .map_err(|e| e.to_string())?;
     let mut file = File::create(&temp).map_err(|e| format!("Could not stage settings: {e}"))?;
     file.write_all(contents.as_bytes())
+        .and_then(|()| file.write_all(b"\n"))
         .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     replace_file(&temp, path)?;

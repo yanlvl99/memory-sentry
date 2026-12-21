@@ -165,21 +165,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
 }
 
 pub(crate) fn json_quote(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
+    serde_json::to_string(value).expect("serializing a string cannot fail")
 }
 
 pub(crate) fn json_num(value: f64) -> String {
@@ -1087,6 +1073,32 @@ mod tests {
             error_payload("bad_request", "Nope."),
             format!(
                 r#"{{"ok":false,"contractVersion":{API_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn public_config_keeps_field_order_and_plain_floats() {
+        let settings = Settings {
+            port: DEFAULT_PORT,
+            token: String::new(),
+            enabled: true,
+            hidden_delay_seconds: 2.0,
+            refresh_interval_ms: 1000,
+            optimize_when_background: false,
+            optimize_when_minimized: true,
+            optimize_when_hidden: true,
+            manual_role_caps: BTreeMap::new(),
+            #[cfg(feature = "debug-tools")]
+            automatic_caps: BTreeMap::new(),
+        };
+        #[cfg(feature = "debug-tools")]
+        assert!(public_config(&settings).ends_with(r#","debug":{"automaticCaps":[],"manualCaps":[]}}"#));
+        #[cfg(not(feature = "debug-tools"))]
+        assert_eq!(
+            public_config(&settings),
+            format!(
+                "{{\"enabled\":true,\"hiddenDelaySeconds\":2,\"refreshIntervalMs\":1000,\"optimizeWhenBackground\":false,\"optimizeWhenMinimized\":true,\"optimizeWhenHidden\":true,\"policy\":{{\"minMB\":{MIN_CAP_MB},\"maxMB\":{MAX_CAP_MB}}}}}"
             )
         );
     }
