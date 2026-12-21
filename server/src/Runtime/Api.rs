@@ -330,13 +330,23 @@ pub(crate) fn write_http_response(
 /// make the request scope ambiguous, so every action rejects them.
 pub(crate) fn parse_flat_body(body: &str) -> Option<JsonObject> {
     let object = parse_json_object(body)?;
+    is_flat(&object).then_some(object)
+}
+
+fn is_flat(object: &JsonObject) -> bool {
     let mut seen = std::collections::BTreeSet::new();
-    for (key, value) in &object {
-        if !seen.insert(key) || value.is_object() || value.is_array() {
-            return None;
-        }
-    }
-    Some(object)
+    object
+        .iter()
+        .all(|(key, value)| seen.insert(key) && !value.is_object() && !value.is_array())
+}
+
+#[cfg(feature = "debug-tools")]
+fn duplicate_key(object: &JsonObject) -> Option<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    object
+        .iter()
+        .find(|(key, _)| !seen.insert(key))
+        .map(|(key, _)| key.as_str())
 }
 
 #[cfg(feature = "debug-tools")]
@@ -362,6 +372,9 @@ fn validate_debug_action(action: &str, fields: &JsonObject) -> Result<(), String
         | "shutdown" => &["action"],
         _ => return Ok(()),
     };
+    if let Some(key) = duplicate_key(fields) {
+        return Err(format!("Duplicate key \"{key}\"."));
+    }
     debug_check_keys(fields, allowed)?;
     for (key, value) in fields {
         let valid = match key.as_str() {
@@ -378,6 +391,9 @@ fn validate_debug_action(action: &str, fields: &JsonObject) -> Result<(), String
 
 #[cfg(feature = "debug-tools")]
 fn validate_debug_config(state: &AppState, fields: &JsonObject) -> Result<(), String> {
+    if let Some(key) = duplicate_key(fields) {
+        return Err(format!("Duplicate key \"{key}\"."));
+    }
     debug_check_keys(
         fields,
         &[
@@ -613,9 +629,12 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, object: &JsonObje
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
-    let object = parse_flat_body(body).ok_or("Invalid request.")?;
+    let object = parse_json_object(body).ok_or("Invalid request.")?;
     #[cfg(feature = "debug-tools")]
     validate_debug_config(state, &object)?;
+    if !is_flat(&object) {
+        return Err("Invalid request.".to_string());
+    }
     let mut next = state.settings.clone();
     if let Some(value) = json_bool(&object, "enabled") {
         next.enabled = value;
@@ -676,13 +695,16 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
 }
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
-    let Some(object) = parse_flat_body(body) else {
+    let Some(object) = parse_json_object(body) else {
         return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     };
     let action = json_string(&object, "action").unwrap_or_default().to_owned();
     #[cfg(feature = "debug-tools")]
     if let Err(error) = validate_debug_action(&action, &object) {
         return (400, "Bad Request", error_payload("bad_request", &error));
+    }
+    if !is_flat(&object) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     }
     let foreign: &[&str] = match action.as_str() {
         "setManualCap" => &["pid", "creation", "identity"],

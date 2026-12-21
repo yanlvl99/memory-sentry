@@ -777,6 +777,13 @@ mod tests {
             let (status, _, payload) = api_action(&mut state, body);
             assert_eq!(status, 400, "{body}: {payload}");
         }
+        let (status, _, payload) = api_action(&mut state, r#"{"action":"applyCaps","action":"applyCaps"}"#);
+        assert_eq!(status, 400);
+        assert!(payload.contains(r#"Duplicate key \"action\"."#), "{payload}");
+        assert_eq!(
+            update_config(&mut state, r#"{"enabled":true,"enabled":false}"#).unwrap_err(),
+            r#"Duplicate key "enabled"."#
+        );
         for body in [
             r#"{"bogus":true}"#,
             r#"{"enabled":"true"}"#,
