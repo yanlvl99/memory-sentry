@@ -9,6 +9,9 @@ rust-version = "1.75"
 publish = false
 license = "MPL-2.0"
 
+[workspace.dependencies]
+memleash = { git = "https://github.com/yanlvl99/memleash", rev = "f7bec6a0801433daf7b0c605904c82e7e16a6d01" }
+
 # Module files use PascalCase names; silence the snake-case lint for them.
 [workspace.lints.rust]
 non_snake_case = "allow"
@@ -35,7 +38,7 @@ name = "memory-sentry-server"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-memleash = { git = "https://github.com/yanlvl99/memleash", rev = "f7bec6a0801433daf7b0c605904c82e7e16a6d01" }
+memleash.workspace = true
 
 [features]
 debug-tools = ["memory_sentry_core/debug-tools", "memory_sentry_windows/debug-tools"]

@@ -18,4 +18,4 @@ debug-tools = []
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
-memleash = { git = "https://github.com/yanlvl99/memleash", rev = "f7bec6a0801433daf7b0c605904c82e7e16a6d01" }
+memleash.workspace = true
