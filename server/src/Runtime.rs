@@ -1787,7 +1787,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
             r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
             r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
-            r##"{"action":"setManualCap","role":"Renderer","\u0074ag":"#7","capMB":4}"##,
+            r##"{"action":"setManualCap","role":"Renderer","tag":"#8","\u0074ag":"#7","capMB":4}"##,
             r#"{"action":"setManualCap","identity":"Renderer","identity":"Main","capMB":4}"#,
             r#"{"action":"setManualCap","role":"Renderer","identity":"Main","capMB":4}"#,
         ] {
