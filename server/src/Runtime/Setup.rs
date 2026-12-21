@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
+use winreg::RegKey;
 
 fn load_app_token(index_path: &Path) -> Option<String> {
     let source = fs::read_to_string(index_path).ok()?;
@@ -47,16 +49,21 @@ fn replace_token_declaration(source: &str, token: &str) -> Result<String, String
     Ok(updated)
 }
 
-fn expand_env_vars(value: &str) -> String {
-    let mut expanded = String::with_capacity(value.len());
-    let mut rest = value;
+fn registry_path_folders(hive: &RegKey, key: &str) -> Vec<PathBuf> {
+    let Ok(environment) = hive.open_subkey(key) else {
+        return Vec::new();
+    };
+    let Ok(path) = environment.get_value::<String, _>("Path") else {
+        return Vec::new();
+    };
+    let mut expanded = String::with_capacity(path.len());
+    let mut rest = path.as_str();
     while let Some(start) = rest.find('%') {
         let after = &rest[start + 1..];
         match after.find('%') {
             Some(end) if end > 0 => {
-                let name = &after[..end];
                 expanded.push_str(&rest[..start]);
-                if let Some(replacement) = std::env::var_os(name) {
+                if let Some(replacement) = std::env::var_os(&after[..end]) {
                     expanded.push_str(&replacement.to_string_lossy());
                 }
                 rest = &after[end + 1..];
@@ -65,37 +72,7 @@ fn expand_env_vars(value: &str) -> String {
         }
     }
     expanded.push_str(rest);
-    expanded
-}
-
-fn registry_path_folders(hive: &str, key: &str) -> Vec<PathBuf> {
-    let output = Command::new("reg")
-        .args(["query", &format!("{hive}\\{key}"), "/v", "Path"])
-        .output();
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut folders = Vec::new();
-    for line in text.lines() {
-        // `reg query` prints e.g. `    Path    REG_EXPAND_SZ    C:\...\bin;...`
-        let Some(pos) = line.find("REG_") else {
-            continue;
-        };
-        let value = line[pos..]
-            .splitn(2, char::is_whitespace)
-            .nth(1)
-            .unwrap_or("")
-            .trim();
-        if value.is_empty() {
-            continue;
-        }
-        folders.extend(std::env::split_paths(&expand_env_vars(value)));
-    }
-    folders
+    std::env::split_paths(&expanded).collect()
 }
 
 /// Checked locations feed the setup error message.
@@ -106,13 +83,13 @@ fn find_spicetify() -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut folders: Vec<PathBuf> = std::env::var("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
-    for folder in registry_path_folders("HKCU", "Environment") {
+    for folder in registry_path_folders(&RegKey::predef(HKEY_CURRENT_USER), "Environment") {
         if !folders.contains(&folder) {
             folders.push(folder);
         }
     }
     for folder in registry_path_folders(
-        "HKLM",
+        &RegKey::predef(HKEY_LOCAL_MACHINE),
         r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
     ) {
         if !folders.contains(&folder) {
@@ -584,67 +561,34 @@ pub fn configure_install(app_dir_arg: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn find_node() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("PATH") {
-        for folder in std::env::split_paths(&path) {
-            let candidate = folder.join("node.exe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
 fn register_startup(exe: &Path) -> Result<(), String> {
     let value = format!("\"{}\" --launch", exe.display());
-    let output = Command::new("reg.exe")
-        .args([
-            "add",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "/v",
-            "Memory Sentry",
-            "/t",
-            "REG_SZ",
-            "/d",
-            &value,
-            "/f",
-        ])
-        .stdin(Stdio::null())
-        .output()
+    let (run, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
         .map_err(|e| format!("Could not register current-user startup: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not register Memory Sentry startup: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
+    run.set_value("Memory Sentry", &value)
+        .map_err(|e| format!("Could not register Memory Sentry startup: {e}"))
 }
 
 fn unregister_startup() -> Result<(), String> {
-    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    let query = Command::new("reg.exe")
-        .args(["query", key, "/v", "Memory Sentry"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Could not inspect current-user startup registration: {e}"))?;
-    if !query.success() {
-        return Ok(());
+    let run = match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        KEY_SET_VALUE,
+    )
+    {
+        Ok(run) => run,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "Could not inspect current-user startup registration: {e}"
+            ))
+        }
+    };
+    match run.delete_value("Memory Sentry") {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Could not remove Memory Sentry from current-user startup. Uninstall stopped to avoid a broken startup entry.".to_string()),
     }
-    let removed = Command::new("reg.exe")
-        .args(["delete", key, "/v", "Memory Sentry", "/f"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Could not remove current-user startup registration: {e}"))?;
-    if !removed.success() {
-        return Err("Could not remove Memory Sentry from current-user startup. Uninstall stopped to avoid a broken startup entry.".to_string());
-    }
-    Ok(())
 }
 
 fn unregister_spicetify() -> Result<(), String> {
@@ -680,7 +624,14 @@ fn restore_legacy_node(legacy: &Path, cleanup_idle: bool) -> Result<(), String> 
         return Err("An old Node-based install left saved limits, but the old helper.js file is missing. Release those limits before migrating; the recovery file was kept.".to_string());
     }
     stop_legacy_node_helper(legacy)?;
-    let node = find_node().ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so the old program can release them, then run setup again.")?;
+    let node = std::env::var("PATH")
+        .ok()
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|folder| folder.join("node.exe"))
+                .find(|candidate| candidate.is_file())
+        })
+        .ok_or("An old Node-based install left saved limits. Install Node.js 22+ temporarily so the old program can release them, then run setup again.")?;
     let result = Command::new(node)
         .arg(&helper)
         .arg("--restore-limits")
@@ -1193,6 +1144,46 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(output.len() <= 64 * 1024 + 128, "{}", output.len());
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn startup_registration_round_trips() {
+        // The test runs against the real Run key; put back whatever was
+        // there so a local test run cannot drop an installed startup entry.
+        struct Restore(Option<winreg::RegValue<'static>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                if let Ok(run) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    KEY_SET_VALUE,
+                ) {
+                    match &self.0 {
+                        Some(value) => {
+                            let _ = run.set_raw_value("Memory Sentry", value);
+                        }
+                        None => {
+                            let _ = run.delete_value("Memory Sentry");
+                        }
+                    }
+                }
+            }
+        }
+        let _restore = Restore(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+                .and_then(|run| run.get_raw_value("Memory Sentry"))
+                .ok(),
+        );
+        register_startup(Path::new(r"C:\Memory Sentry\memory-sentry-server.exe"))
+            .expect("register");
+        let run = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+            .expect("run key");
+        let value: String = run.get_value("Memory Sentry").expect("value");
+        assert_eq!(value, "\"C:\\Memory Sentry\\memory-sentry-server.exe\" --launch");
+        unregister_startup().expect("unregister");
+        assert!(run.get_value::<String, _>("Memory Sentry").is_err());
+        unregister_startup().expect("unregister again");
     }
 
     #[test]
