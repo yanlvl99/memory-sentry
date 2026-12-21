@@ -776,7 +776,7 @@ fn wipe_token(settings_path: &Path) -> Result<(), String> {
     }
     // Already wiped (uninstall retry): keep the preferences.
     if let Ok(raw) = fs::read_to_string(settings_path) {
-        if parse_json_string(&raw, "token").as_deref() == Some("") {
+        if parse_json_object(&raw).is_some_and(|o| json_string(&o, "token") == Some("")) {
             return Ok(());
         }
     }
