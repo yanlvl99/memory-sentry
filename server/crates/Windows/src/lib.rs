@@ -7,82 +7,32 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-type Handle = *mut c_void;
-
-#[repr(C)]
-struct RtlOsVersionInfoExW {
-    size: u32,
-    major: u32,
-    minor: u32,
-    build: u32,
-    platform_id: u32,
-    service_pack: [u16; 128],
-    service_pack_major: u16,
-    service_pack_minor: u16,
-    suite_mask: u16,
-    product_type: u8,
-    reserved: u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct SystemInfo {
-    processor_architecture: u16,
-    reserved0: u16,
-    page_size: u32,
-    minimum_application_address: usize,
-    maximum_application_address: usize,
-    active_processor_mask: usize,
-    number_of_processors: u32,
-    processor_type: u32,
-    allocation_granularity: u32,
-    processor_level: u16,
-    processor_revision: u16,
-}
-
-// PROCESSOR_ARCHITECTURE_* values, not IMAGE_FILE_MACHINE_* constants.
-const PROCESSOR_ARCHITECTURE_AMD64: u16 = 9;
-const PROCESSOR_ARCHITECTURE_ARM64: u16 = 12;
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn CloseHandle(handle: Handle) -> i32;
-    fn GetLastError() -> u32;
-    fn SetLastError(error: u32);
-    fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> Handle;
-    fn ReleaseMutex(handle: Handle) -> i32;
-    fn GetStdHandle(which: i32) -> Handle;
-    fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
-    fn GetNativeSystemInfo(info: *mut SystemInfo);
-}
-
-#[link(name = "bcrypt")]
-extern "system" {
-    fn BCryptGenRandom(algorithm: Handle, buffer: *mut u8, length: u32, flags: u32) -> i32;
-}
-
-#[link(name = "ntdll")]
-extern "system" {
-    fn RtlGetVersion(info: *mut RtlOsVersionInfoExW) -> i32;
-}
-
-#[link(name = "version")]
-extern "system" {
-    fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
-    fn GetFileVersionInfoW(file: *const u16, handle: u32, size: u32, data: *mut c_void) -> i32;
-    fn VerQueryValueW(block: *const c_void, sub_block: *const u16, buffer: *mut *mut c_void, length: *mut u32) -> i32;
-}
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, SetHandleInformation, SetLastError, ERROR_ALREADY_EXISTS,
+    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Security::Cryptography::{
+    BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+};
+use windows_sys::Win32::System::SystemInformation::{
+    GetNativeSystemInfo, OSVERSIONINFOEXW, PROCESSOR_ARCHITECTURE_AMD64,
+    PROCESSOR_ARCHITECTURE_ARM64, SYSTEM_INFO,
+};
+use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
 
 /// Detached children must not inherit installer pipes.
 pub fn detach_stdio_from_children() {
-    const STD_INPUT_HANDLE: i32 = -10;
-    const STD_OUTPUT_HANDLE: i32 = -11;
-    const STD_ERROR_HANDLE: i32 = -12;
-    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
     unsafe {
         for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
             let handle = GetStdHandle(which);
-            if !handle.is_null() && handle as isize != -1 {
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
                 SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
             }
         }
@@ -92,7 +42,7 @@ pub fn detach_stdio_from_children() {
 pub fn random_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     let status = unsafe {
-        BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, 0x0000_0002)
+        BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
     };
     if status != 0 {
         return Err(format!("BCryptGenRandom failed with NTSTATUS 0x{:08X}", status as u32));
@@ -101,9 +51,9 @@ pub fn random_token() -> Result<String, String> {
 }
 
 pub fn native_arch() -> Result<String, String> {
-    let mut info = SystemInfo::default();
+    let mut info = SYSTEM_INFO::default();
     unsafe { GetNativeSystemInfo(&mut info) };
-    Ok(match info.processor_architecture {
+    Ok(match unsafe { info.Anonymous.Anonymous.wProcessorArchitecture } {
         PROCESSOR_ARCHITECTURE_AMD64 => "x64".to_string(),
         PROCESSOR_ARCHITECTURE_ARM64 => "arm64".to_string(),
         other => format!("unsupported (0x{other:04X})"),
@@ -111,40 +61,31 @@ pub fn native_arch() -> Result<String, String> {
 }
 
 pub fn detect_supported_client_os() -> Result<(&'static str, u32), String> {
-    let mut info = RtlOsVersionInfoExW {
-        size: std::mem::size_of::<RtlOsVersionInfoExW>() as u32,
-        major: 0,
-        minor: 0,
-        build: 0,
-        platform_id: 0,
-        service_pack: [0; 128],
-        service_pack_major: 0,
-        service_pack_minor: 0,
-        suite_mask: 0,
-        product_type: 0,
-        reserved: 0,
+    let mut info = OSVERSIONINFOEXW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOEXW>() as u32,
+        ..Default::default()
     };
-    let status = unsafe { RtlGetVersion(&mut info) };
+    let status = unsafe { RtlGetVersion((&mut info as *mut OSVERSIONINFOEXW).cast()) };
     if status != 0 {
         return Err(format!("RtlGetVersion returned NTSTATUS 0x{:08X}", status as u32));
     }
     // Only debug builds accept Windows Server; shipped builds reject it.
     // This is not Server support.
     #[cfg(not(feature = "debug-tools"))]
-    if info.product_type != 1 {
+    if info.wProductType != 1 {
         return Err("Windows Server editions are not supported".to_string());
     }
-    if info.major != 10 || info.minor != 0 || info.build < 10_240 {
+    if info.dwMajorVersion != 10 || info.dwMinorVersion != 0 || info.dwBuildNumber < 10_240 {
         return Err("unsupported Windows version".to_string());
     }
     #[cfg(feature = "debug-tools")]
-    if info.product_type != 1 {
-        return Ok(("Windows Server (debug build)", info.build));
+    if info.wProductType != 1 {
+        return Ok(("Windows Server (debug build)", info.dwBuildNumber));
     }
-    if info.build >= 22_000 {
-        Ok(("Windows 11", info.build))
+    if info.dwBuildNumber >= 22_000 {
+        Ok(("Windows 11", info.dwBuildNumber))
     } else {
-        Ok(("Windows 10", info.build))
+        Ok(("Windows 10", info.dwBuildNumber))
     }
 }
 
@@ -252,7 +193,7 @@ pub fn force_terminate_installed_process(installed_exe: &Path) -> Result<(), Str
 }
 
 pub struct SingleInstanceGuard {
-    handle: Handle,
+    handle: HANDLE,
 }
 
 impl Drop for SingleInstanceGuard {
@@ -272,7 +213,7 @@ pub fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
     if handle.is_null() {
         return Err(format!("Could not create single-instance mutex (Win32 error {}).", unsafe { GetLastError() }));
     }
-    if unsafe { GetLastError() } == 183 {
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe { CloseHandle(handle); }
         return Err("Memory Sentry is already running for this Windows session.".to_string());
     }
