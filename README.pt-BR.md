@@ -12,15 +12,19 @@
 
 </div>
 
-O Memory Sentry reduz quanta RAM o Spotify Desktop mantém em uso enquanto roda em segundo plano
-no Windows. Os controles ficam dentro do Spotify, pelo Spicetify; um programa pequeno e
-separado faz o trabalho de memória.
+Deixe o Spotify aberto em segundo plano e ele continua segurando um pedaço bom da RAM, mesmo
+quando você não está ouvindo nada. O Memory Sentry faz ele segurar menos enquanto fica em
+segundo plano no Windows, pra essa memória ficar livre pro que você está fazendo de verdade.
 
-O custo: o Spotify pode demorar um pouco mais para responder quando você traz ele de volta.
+Você controla tudo de dentro do próprio Spotify, pelo Spicetify (a ferramenta que permite
+customizar o Spotify). Um programa pequeno e separado faz o trabalho de memória.
+
+O custo é simples: quando você voltar pro Spotify, ele pode demorar um instante a mais pra
+responder.
 
 É um projeto independente da comunidade, não um produto oficial do Spotify nem do Spicetify.
-Ainda está em testes (release candidate, ainda não é a versão estável), mas a versão x64 já
-roda no dia a dia faz tempo. Retorno de quem usa é bem-vindo.
+Ainda está em testes — é um release candidate, ainda não é a versão estável —, mas a versão
+x64 já roda no dia a dia faz tempo. Se testar, contar como foi ajuda bastante.
 
 <div align="center">
 
@@ -35,8 +39,9 @@ roda no dia a dia faz tempo. Retorno de quem usa é bem-vindo.
 - Windows 10 ou 11 desktop, x64 ou ARM64.
 - Spotify Desktop e [Spicetify CLI](https://spicetify.app/) para o mesmo usuário do Windows.
 
-Num PC ARM64, retorno de hardware real é especialmente bem-vindo: uma
-[issue](https://github.com/yanlvl99/memory-sentry/issues) curta contando se funcionou ajuda.
+Se o seu PC é ARM64, a gente quer muito saber como foi: uma
+[issue](https://github.com/yanlvl99/memory-sentry/issues) curta contando se funcionou já ajuda
+bastante.
 
 ## Instalação
 
@@ -45,53 +50,58 @@ Num PC ARM64, retorno de hardware real é especialmente bem-vindo: uma
 2. Rode como o mesmo usuário que roda o Spotify e o Spicetify. **Não rode como Administrador.**
 3. Quando o Spotify recarregar, abra **Memory Sentry** na barra lateral dele.
 
-Esses MSIs são a única instalação suportada. Os instaladores não são assinados e podem disparar
-avisos do SmartScreen; não desative ferramentas de segurança do Windows para contornar um aviso.
+Esses MSIs são o único jeito suportado de instalar. Eles não são assinados, então o
+SmartScreen do Windows pode mostrar um aviso. Não desligue as ferramentas de segurança do
+Windows pra passar por esse aviso.
 
 Atualização e desinstalação: [guia de instalação](docs/INSTALLATION.md).
 
 ## Uso
 
-- **Ativado** limita a memória do Spotify em segundo plano. **Desativado** para de aplicar
-  novos limites e libera os já aplicados.
-- **Otimizar quando** escolhe quando a limitação começa: minimizado, na bandeja ou visível
-  fora de foco. Pelo menos um fica selecionado; instalação nova seleciona minimizado e
-  bandeja. Há um atraso curto antes de limitar.
-- Você pode definir limites próprios (4–256 MB) por tipo de processo ou por tag. Eles só valem
-  nos estados de segundo plano selecionados, nunca com o Spotify na sua frente. Limites
+- **Ativado** mantém a memória do Spotify baixa em segundo plano. **Desativado** para de
+  aplicar limites e solta os que já estavam valendo.
+- **Otimizar quando** é onde você escolhe quando isso começa: com o Spotify minimizado,
+  escondido na bandeja ou na tela, mas sem ser a janela que você está usando. Pelo menos uma
+  opção fica ligada; numa instalação nova, vem minimizado e bandeja. Tem um atrasinho antes de
+  começar a limitar.
+- Se os limites automáticos não servirem pra você, defina os seus (4–256 MB) pra cada tipo de
+  processo do Spotify, ou pra um processo específico pela tag dele. Seus limites só valem nas
+  situações de segundo plano que você escolheu — nunca com o Spotify na sua frente. Os limites
   automáticos nunca passam de 46 MB.
 
 Regras completas: [quando os limites se aplicam](docs/SERVER.md#when-limits-apply) (em inglês).
 
 ## Como funciona
 
-O Spotify roda vários processos (áudio, renderização, GPU, utilitários). O Memory Sentry
-acha esses processos, separa cada um por tipo e limita a memória que cada um mantém na RAM —
-o **working set** — através de
+O Spotify não é um programa só, são vários rodando lado a lado: um toca o áudio, outro desenha
+a janela, outro conversa com a GPU, e por aí vai. O Memory Sentry encontra cada um deles e
+limita quanta RAM cada um guarda pra si — o que o Windows chama de **working set** — usando
 [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex).
 
-Working set menor não é memória liberada de vez. A memória comprometida do Spotify não cai, e
-as páginas podem voltar quando ele retoma — é daí que vem o atraso curto.
+Isso não libera a memória do Spotify de vez. A memória que ele reservou continua reservada, e
+quando você volta, parte dela precisa ser trazida de volta pra RAM — é daí que vem aquele
+atrasinho que você pode notar.
 
-O Memory Sentry só mexe nos processos do Spotify e não promete economia fixa.
+O Memory Sentry só mexe nos processos do próprio Spotify, e quanto você economiza depende da
+sua máquina. Não tem um número fixo pra prometer.
 
 ## Privacidade e segurança
 
-Tudo roda no seu PC. Nenhum dado de uso, analytics, crash report ou log remoto é enviado para
-lugar nenhum.
+Tudo roda no seu PC. Nada sobre o seu uso é enviado pra lugar nenhum: sem dados de uso, sem
+analytics, sem relatório de erro, sem log.
 
-A única requisição externa automática é verificar nas releases do GitHub se há versão nova ao
-abrir o painel; o resultado é reaproveitado por 24 horas. Dá para desligar em Configurações,
-e nada baixa ou instala sozinho.
+O único pedido automático pra fora é a checagem de versão nova nas releases do GitHub quando
+você abre o painel, e a resposta é reaproveitada por 24 horas. Dá pra desligar isso em
+Configurações. Nada baixa nem se instala sozinho.
 
-O painel fala com o programa de memória só neste PC (`127.0.0.1`), com um segredo criado para a
-sua instalação.
+O painel e o programa de memória só conversam entre si no seu próprio PC (`127.0.0.1`),
+usando um segredo criado na instalação.
 
 Detalhes: [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.md) (em inglês).
 
-Sugestões e relatos de erro são bem-vindos nas
-[issues do GitHub](https://github.com/yanlvl99/memory-sentry/issues). O painel copia as versões
-e os detalhes para você revisar antes de enviar. Vulnerabilidades vão pelo
+Achou um bug ou teve uma ideia? Abra uma
+[issue no GitHub](https://github.com/yanlvl99/memory-sentry/issues). O painel copia os dados
+das suas versões pra você conferir antes de enviar. Problema de segurança vai pelo
 [relato privado](https://github.com/yanlvl99/memory-sentry/security/advisories/new).
 
 ## Documentação
@@ -107,6 +117,6 @@ Para quem contribui: [Como contribuir](CONTRIBUTING.md) · [Desenvolvimento](doc
 
 ## Licença
 
-[MPL-2.0](LICENSE). Releases publicadas antes dessa mudança continuam sob a licença com que
-foram distribuídas. Os avisos de crates de terceiros estão em
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), incluído na pasta docs do instalador.
+[MPL-2.0](LICENSE). Releases antigas continuam sob a licença com que foram distribuídas. Os
+avisos das crates de terceiros que ele usa estão em
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), que também vem na pasta docs do instalador.
