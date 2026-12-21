@@ -106,4 +106,5 @@ Para quem contribui: [Como contribuir](CONTRIBUTING.md) · [Desenvolvimento](doc
 ## Licença
 
 [MPL-2.0](LICENSE). Releases publicadas antes dessa mudança continuam sob a licença com que
-foram distribuídas.
+foram distribuídas. Os avisos de crates de terceiros estão em
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), incluído na pasta docs do instalador.

@@ -66,6 +66,7 @@ foreach ($appFile in @("index.js", "manifest.json", "style.css")) {
     Copy-Item -LiteralPath $source -Destination (Join-Path $Stage "app") -Force
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination $Stage -Force
+Copy-Item -LiteralPath (Join-Path $Root "THIRD-PARTY-NOTICES.txt") -Destination $Stage -Force
 foreach ($doc in @("INSTALLATION.md", "TROUBLESHOOTING.md", "SERVER.md")) {
     Copy-Item -LiteralPath (Join-Path $Root ("docs\" + $doc)) -Destination (Join-Path $Stage "docs") -Force
 }
