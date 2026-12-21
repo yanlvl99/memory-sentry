@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn manual_caps_per_role() {
         let caps = parse_manual_role_caps(
-            r#"{"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}"#,
+            &serde_json::json!({"manualRoleCaps":["Renderer:40","Renderer:@#7:80","Audio:512","Main:3","Unknown:40"]}),
         );
         assert_eq!(caps.len(), 2);
         assert_eq!(caps.get(&(ProcessRole::Renderer, None)), Some(&40));
@@ -421,6 +421,11 @@ mod tests {
         write_settings(&path, &settings).expect("write settings");
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains(&format!("\"schemaVersion\": {CURRENT_SCHEMA_VERSION}")));
+        // Field order stays the hand-written one, floats keep a decimal.
+        let keys = ["\"port\"", "\"token\"", "\"enabled\"", "\"hiddenDelaySeconds\"", "\"refreshIntervalMs\"", "\"optimizeWhenBackground\"", "\"optimizeWhenMinimized\"", "\"optimizeWhenHidden\"", "\"manualRoleCaps\"", "\"schemaVersion\"", "\"version\""];
+        let positions: Vec<usize> = keys.iter().map(|k| raw.find(k).unwrap()).collect();
+        assert!(positions.windows(2).all(|w| w[0] < w[1]), "{raw}");
+        assert!(raw.contains("\"hiddenDelaySeconds\": 2.0"), "{raw}");
         let loaded = load_settings(&path).expect("load settings");
         assert_eq!(loaded.token, "0".repeat(32));
         let _ = fs::remove_file(&path);
@@ -762,9 +767,7 @@ mod tests {
             r#"{"action":"setDebugWindow","state":1}"#,
             r#"{"action":"setManualCap","role":"Renderer","capMB":"40"}"#,
             r#"{"action":"setManualCap","role":"Renderer","tag":123,"capMB":40}"#,
-            r#"{"action":"applyCaps","action":"applyCaps"}"#,
             r#"{"action":"applyCaps",}"#,
-            r#"{"action":"setDebugWindow","state":"minimized","state":"tray"}"#,
             r#"{"action":"setDebugWindow","role":"Renderer","state":"minimized"}"#,
             r#"{"action":"clearManualCaps","role":"Renderer"}"#,
             r#"{"action":"applyCaps","state":"minimized"}"#,
@@ -1172,22 +1175,48 @@ accept_snapshot(&mut state, Vec::new(), now);
     }
 
     #[test]
-    fn capmb_parser_whole_positive() {
-        assert_eq!(parse_json_number(r#"{"capMB":36}"#, "capMB"), Some(36));
-        assert_eq!(parse_json_number(r#"{"capMB":36.5}"#, "capMB"), None);
+    fn typed_values_keep_their_whole_type() {
+        let object: serde_json::Value =
+            serde_json::from_str(r#"{"capMB":36,"enabled":true,"delay":1.5}"#).unwrap();
+        assert_eq!(object["capMB"].as_u64(), Some(36));
+        assert_eq!(object["enabled"].as_bool(), Some(true));
+        assert_eq!(object["delay"].as_f64(), Some(1.5));
+        for body in [r#"{"capMB":36.5}"#, r#"{"capMB":-36}"#, r#"{"capMB":"36"}"#] {
+            let object: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(object["capMB"].as_u64(), None, "{body}");
+        }
+        assert!(serde_json::from_str::<serde_json::Value>(r#"{"enabled": tru x}"#).is_err());
+        assert!(serde_json::from_str::<serde_json::Value>("{} garbage").is_err());
+        // Duplicate keys keep the last value; escapes decode.
+        let object: serde_json::Value =
+            serde_json::from_str(r#"{"port":1111,"port":2222,"role":"Render\u0065r"}"#).unwrap();
+        assert_eq!(object["port"].as_u64(), Some(2222));
+        assert_eq!(object["role"].as_str(), Some("Renderer"));
     }
 
     #[test]
-    fn bool_parser_requires_a_whole_literal() {
-        let ok = r#"{"enabled": true, "autoOptimize": false}"#;
-        assert_eq!(parse_json_bool(ok, "enabled"), Some(true));
-        assert_eq!(parse_json_bool(ok, "autoOptimize"), Some(false));
-        assert_eq!(parse_json_bool(r#"{"a":true,"b":false}"#, "a"), Some(true));
-        assert_eq!(parse_json_bool(r#"{"enabled": tru x}"#, "enabled"), None);
-        assert_eq!(parse_json_bool(r#"{"enabled": truex}"#, "enabled"), None);
-        assert_eq!(parse_json_bool(r#"{"enabled": falseish}"#, "enabled"), None);
-        assert_eq!(parse_json_bool(r#"{"enabled":"true"}"#, "enabled"), None);
-        assert_eq!(parse_json_bool(r#"{"a":true}"#, "enabled"), None);
+    fn settings_tolerate_mistyped_and_duplicate_fields() {
+        let base = std::env::temp_dir().join(format!("mss-tolerant-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("settings.json");
+        let token = "a".repeat(64);
+        fs::write(&path, format!(
+            r#"{{"token":"{token}","port":39001,"port":1,"enabled":"yes","hiddenDelaySeconds":1e2,"refreshIntervalMs":1.5,"manualRoleCaps":["Audio:36",7]}}"#
+        )).unwrap();
+        let loaded = load_settings(&path).expect("tolerant settings load");
+        assert_eq!(loaded.port, 1, "last duplicate wins");
+        assert!(loaded.enabled, "mistyped bool defaults");
+        assert_eq!(loaded.hidden_delay_seconds, MAX_HIDDEN_DELAY_SECONDS, "exponent clamps");
+        assert_eq!(loaded.refresh_interval_ms, DEFAULT_REFRESH_INTERVAL_MS);
+        assert!(loaded.manual_role_caps.is_empty(), "one bad entry drops the array");
+        // Garbage around a token no longer loads; setup keeps defaults
+        // with a fresh token instead of resurrecting fields.
+        fs::write(&path, format!("junk \"token\": \"{token}\" junk")).unwrap();
+        assert!(load_settings(&path).is_err());
+        let replaced = settings_for_setup(&path, || Ok("b".repeat(32))).expect("setup defaults");
+        assert_eq!(replaced.port, DEFAULT_PORT);
+        assert_eq!(replaced.token, "b".repeat(32));
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]
@@ -1722,8 +1751,6 @@ accept_snapshot(&mut state, Vec::new(), now);
             assert_eq!(status, 400, "invalid tag {tag:?}");
         }
         for body in [
-            r#"{"action":"trimRole","role":"Main","role":"Renderer"}"#,
-            r#"{"action":"trimProcess","pid":2,"pid":3,"creation":"100"}"#,
             r#"{"action":"trimRole","identity":"Renderer"}"#,
             r##"{"action":"trimRole","role":"Renderer","tag":"#7"}"##,
             r#"{"action":"setManualCap","role":"Renderer","capMB":40,"pid":2}"#,
@@ -1731,10 +1758,6 @@ accept_snapshot(&mut state, Vec::new(), now);
             r#"[{"action":"shutdown"}]"#,
             r#"{"action":"shutdown"}junk"#,
             r##"{"action":"setManualCap","role":"Renderer","ta\g":"#7","capMB":4}"##,
-            r##"{"action":"setManualCap","role":"Renderer","capMB":4,"tag":"#7","tag":"#8"}"##,
-            r#"{"action":"setManualCap","role":"Renderer","role":"Main","capMB":4}"#,
-            r##"{"action":"setManualCap","role":"Renderer","\u0074ag":"#7","capMB":4}"##,
-            r#"{"action":"setManualCap","identity":"Renderer","identity":"Main","capMB":4}"#,
             r#"{"action":"setManualCap","role":"Renderer","identity":"Main","capMB":4}"#,
         ] {
             let (status, _, payload) = api_action(&mut state, body);
@@ -1811,7 +1834,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             let (stream, _) = listener.accept().expect("accept");
             handle_http_request(stream, shared);
         });
-        let body = r#"{"enabled":true,"enabled":false}"#;
+        let body = r#"{"enabled":{"nested":true}}"#;
         let mut client = std::net::TcpStream::connect(addr).expect("connect");
         write!(
             client,
@@ -1847,7 +1870,7 @@ accept_snapshot(&mut state, Vec::new(), now);
             .map(|i| format!("\"Renderer:@#{i}:40\""))
             .collect::<Vec<_>>()
             .join(",");
-        let parsed = parse_manual_role_caps(&format!("{{\"manualRoleCaps\":[{many}]}}"));
+        let parsed = parse_manual_role_caps(&serde_json::from_str(&format!("{{\"manualRoleCaps\":[{many}]}}")).unwrap());
         assert_eq!(parsed.len(), MAX_MANUAL_CAPS);
         let _ = fs::remove_dir_all(&base);
     }

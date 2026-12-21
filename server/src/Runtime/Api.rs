@@ -13,8 +13,8 @@ pub(crate) fn error_payload(code: &str, message: &str) -> String {
     format!(
         "{{\"ok\":false,\"contractVersion\":{},\"error\":{},\"errorCode\":{}}}",
         API_VERSION,
-        json_quote(message),
-        json_quote(code)
+        serde_json::to_string(message).unwrap(),
+        serde_json::to_string(code).unwrap()
     )
 }
 
@@ -22,10 +22,10 @@ pub(crate) fn public_config(settings: &Settings) -> String {
     #[cfg(feature = "debug-tools")]
     let debug = {
         let floors: Vec<String> = settings.automatic_caps.iter().map(|(role, cap)| {
-            format!("{{\"role\":{},\"capMB\":{}}}", json_quote(role.label()), cap)
+            format!("{{\"role\":{},\"capMB\":{}}}", serde_json::to_string(role.label()).unwrap(), cap)
         }).collect();
         let manual: Vec<String> = settings.manual_role_caps.iter().map(|((role, tag), cap)| {
-            format!("{{\"role\":{},\"tag\":{},\"capMB\":{}}}", json_quote(role.label()), json_opt_str(tag.as_deref()), cap)
+            format!("{{\"role\":{},\"tag\":{},\"capMB\":{}}}", serde_json::to_string(role.label()).unwrap(), json_opt_str(tag.as_deref()), cap)
         }).collect();
         format!(",\"debug\":{{\"automaticCaps\":[{}],\"manualCaps\":[{}]}}", floors.join(","), manual.join(","))
     };
@@ -63,7 +63,7 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let _ = write!(
             targets_buf,
             "{{\"pid\":{},\"creation\":{},\"role\":{},\"subLabel\":{},\"workingSetMB\":{},\"privateWorkingSetMB\":{},\"cpuPercent\":{},\"pageFaultsPerSec\":{},\"capped\":{},\"manual\":{},\"limitMB\":{},\"roleManualCapMB\":{},\"tagManualCapMB\":{},\"defaultCapMB\":{}}}",
-            p.info.id.pid, json_quote(&p.info.id.creation_time.to_string()), json_quote(role.label()),
+            p.info.id.pid, serde_json::to_string(&p.info.id.creation_time.to_string()).unwrap(), serde_json::to_string(role.label()).unwrap(),
             json_opt_str(p.sub_label.as_deref()),
             json_opt_num(p.metrics.map(|m| m.working_set_mb)),
             json_opt_num(p.metrics.and_then(|m| m.private_working_set_mb)),
@@ -86,9 +86,9 @@ pub(crate) fn status_payload(state: &AppState) -> String {
         let _ = write!(
             events_buf,
             "{{\"time\":{},\"level\":{},\"message\":{}}}",
-            json_quote(&e.time),
-            json_quote(&e.level),
-            json_quote(&e.message)
+            serde_json::to_string(&e.time).unwrap(),
+            serde_json::to_string(&e.level).unwrap(),
+            serde_json::to_string(&e.message).unwrap()
         );
     }
 
@@ -117,7 +117,7 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     };
     let memory = format!(
         "{{\"privateWorkingSet\":{},\"systemTotalMB\":{},\"systemAvailableMB\":{},\"pressureLevel\":{},\"targets\":[{}]}}",
-        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), json_quote(&pressure_str), targets_buf
+        private_working_set_available, json_num(sys_total_mb as f64), json_num(sys_avail_mb as f64), serde_json::to_string(&pressure_str).unwrap(), targets_buf
     );
     #[cfg(feature = "debug-tools")]
     let debug_state = format!(
@@ -145,41 +145,23 @@ let (sys_total_mb, sys_avail_mb) = (system.total_mb, system.available_mb);
     format!(
         "{{\"ok\":true,\"contractVersion\":{},\"helper\":{{\"version\":{},\"commit\":{},\"startedAt\":{},\"architecture\":{},\"windowsVersion\":{}}},\"spotify\":{{\"version\":{},\"windowState\":{},\"hiddenSeconds\":{},\"clientForeground\":{},\"clientStateAgeSeconds\":{}}},\"config\":{},\"memory\":{},\"telemetry\":{},\"lastError\":{},\"recentEvents\":[{}]{}}}",
         API_VERSION,
-        json_quote(VERSION),
-        json_quote(COMMIT),
-        json_quote(&state.started_at),
-        json_quote(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())),
-        json_quote(&windows::detect_supported_client_os().map(|(name, build)| format!("{name} (build {build})")).unwrap_or_else(|_| "unknown".to_string())),
+        serde_json::to_string(VERSION).unwrap(),
+        serde_json::to_string(COMMIT).unwrap(),
+        serde_json::to_string(&state.started_at).unwrap(),
+        serde_json::to_string(&windows::native_arch().unwrap_or_else(|_| "unknown".to_string())).unwrap(),
+        serde_json::to_string(&windows::detect_supported_client_os().map(|(name, build)| format!("{name} (build {build})")).unwrap_or_else(|_| "unknown".to_string())).unwrap(),
         json_opt_str(windows::spotify_version(&state.processes).as_deref()),
-        json_quote(window_state_label(state)),
+        serde_json::to_string(window_state_label(state)).unwrap(),
         hidden_seconds,
         state.client_foreground,
         json_opt_num(client_state_age_seconds.map(|v| v as f64)),
         public_config(&state.settings),
         memory,
         measurements,
-        json_quote(&state.last_error),
+        serde_json::to_string(&state.last_error).unwrap(),
         events_buf,
         debug_state
     )
-}
-
-pub(crate) fn json_quote(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
 }
 
 pub(crate) fn json_num(value: f64) -> String {
@@ -196,7 +178,7 @@ pub(crate) fn json_opt_num(value: Option<f64>) -> String {
         .unwrap_or_else(|| "null".to_string())
 }
 pub(crate) fn json_opt_str(value: Option<&str>) -> String {
-    value.map(json_quote).unwrap_or_else(|| "null".to_string())
+    value.map(|v| serde_json::to_string(v).unwrap()).unwrap_or_else(|| "null".to_string())
 }
 pub(crate) fn json_opt_u32(value: Option<u32>) -> String {
     value.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
@@ -340,96 +322,9 @@ pub(crate) fn write_http_response(
     let _ = stream.flush();
 }
 
-/// Substring parsing reads the first key; duplicates and escapes would make
-/// scope ambiguous, so every action rejects them.
-fn ambiguous_body(body: &str) -> bool {
-    let flat = body.trim();
-    !flat.starts_with('{')
-        || !flat.ends_with('}')
-        || flat.matches('{').count() != 1
-        || flat.matches('}').count() != 1
-        || body.contains('\\')
-        || ["action", "role", "tag", "capMB", "pid", "creation", "enabled", "optimizeWhenBackground", "optimizeWhenMinimized", "optimizeWhenHidden", "hiddenDelaySeconds", "refreshIntervalMs", "focused", "visible"]
-            .iter()
-            .any(|key| body.matches(&format!("\"{key}\"")).count() > 1)
-}
-
-/// Debug builds reject what shipped builds tolerate: unknown keys, wrong
-/// types and out-of-range values are errors, not ignored or clamped.
-/// Flat bodies only (see `ambiguous_body`).
 #[cfg(feature = "debug-tools")]
-fn debug_fields(body: &str) -> Result<Vec<(String, String)>, String> {
-    let bytes = body.as_bytes();
-    let mut at = 0;
-    let skip_ws = |at: &mut usize| {
-        while bytes.get(*at).is_some_and(u8::is_ascii_whitespace) {
-            *at += 1;
-        }
-    };
-    skip_ws(&mut at);
-    if bytes.get(at) != Some(&b'{') {
-        return Err("Invalid request.".to_string());
-    }
-    at += 1;
-    let mut fields = Vec::new();
-    loop {
-        skip_ws(&mut at);
-        if fields.is_empty() && bytes.get(at) == Some(&b'}') {
-            at += 1;
-            break;
-        }
-        if bytes.get(at) != Some(&b'"') {
-            return Err("Invalid request.".to_string());
-        }
-        let key_start = at + 1;
-        let key_end = body[key_start..]
-            .find('"')
-            .map(|offset| key_start + offset)
-            .ok_or("Invalid request.")?;
-        let key = body[key_start..key_end].to_string();
-        at = key_end + 1;
-        skip_ws(&mut at);
-        if bytes.get(at) != Some(&b':') {
-            return Err("Invalid request.".to_string());
-        }
-        at += 1;
-        skip_ws(&mut at);
-        let value_start = at;
-        if bytes.get(at) == Some(&b'"') {
-            at = body[at + 1..]
-                .find('"')
-                .map(|offset| at + offset + 2)
-                .ok_or("Invalid request.")?;
-        } else {
-            while bytes.get(at).is_some_and(|b| !matches!(b, b',' | b'}')) {
-                at += 1;
-            }
-        }
-        let value = body[value_start..at].trim().to_string();
-        if fields.iter().any(|(seen, _)| *seen == key) {
-            return Err(format!("Duplicate key \"{key}\"."));
-        }
-        fields.push((key, value));
-        skip_ws(&mut at);
-        match bytes.get(at) {
-            Some(b',') => at += 1,
-            Some(b'}') => {
-                at += 1;
-                break;
-            }
-            _ => return Err("Invalid request.".to_string()),
-        }
-    }
-    skip_ws(&mut at);
-    if at != bytes.len() {
-        return Err("Invalid request.".to_string());
-    }
-    Ok(fields)
-}
-
-#[cfg(feature = "debug-tools")]
-fn debug_check_keys(fields: &[(String, String)], allowed: &[&str]) -> Result<(), String> {
-    for (key, _) in fields {
+fn debug_check_keys(fields: &serde_json::Map<String, serde_json::Value>, allowed: &[&str]) -> Result<(), String> {
+    for key in fields.keys() {
         if !allowed.contains(&key.as_str()) {
             return Err(format!("Unknown key \"{key}\"."));
         }
@@ -438,7 +333,7 @@ fn debug_check_keys(fields: &[(String, String)], allowed: &[&str]) -> Result<(),
 }
 
 #[cfg(feature = "debug-tools")]
-fn validate_debug_action(action: &str, body: &str) -> Result<(), String> {
+fn validate_debug_action(action: &str, fields: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let allowed: &[&str] = match action {
         "setManualCap" => &["action", "role", "tag", "capMB"],
         "clearManualCap" => &["action", "role", "tag"],
@@ -450,15 +345,12 @@ fn validate_debug_action(action: &str, body: &str) -> Result<(), String> {
         | "shutdown" => &["action"],
         _ => return Ok(()),
     };
-    let fields = debug_fields(body)?;
-    debug_check_keys(&fields, allowed)?;
-    for (key, value) in &fields {
+    debug_check_keys(fields, allowed)?;
+    for (key, value) in fields {
         let valid = match key.as_str() {
-            "tag" => value == "null" || value.starts_with('"'),
-            "capMB" | "pid" => {
-                !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
-            }
-            _ => value.starts_with('"'),
+            "tag" => value.is_null() || value.is_string(),
+            "capMB" | "pid" => value.as_u64().is_some(),
+            _ => value.is_string(),
         };
         if !valid {
             return Err(format!("\"{key}\" has the wrong type."));
@@ -468,10 +360,9 @@ fn validate_debug_action(action: &str, body: &str) -> Result<(), String> {
 }
 
 #[cfg(feature = "debug-tools")]
-fn validate_debug_config(state: &AppState, body: &str) -> Result<(), String> {
-    let fields = debug_fields(body)?;
+fn validate_debug_config(state: &AppState, fields: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     debug_check_keys(
-        &fields,
+        fields,
         &[
             "enabled",
             "optimizeWhenBackground",
@@ -486,15 +377,13 @@ fn validate_debug_config(state: &AppState, body: &str) -> Result<(), String> {
         state.settings.optimize_when_minimized,
         state.settings.optimize_when_hidden,
     );
-    for (key, value) in &fields {
+    for (key, value) in fields {
         match key.as_str() {
             "enabled" | "optimizeWhenBackground" | "optimizeWhenMinimized"
             | "optimizeWhenHidden" => {
-                let parsed = match value.as_str() {
-                    "true" => true,
-                    "false" => false,
-                    _ => return Err(format!("\"{key}\" must be true or false.")),
-                };
+                let parsed = value
+                    .as_bool()
+                    .ok_or_else(|| format!("\"{key}\" must be true or false."))?;
                 match key.as_str() {
                     "optimizeWhenBackground" => triggers.0 = parsed,
                     "optimizeWhenMinimized" => triggers.1 = parsed,
@@ -502,42 +391,23 @@ fn validate_debug_config(state: &AppState, body: &str) -> Result<(), String> {
                     _ => {}
                 }
             }
-            "hiddenDelaySeconds" => {
-                let plain = value
-                    .split_once('.')
-                    .map_or(value.as_str(), |(whole, _)| whole);
-                let valid = !plain.is_empty()
-                    && value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                    && value.matches('.').count() <= 1
-                    && !value.ends_with('.');
-                let parsed = valid.then(|| value.parse::<f64>().ok()).flatten();
-                match parsed {
-                    Some(delay)
-                        if (MIN_HIDDEN_DELAY_SECONDS..=MAX_HIDDEN_DELAY_SECONDS)
-                            .contains(&delay) => {}
-                    _ => {
-                        return Err(format!(
-                            "hiddenDelaySeconds must be between {MIN_HIDDEN_DELAY_SECONDS} and {MAX_HIDDEN_DELAY_SECONDS}."
-                        ))
-                    }
+            "hiddenDelaySeconds" => match value.as_f64() {
+                Some(delay)
+                    if (MIN_HIDDEN_DELAY_SECONDS..=MAX_HIDDEN_DELAY_SECONDS).contains(&delay) => {}
+                _ => {
+                    return Err(format!(
+                        "hiddenDelaySeconds must be between {MIN_HIDDEN_DELAY_SECONDS} and {MAX_HIDDEN_DELAY_SECONDS}."
+                    ))
                 }
-            }
-            "refreshIntervalMs" => {
-                let parsed = (!value.is_empty()
-                    && value.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| value.parse::<u64>().ok())
-                .flatten();
-                match parsed {
-                    Some(ms)
-                        if (MIN_REFRESH_INTERVAL_MS..=MAX_REFRESH_INTERVAL_MS)
-                            .contains(&ms) => {}
-                    _ => {
-                        return Err(format!(
-                            "refreshIntervalMs must be between {MIN_REFRESH_INTERVAL_MS} and {MAX_REFRESH_INTERVAL_MS}."
-                        ))
-                    }
+            },
+            "refreshIntervalMs" => match value.as_u64() {
+                Some(ms) if (MIN_REFRESH_INTERVAL_MS..=MAX_REFRESH_INTERVAL_MS).contains(&ms) => {}
+                _ => {
+                    return Err(format!(
+                        "refreshIntervalMs must be between {MIN_REFRESH_INTERVAL_MS} and {MAX_REFRESH_INTERVAL_MS}."
+                    ))
                 }
-            }
+            },
             _ => unreachable!("keys checked above"),
         }
     }
@@ -549,7 +419,7 @@ fn validate_debug_config(state: &AppState, body: &str) -> Result<(), String> {
 
 fn manual_cap_key(
     state: &AppState,
-    body: &str,
+    object: &serde_json::Value,
     action: &str,
 ) -> Result<(ProcessRole, Option<String>), String> {
     if !state.settings.enabled {
@@ -557,33 +427,27 @@ fn manual_cap_key(
             "Enable Memory Sentry before {action} a manual limit."
         ));
     }
-    let role = parse_json_string(body, "role")
-        .and_then(|value| ProcessRole::from_label(&value))
+    let role = object["role"].as_str()
+        .and_then(ProcessRole::from_label)
         .ok_or_else(|| "A valid process role is required.".to_string())?;
-    let tag = parse_json_string(body, "tag");
-    if tag.is_none() && body.contains("\"tag\"") {
-        // "tag":null means the role cap, same as omitting the tag.
-        let null_tag = json_value_tail(body, "tag").is_some_and(|tail| {
-            tail == "null"
-                || tail.strip_prefix("null").is_some_and(|rest| {
-                    rest.starts_with([',', '}', ' ', '\t', '\r', '\n'])
-                })
-        });
-        if !null_tag {
-            return Err("A valid process tag is required.".to_string());
-        }
-    }
-    if let Some(tag) = &tag {
-        if !valid_tag(tag) {
-            return Err("A valid process tag is required.".to_string());
-        }
-    }
+    // "tag":null means the role cap, same as omitting the tag.
+    let tag = match object.get("tag") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|tag| valid_tag(tag))
+                .ok_or_else(|| "A valid process tag is required.".to_string())?
+                .to_owned(),
+        ),
+    };
     Ok((role, tag))
 }
 
 pub(crate) fn set_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let key = manual_cap_key(state, body, "setting")?;
-    let cap_mb = parse_json_number(body, "capMB")
+    let object: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let key = manual_cap_key(state, &object, "setting")?;
+    let cap_mb = object["capMB"].as_u64()
         .and_then(|value| u32::try_from(value).ok())
         .ok_or("A whole-number limit is required.")?;
     if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
@@ -630,7 +494,8 @@ fn save_manual_cap(
 }
 
 pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), String> {
-    let key = manual_cap_key(state, body, "clearing")?;
+    let object: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let key = manual_cap_key(state, &object, "clearing")?;
     let previous = state.settings.manual_role_caps.remove(&key);
     if previous.is_none() {
         // Debug builds still run the pass, so a failure surfaces first;
@@ -655,18 +520,11 @@ pub(crate) fn clear_manual_cap(state: &mut AppState, body: &str) -> Result<(), S
 }
 
 #[cfg(feature = "debug-tools")]
-fn debug_role(body: &str) -> Result<ProcessRole, String> {
-    parse_json_string(body, "role")
-        .and_then(|value| ProcessRole::from_label(&value))
-        .ok_or_else(|| "A valid process role is required.".to_string())
-}
-
-#[cfg(feature = "debug-tools")]
-pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Option<Result<(), String>> {
+pub(crate) fn debug_action(state: &mut AppState, action: &str, object: &serde_json::Value) -> Option<Result<(), String>> {
     let result = match action {
         "setAutomaticFloor" => (|| {
-            let key = debug_role(body)?;
-            let cap_mb = parse_json_number(body, "capMB")
+            let key = object["role"].as_str().and_then(ProcessRole::from_label).ok_or_else(|| "A valid process role is required.".to_string())?;
+            let cap_mb = object["capMB"].as_u64()
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or("A whole-number limit is required.")?;
             if !(MIN_CAP_MB..=MAX_CAP_MB).contains(&cap_mb) {
@@ -715,7 +573,7 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
             }
         }
         "setDebugWindow" => (|| {
-            state.debug_window = match parse_json_string(body, "state").as_deref() {
+            state.debug_window = match object["state"].as_str() {
                 Some("foreground") => Some(episode::WindowState::Foreground),
                 Some("background-visible") => Some(episode::WindowState::VisibleBackground),
                 Some("minimized") => Some(episode::WindowState::Minimized),
@@ -731,29 +589,36 @@ pub(crate) fn debug_action(state: &mut AppState, action: &str, body: &str) -> Op
 }
 
 pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), String> {
+    let object: serde_json::Value = serde_json::from_str(body).map_err(|_| "Invalid request.")?;
+    let Some(object) = object.as_object() else {
+        return Err("Invalid request.".to_string());
+    };
     #[cfg(feature = "debug-tools")]
-    validate_debug_config(state, body)?;
+    validate_debug_config(state, object)?;
+    if object.values().any(|v| v.is_object() || v.is_array()) {
+        return Err("Invalid request.".to_string());
+    }
     let mut next = state.settings.clone();
-    if let Some(value) = parse_json_bool(body, "enabled") {
+    if let Some(value) = object.get("enabled").and_then(|v| v.as_bool()) {
         next.enabled = value;
     }
-    if let Some(value) = parse_json_bool(body, "optimizeWhenBackground") {
+    if let Some(value) = object.get("optimizeWhenBackground").and_then(|v| v.as_bool()) {
         next.optimize_when_background = value;
     }
-    if let Some(value) = parse_json_bool(body, "optimizeWhenMinimized") {
+    if let Some(value) = object.get("optimizeWhenMinimized").and_then(|v| v.as_bool()) {
         next.optimize_when_minimized = value;
     }
-    if let Some(value) = parse_json_bool(body, "optimizeWhenHidden") {
+    if let Some(value) = object.get("optimizeWhenHidden").and_then(|v| v.as_bool()) {
         next.optimize_when_hidden = value;
     }
     if !next.optimize_when_background && !next.optimize_when_minimized && !next.optimize_when_hidden {
         next.optimize_when_minimized = true;
         next.optimize_when_hidden = true;
     }
-    next.hidden_delay_seconds = parse_json_number_f64(body, "hiddenDelaySeconds")
+    next.hidden_delay_seconds = object.get("hiddenDelaySeconds").and_then(|v| v.as_f64()).filter(|v| v.is_finite())
         .unwrap_or(next.hidden_delay_seconds)
         .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
-    next.refresh_interval_ms = parse_json_number(body, "refreshIntervalMs")
+    next.refresh_interval_ms = object.get("refreshIntervalMs").and_then(|v| v.as_u64())
         .unwrap_or(next.refresh_interval_ms)
         .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
 
@@ -793,13 +658,19 @@ pub(crate) fn update_config(state: &mut AppState, body: &str) -> Result<(), Stri
 }
 
 pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str, String) {
-    if ambiguous_body(body) {
+    let Ok(object) = serde_json::from_str::<serde_json::Value>(body) else {
         return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
-    }
-    let action = parse_json_string(body, "action").unwrap_or_default();
+    };
+    let Some(fields) = object.as_object() else {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
+    };
+    let action = object["action"].as_str().unwrap_or_default().to_owned();
     #[cfg(feature = "debug-tools")]
-    if let Err(error) = validate_debug_action(&action, body) {
+    if let Err(error) = validate_debug_action(&action, fields) {
         return (400, "Bad Request", error_payload("bad_request", &error));
+    }
+    if fields.values().any(|v| v.is_object() || v.is_array()) {
+        return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     }
     let foreign: &[&str] = match action.as_str() {
         "setManualCap" => &["pid", "creation", "identity"],
@@ -811,11 +682,11 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         // already rejects every key outside their allowlist.
         _ => &[],
     };
-    if foreign.iter().any(|key| body.contains(&format!("\"{key}\""))) {
+    if foreign.iter().any(|key| fields.contains_key(*key)) {
         return (400, "Bad Request", error_payload("bad_request", "Invalid request."));
     }
     #[cfg(feature = "debug-tools")]
-    if let Some(result) = debug_action(state, &action, body) {
+    if let Some(result) = debug_action(state, &action, &object) {
         return match result {
             Ok(()) => (200, "OK", format!("{{\"ok\":true,\"contractVersion\":{},\"status\":{}}}", API_VERSION, status_payload(state))),
             Err(error) => (400, "Bad Request", error_payload("bad_request", &error)),
@@ -825,8 +696,8 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
         "setManualCap" => set_manual_cap(state, body),
         "clearManualCap" => clear_manual_cap(state, body),
         "trimProcess" => {
-            let pid = parse_json_number(body, "pid").and_then(|v| u32::try_from(v).ok());
-            let creation = parse_json_string(body, "creation").and_then(|v| v.parse::<u64>().ok());
+            let pid = object["pid"].as_u64().and_then(|v| u32::try_from(v).ok());
+            let creation = object["creation"].as_str().and_then(|v| v.parse::<u64>().ok());
             match (pid, creation) {
                 (Some(pid), Some(creation_time)) => {
                     trim_manual(state, TrimTarget::Process(episode::ProcessId { pid, creation_time }))
@@ -834,8 +705,7 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
                 _ => Err("A process identity is required.".to_string()),
             }
         }
-        "trimRole" => match parse_json_string(body, "role")
-            .and_then(|value| ProcessRole::from_label(&value))
+        "trimRole" => match object["role"].as_str().and_then(ProcessRole::from_label)
         {
             Some(role) => trim_manual(state, TrimTarget::Role(role)),
             None => Err("A valid process role is required.".to_string()),
@@ -860,8 +730,9 @@ pub(crate) fn api_action(state: &mut AppState, body: &str) -> (u16, &'static str
 }
 
 pub(crate) fn apply_window_state(state: &mut AppState, body: &str, now: u64) {
-    let focused = parse_json_bool(body, "focused").unwrap_or(false);
-    let visible = parse_json_bool(body, "visible").unwrap_or(false);
+    let object: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let focused = object["focused"].as_bool().unwrap_or(false);
+    let visible = object["visible"].as_bool().unwrap_or(false);
     state.client_foreground = focused && visible;
     state.client_state_at_ms = now;
     // Focus return lifts now.
@@ -960,7 +831,7 @@ pub(crate) fn handle_http_request(stream: TcpStream, shared: SharedState) {
             let payload = status_payload(&state);
             write_http_response(stream, 200, "OK", &payload, Some(origin));
         }
-        ("POST", path) if path != "/api/action" && ambiguous_body(&request.body) => {
+        ("POST", path) if path != "/api/action" && !serde_json::from_str::<serde_json::Value>(&request.body).is_ok_and(|v| v.as_object().is_some_and(|o| o.values().all(|x| !x.is_object() && !x.is_array()))) => {
             let payload = error_payload("bad_request", "Invalid request.");
             write_http_response(stream, 400, "Bad Request", &payload, Some(origin));
         }
@@ -1131,13 +1002,13 @@ mod tests {
     }
 
     #[test]
-    fn json_quote_escapes_every_response_breaking_character() {
+    fn quoted_strings_escape_every_response_breaking_character() {
         let window_title = "Spotify \"Premium\" \\e\n\r\t\x01 ok";
         assert_eq!(
-            json_quote(window_title),
+            serde_json::to_string(window_title).unwrap(),
             r#""Spotify \"Premium\" \\e\n\r\t\u0001 ok""#
         );
-        let quoted = json_quote("a\"b\\c d");
+        let quoted = serde_json::to_string("a\"b\\c d").unwrap();
         assert_eq!(quoted, r#""a\"b\\c d""#);
     }
 
@@ -1190,6 +1061,32 @@ mod tests {
             error_payload("bad_request", "Nope."),
             format!(
                 r#"{{"ok":false,"contractVersion":{API_VERSION},"error":"Nope.","errorCode":"bad_request"}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn public_config_keeps_field_order_and_plain_floats() {
+        let settings = Settings {
+            port: DEFAULT_PORT,
+            token: String::new(),
+            enabled: true,
+            hidden_delay_seconds: 2.0,
+            refresh_interval_ms: 1000,
+            optimize_when_background: false,
+            optimize_when_minimized: true,
+            optimize_when_hidden: true,
+            manual_role_caps: BTreeMap::new(),
+            #[cfg(feature = "debug-tools")]
+            automatic_caps: BTreeMap::new(),
+        };
+        #[cfg(feature = "debug-tools")]
+        assert!(public_config(&settings).ends_with(r#","debug":{"automaticCaps":[],"manualCaps":[]}}"#));
+        #[cfg(not(feature = "debug-tools"))]
+        assert_eq!(
+            public_config(&settings),
+            format!(
+                "{{\"enabled\":true,\"hiddenDelaySeconds\":2,\"refreshIntervalMs\":1000,\"optimizeWhenBackground\":false,\"optimizeWhenMinimized\":true,\"optimizeWhenHidden\":true,\"policy\":{{\"minMB\":{MIN_CAP_MB},\"maxMB\":{MAX_CAP_MB}}}}}"
             )
         );
     }

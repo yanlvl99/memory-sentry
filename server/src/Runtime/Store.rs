@@ -36,113 +36,6 @@ pub(crate) fn migrate_legacy_layout() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn json_value_tail<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let marker = format!("\"{key}\"");
-    let pos = text.find(&marker)? + marker.len();
-    text[pos..].trim_start().strip_prefix(':').map(str::trim_start)
-}
-
-fn unescape_json_string(chars: &mut std::str::Chars<'_>) -> Option<String> {
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in chars.by_ref() {
-        if escaped {
-            out.push(match ch {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some(out);
-        } else {
-            out.push(ch);
-        }
-    }
-    None
-}
-
-pub(crate) fn parse_json_string(text: &str, key: &str) -> Option<String> {
-    let mut chars = json_value_tail(text, key)?.chars();
-    (chars.next()? == '"').then(|| unescape_json_string(&mut chars))?
-}
-
-pub(crate) fn parse_json_number(text: &str, key: &str) -> Option<u64> {
-    let tail = json_value_tail(text, key)?;
-    let end = tail
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(tail.len());
-    if end == 0
-        || tail[end..]
-            .chars()
-            .next()
-            .map(|ch| !ch.is_ascii_whitespace() && !matches!(ch, ',' | '}' | ']'))
-            .unwrap_or(false)
-    {
-        return None;
-    }
-    tail[..end].parse().ok()
-}
-
-pub(crate) fn parse_json_number_f64(text: &str, key: &str) -> Option<f64> {
-    let tail = json_value_tail(text, key)?;
-    let end = tail
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(tail.len());
-    if end == 0 {
-        return None;
-    }
-    tail[..end].parse().ok()
-}
-
-pub(crate) fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
-    let tail = json_value_tail(text, key)?;
-    let (literal, value) = if tail.starts_with("true") {
-        ("true", true)
-    } else if tail.starts_with("false") {
-        ("false", false)
-    } else {
-        return None;
-    };
-    // A literal must end at a JSON boundary; typos reject whole.
-    match tail.as_bytes().get(literal.len()) {
-        None | Some(b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']') => Some(value),
-        Some(_) => None,
-    }
-}
-
-pub(crate) fn parse_json_string_array(text: &str, key: &str) -> Option<Vec<String>> {
-    let mut chars = json_value_tail(text, key)?.chars();
-    if chars.next()? != '[' {
-        return None;
-    }
-    let mut values = Vec::new();
-    let skip_ws = |chars: &mut std::str::Chars<'_>| {
-        while chars.clone().next().is_some_and(char::is_whitespace) {
-            chars.next();
-        }
-    };
-    loop {
-        skip_ws(&mut chars);
-        match chars.next()? {
-            ']' => return Some(values),
-            '"' => {
-                values.push(unescape_json_string(&mut chars)?);
-                skip_ws(&mut chars);
-                match chars.next()? {
-                    ',' => {}
-                    ']' => return Some(values),
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        }
-    }
-}
-
 pub(crate) const MAX_MANUAL_CAPS: usize = 64;
 
 /// "Role:cap" is the role cap; "Role:@tag:cap" caps only that tag.
@@ -151,10 +44,16 @@ pub(crate) fn valid_tag(tag: &str) -> bool {
         && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<(ProcessRole, Option<String>), u32> {
-    parse_json_string_array(text, "manualRoleCaps")
-        .unwrap_or_default()
-        .into_iter()
+pub(crate) fn parse_manual_role_caps(object: &serde_json::Value) -> BTreeMap<(ProcessRole, Option<String>), u32> {
+    let Some(entries) = object["manualRoleCaps"].as_array() else {
+        return BTreeMap::new();
+    };
+    if entries.iter().any(|entry| !entry.is_string()) {
+        return BTreeMap::new();
+    }
+    entries
+        .iter()
+        .filter_map(|entry| entry.as_str())
         .filter_map(|entry| {
             let (head, raw) = entry.rsplit_once(':')?;
             let cap = raw.parse::<u32>().ok()?;
@@ -173,7 +72,8 @@ pub(crate) fn parse_manual_role_caps(text: &str) -> BTreeMap<(ProcessRole, Optio
 pub(crate) fn load_settings(path: &Path) -> Result<Settings, String> {
     let raw = fs::read_to_string(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let token = parse_json_string(&raw, "token").ok_or("settings.json has no secret")?;
+    let object: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let token = object["token"].as_str().ok_or("settings.json has no secret")?.to_owned();
     if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("settings.json secret is invalid".to_string());
     }
@@ -197,26 +97,29 @@ pub(crate) fn settings_for_setup(
     }
 }
 
-fn parse_settings(raw: &str, token: String) -> Settings {
-    let port = parse_json_number(raw, "port")
+pub(crate) fn parse_settings(raw: &str, token: String) -> Settings {
+    // Tolerant per field: a missing or mistyped value falls back to its
+    // default, numbers clamp, and an unparsable file reads as all defaults.
+    let object: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let port = object["port"].as_u64()
         .unwrap_or(DEFAULT_PORT as u64)
         .clamp(1, 65535) as u16;
-    let enabled = parse_json_bool(raw, "enabled").unwrap_or(true);
-    let hidden_delay_seconds = parse_json_number_f64(raw, "hiddenDelaySeconds")
+    let enabled = object["enabled"].as_bool().unwrap_or(true);
+    let hidden_delay_seconds = object["hiddenDelaySeconds"].as_f64().filter(|v| v.is_finite())
         .unwrap_or(DEFAULT_HIDDEN_DELAY_SECONDS)
         .clamp(MIN_HIDDEN_DELAY_SECONDS, MAX_HIDDEN_DELAY_SECONDS);
-    let refresh_interval_ms = parse_json_number(raw, "refreshIntervalMs")
+    let refresh_interval_ms = object["refreshIntervalMs"].as_u64()
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MS)
         .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
-    let optimize_when_background = parse_json_bool(raw, "optimizeWhenBackground").unwrap_or(false);
-    let mut optimize_when_minimized = parse_json_bool(raw, "optimizeWhenMinimized").unwrap_or(true);
-    let mut optimize_when_hidden = parse_json_bool(raw, "optimizeWhenHidden").unwrap_or(true);
+    let optimize_when_background = object["optimizeWhenBackground"].as_bool().unwrap_or(false);
+    let mut optimize_when_minimized = object["optimizeWhenMinimized"].as_bool().unwrap_or(true);
+    let mut optimize_when_hidden = object["optimizeWhenHidden"].as_bool().unwrap_or(true);
     // At least one trigger stays selected, even in a hand-edited file.
     if !optimize_when_background && !optimize_when_minimized && !optimize_when_hidden {
         optimize_when_minimized = true;
         optimize_when_hidden = true;
     }
-    let manual_role_caps = parse_manual_role_caps(raw);
+    let manual_role_caps = parse_manual_role_caps(&object);
     Settings {
         port,
         token,
@@ -232,26 +135,51 @@ fn parse_settings(raw: &str, token: String) -> Settings {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsFile<'a> {
+    port: u16,
+    token: &'a str,
+    enabled: bool,
+    hidden_delay_seconds: f64,
+    refresh_interval_ms: u64,
+    optimize_when_background: bool,
+    optimize_when_minimized: bool,
+    optimize_when_hidden: bool,
+    manual_role_caps: Vec<String>,
+    schema_version: u32,
+    version: &'a str,
+}
+
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let temp = path.with_extension("json.tmp");
-    let manual_role_caps = settings
-        .manual_role_caps
-        .iter()
-        .map(|((role, tag), value)| json_quote(&match tag {
-            Some(tag) => format!("{}:@{tag}:{value}", role.label()),
-            None => format!("{}:{value}", role.label()),
-        }))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let contents = format!(
-        "{{\n  \"port\": {},\n  \"token\": {},\n  \"enabled\": {},\n  \"hiddenDelaySeconds\": {},\n  \"refreshIntervalMs\": {},\n  \"optimizeWhenBackground\": {},\n  \"optimizeWhenMinimized\": {},\n  \"optimizeWhenHidden\": {},\n  \"manualRoleCaps\": [{}],\n  \"schemaVersion\": {},\n  \"version\": \"{}\"\n}}\n",
-        settings.port, json_quote(&settings.token), settings.enabled, settings.hidden_delay_seconds, settings.refresh_interval_ms, settings.optimize_when_background, settings.optimize_when_minimized, settings.optimize_when_hidden, manual_role_caps, CURRENT_SCHEMA_VERSION, VERSION
-    );
+    let contents = serde_json::to_string_pretty(&SettingsFile {
+        port: settings.port,
+        token: &settings.token,
+        enabled: settings.enabled,
+        hidden_delay_seconds: settings.hidden_delay_seconds,
+        refresh_interval_ms: settings.refresh_interval_ms,
+        optimize_when_background: settings.optimize_when_background,
+        optimize_when_minimized: settings.optimize_when_minimized,
+        optimize_when_hidden: settings.optimize_when_hidden,
+        manual_role_caps: settings
+            .manual_role_caps
+            .iter()
+            .map(|((role, tag), value)| match tag {
+                Some(tag) => format!("{}:@{tag}:{value}", role.label()),
+                None => format!("{}:{value}", role.label()),
+            })
+            .collect(),
+        schema_version: CURRENT_SCHEMA_VERSION,
+        version: VERSION,
+    })
+    .map_err(|e| e.to_string())?;
     let mut file = File::create(&temp).map_err(|e| format!("Could not stage settings: {e}"))?;
     file.write_all(contents.as_bytes())
+        .and_then(|()| file.write_all(b"\n"))
         .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     replace_file(&temp, path)?;

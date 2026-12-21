@@ -774,10 +774,13 @@ fn wipe_token(settings_path: &Path) -> Result<(), String> {
     if !settings_path.is_file() {
         return Ok(());
     }
-    // Already wiped (uninstall retry): keep the preferences.
+    // Already wiped (uninstall retry): keep the preferences. Rewrite
+    // normalized instead of trusting the collapsed parse: a duplicate
+    // token key could hide the secret behind the empty last value.
     if let Ok(raw) = fs::read_to_string(settings_path) {
-        if parse_json_string(&raw, "token").as_deref() == Some("") {
-            return Ok(());
+        if serde_json::from_str::<serde_json::Value>(&raw).is_ok_and(|o| o["token"] == "") {
+            write_settings(settings_path, &parse_settings(&raw, String::new()))?;
+            return remove_copy("previous");
         }
     }
     match load_settings(settings_path) {
@@ -1089,6 +1092,19 @@ mod tests {
         // Retry after a successful wipe keeps the preferences.
         wipe_token(&path).expect("wipe retry");
         assert!(fs::read_to_string(&path).expect("kept").contains("39001"));
+        // A duplicate token key must not hide the secret, either order.
+        for raw in [
+            format!(r#"{{"port": 39001, "token": "{TOKEN}", "token": ""}}"#),
+            format!(r#"{{"port": 39001, "token": "", "token": "{TOKEN}"}}"#),
+            format!(r#"{{"port": 39001, "token": "{TOKEN}", "\u0074oken": ""}}"#),
+        ] {
+            fs::write(&path, raw).expect("duplicate token settings");
+            wipe_token(&path).expect("wipe duplicate");
+            let raw = fs::read_to_string(&path).expect("settings kept");
+            assert!(!raw.contains(TOKEN), "{raw}");
+            assert!(raw.contains("39001"), "{raw}");
+            assert!(!base.join("settings.previous").exists());
+        }
         // Unparseable settings may still hold a token: deleted, not kept.
         fs::write(&path, format!("garbage {TOKEN}")).expect("garbage");
         wipe_token(&path).expect("wipe garbage");
