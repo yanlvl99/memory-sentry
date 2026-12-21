@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 version = "1.0.0-rc.13"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.100.1"
 publish = false
 license = "MPL-2.0"
 
