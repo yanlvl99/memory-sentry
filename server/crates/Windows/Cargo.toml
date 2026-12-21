@@ -19,3 +19,4 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 memleash.workspace = true
+windows-sys.workspace = true
