@@ -177,6 +177,7 @@
     <ComponentGroup Id="DocsComponents" Directory="DocsFolder">
       <Component Id="Docs" Guid="{4C09B656-0C0B-4EF0-B3F2-C932A48E1F4C}">
         <File Id="DocLicense" Source="..\..\dist\stage\LICENSE" KeyPath="yes" />
+        <File Id="DocThirdPartyNotices" Source="..\..\dist\stage\THIRD-PARTY-NOTICES.txt" />
         <File Id="DocInstallation" Source="..\..\dist\stage\docs\INSTALLATION.md" />
         <File Id="DocTroubleshooting" Source="..\..\dist\stage\docs\TROUBLESHOOTING.md" />
         <File Id="DocServer" Source="..\..\dist\stage\docs\SERVER.md" />
