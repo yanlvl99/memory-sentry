@@ -1158,6 +1158,32 @@ mod tests {
 
     #[test]
     fn startup_registration_round_trips() {
+        // The test runs against the real Run key; put back whatever was
+        // there so a local test run cannot drop an installed startup entry.
+        struct Restore(Option<winreg::RegValue<'static>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                if let Ok(run) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    KEY_SET_VALUE,
+                ) {
+                    match &self.0 {
+                        Some(value) => {
+                            let _ = run.set_raw_value("Memory Sentry", value);
+                        }
+                        None => {
+                            let _ = run.delete_value("Memory Sentry");
+                        }
+                    }
+                }
+            }
+        }
+        let _restore = Restore(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+                .and_then(|run| run.get_raw_value("Memory Sentry"))
+                .ok(),
+        );
         register_startup(Path::new(r"C:\Memory Sentry\memory-sentry-server.exe"))
             .expect("register");
         let run = RegKey::predef(HKEY_CURRENT_USER)
