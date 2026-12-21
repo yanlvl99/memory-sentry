@@ -5,6 +5,8 @@
 # Memory Sentry
 
 ![Status](https://img.shields.io/badge/status-release%20candidate-blue)
+[![CI](https://github.com/yanlvl99/memory-sentry/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/yanlvl99/memory-sentry/actions/workflows/validate.yml)
+[![Latest release](https://img.shields.io/github/v/release/yanlvl99/memory-sentry?include_prereleases&display_name=tag)](https://github.com/yanlvl99/memory-sentry/releases)
 
 English · [Português (Brasil)](README.pt-BR.md)
 

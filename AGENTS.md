@@ -65,7 +65,7 @@ Each document has one job. Do not copy the limiting rules into several files.
   `app/src/i18n.ts`.
 - Prefer relative links for in-repo files; verify every referenced file, image and asset exists.
 - Write plainly, like a developer explaining their own software. No marketing filler, no
-  decorative emojis or badges (the README status badge is the one exception), no invented
+  decorative emojis or badges (the README status, CI and latest-release badges are the exception), no invented
   quotes or numbers.
 - User-facing text uses plain words (limits, process types, memory in use, release memory,
   details, secret). Internal vocabulary (episode, floor, cap, token, helper) stays in code and
