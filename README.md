@@ -105,21 +105,6 @@ Found a bug, or have an idea? Open a
 version details for you, so you can check them before sending. Security problems go through
 [private reporting](https://github.com/yanlvl99/memory-sentry/security/advisories/new) instead.
 
-## Code signing policy
-
-Code signing is not set up yet, and current downloads are unsigned. Once the project is approved:
-
-Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-
-- Authors: [yanlvl99](https://github.com/yanlvl99)
-- Reviewers: [yanlvl99](https://github.com/yanlvl99)
-- Approvers: [yanlvl99](https://github.com/yanlvl99)
-- Privacy policy: [PRIVACY.md](PRIVACY.md) — Memory Sentry collects no usage data.
-
-Only release builds made from this repository's source code will be submitted for signing, and
-each release is approved manually. Downloads published before signing is set up may still be
-unsigned.
-
 ## Documentation
 
 For users: [Installation](docs/INSTALLATION.md) · [When limits apply](docs/SERVER.md) ·
