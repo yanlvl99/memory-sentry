@@ -68,8 +68,7 @@ export function renderReleaseNotes(version, changelog, pullRequests, buildCommit
   const marker = /^[0-9a-f]{40}$/i.test(buildCommit)
     ? `\n<!-- memory-sentry-build: ${buildCommit.toLowerCase()} -->\n`
     : "";
-  const signing = `## Code signing policy\n\nCode signing is not set up yet, and current downloads are unsigned. Once the project is approved:\n\nFree code signing provided by SignPath.io, certificate by SignPath Foundation.\n\n- Authors: [yanlvl99](https://github.com/yanlvl99)\n- Reviewers: [yanlvl99](https://github.com/yanlvl99)\n- Approvers: [yanlvl99](https://github.com/yanlvl99)\n- Privacy policy: [PRIVACY.md](https://github.com/yanlvl99/memory-sentry/blob/main/PRIVACY.md) — Memory Sentry collects no usage data.\n\nOnly release builds made from this repository's source code will be submitted for signing, and each release is approved manually. Downloads published before signing is set up may still be unsigned.`;
-  return `${intro}\n\n## What's changed\n\n${changelogSection(changelog, version)}\n\n${signing}\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n${prs}\n\n</details>\n${marker}`;
+  return `${intro} The MSI is unsigned, so Windows SmartScreen may warn about it.\n\n## What's changed\n\n${changelogSection(changelog, version)}\n\n<details>\n<summary><b>Pull requests</b></summary>\n\n${prs}\n\n</details>\n${marker}`;
 }
 
 function run(command, args) {
